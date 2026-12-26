@@ -52,3 +52,43 @@ func FuzzV3Hellos(f *testing.F) {
 		}
 	})
 }
+
+func FuzzV3Record(f *testing.F) {
+	hellos := loadV3[v3HelloVector](f, "hellos", nil)
+	records := loadV3[recordVectorV3](f, "records", nil)
+	hello := hellos[0]
+	attempt := hello.attempt(f, hello.policy(f))
+	client, err := attempt.finish(hexV3(f, hello.Expected["server_hello_hex"]))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(client.discard)
+	valid := hexV3(f, records[0].Expected[0].Wire)
+	plain := hexV3(f, records[0].Expected[0].Plain)
+	f.Add(valid)
+	f.Add([]byte{})
+	f.Add(bytes.Clone(valid[:len(valid)-1]))
+	f.Add(bytes.Repeat([]byte{1}, 97))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		keys := *client.client.keys
+		wire := &captureV3{frames: [][]byte{raw}}
+		r := v3Records{leg: &v3Leg{carrier: wire, keys: &keys, ceiling: 65535}}
+		defer r.close()
+		got, err := r.receive(t.Context())
+		if err != nil {
+			if bytes.Equal(raw, valid) {
+				t.Fatal("frozen record rejected")
+			}
+			if got != nil || r.leg.keys != nil || r.leg.c2s != (v3Usage{}) || !wire.closed {
+				t.Fatal("record rejection left plaintext, state or a live carrier")
+			}
+			return
+		}
+		if len(raw) < 17 || len(raw) > 96 || r.leg.c2s.seq != 1 || r.leg.registered {
+			t.Fatal("record bypassed the provisional state")
+		}
+		if bytes.Equal(raw, valid) && !bytes.Equal(got, plain) {
+			t.Fatal("record does not match frozen plaintext")
+		}
+	})
+}
