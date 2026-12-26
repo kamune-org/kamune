@@ -1020,3 +1020,52 @@ Standalone Ed25519 evidence and UDP path protection remain **degraded**.
   Before live use require role proof and confirmation, current trust,
   service selection, provenance and eligibility checks on every attempt,
   revocation and the applicable RFC008 admission gate.
+
+### Routing evidence
+
+Both existing broker examples passed. The nine additional
+[routing cases](testdata/v3/peer-routing.json) use the synthetic
+`core.identity` deployment and reference the pairing or handshake
+source by ID. Each peer recomputes the roots from the source inputs.
+An independent Python and OpenSSL calculation matched 24 reconnect
+tokens, eight tokens per service for paired routes, nine RIDs and
+four direct knock keys. No earlier fixture changed.
+
+Five focused race runs passed, including every invalid byte index,
+role and key separation, default serialization and output after
+discard. Reversing a TCP continuation changed all three pool tokens
+while preserving the paired credentials. Three macOS arm64 runs
+measured 17.2–17.4 µs and 32,722 allocated bytes for a full paired
+set with both directions, broker RIDs, knock and all three indices.
+The measurement includes service ID hashing and excludes storage,
+service authentication and network traffic.
+
+## Invitation encoding and local deadlines
+
+**Independent design review passed for the isolated component.**
+Canonical encoding, local time enforcement and fingerprint coverage
+are **unaffected** under §5.0. An invitation can be correlated by
+fingerprint and exposing it may cost a match. It cannot approve a
+peer or service. Require separate trust, full proofs, role and key
+confirmation, current authorization, expected-peer enforcement and
+authenticated acceptance before live use. Review match, cancellation
+and registration ownership separately.
+
+- Bound the exact endpoint, payload and link at 512, 613 and 834
+  bytes before allocation. Reject noncanonical encodings, missing
+  fields, zero tokens and instances. Keep zero digests as constraints.
+  Return no partial credential or input-bearing diagnostic.
+- Use RFC009 host rules with validated A-labels. Preserve the existing
+  omitted WebSocket default for both slash and `/ws`. Keep other paths
+  distinct, retaining canonical uppercase escapes as opaque bytes.
+  Reject dot segments, escaped slash and backslash, and unnecessary
+  escapes. Verify exact WebSocket transport behavior before live use.
+  RFC011 currently limits broker operation to IPv4.
+- Check whole UTC seconds and a separate elapsed budget including
+  fractional time at issuance. A shorter acceptance must shorten that
+  original budget. Reject extensions, changed instances, late approval
+  and rollback. Respect the nonrenewable relay offer or broker channel
+  cutoff. A renewable lease alone cannot shorten the invitation.
+- Check `relay.cutoff`, every carrier, malformed encodings, exact
+  boundaries, clock skew and QR byte recovery at the maximum. Leave
+  physical scanning on target clients for integration.
