@@ -1156,3 +1156,54 @@ identity nor freshness. The scope is private path admission only.
   original admission revision through KCP. Verify durable eligibility,
   pending dial cancellation, revocation of affected live sessions and
   the explicit recovery path. A listener close alone preserves chats.
+
+### Dedicated listener evidence
+
+At one peer IP the defaults allow 32 paths, four pending. Three
+macOS arm64 runs of 250 pauses each measured 3.48–4.30 µs and 672
+allocated bytes there. With per-source and per-network caps disabled,
+4,096 paths and 256 pending took 172–175 µs and up to 43,311 bytes.
+This includes both CLOSE writes to the in-memory network per pending
+path. It excludes socket backpressure.
+
+The policy tests passed 20 race runs, including delayed source checks,
+a policy switch during eviction, competing transitions, stale retries
+and handoff, and a loopback chat on a single listener through pairing
+and suspension. A further 30 runs rejected a closing path while it
+was still indexed. Three path suite race runs and two root UDP runs
+passed. The revision state machine ran 6,676,714 fuzz executions in
+45 s. No client or peer owner uses the controller yet.
+
+Another 45 s server fuzz run passed with 961,734 executions. The
+root and path test binaries cross-compiled for macOS, Linux and Windows
+on amd64 and arm64 after isolating the existing Unix-only descriptor
+limit helper. The same TCP admission test still runs on Windows.
+The native matrix now checks UDP separately from the storage jobs.
+Cross-compilation and workflow lint do not certify a native run.
+
+## Shared deployment signing
+
+**Independent design review passed for role-specific signing only.**
+Under §5.0 role binding is **unaffected** assuming ML-DSA-65, SHA-512,
+independent random keys, protected signing state, a verified full
+deployment identity and fresh, correctly constructed checkpoints.
+Ed25519 loses independent assurance but both proofs remain mandatory.
+
+- Keep the two roles, deployment owner and peer credential distinct.
+  Neither service may request a generic signature, the peer operations,
+  the other service's proofs, private keys or the owner's close right.
+  One owner closes all aliases and waits for signing to finish.
+- Prefix the supplied 64-byte checkpoint once with the role's exact
+  domain. Check each half against separate Go verification and frozen
+  bytes. Cross roles, keys, halves, peer and pairing contexts, failed
+  length checks, closed handles and concurrent use.
+- The caller must construct the transcript. For relay require
+  `T(C,S[:3144])`, including mode and binder. For broker require
+  `T(P,B,C,S[:3155])` over the original challenge and logical hellos.
+  Replace the last entry with the 6,517 or 6,528 byte prefix for
+  Finished. Cache the original broker response for fragment retries.
+- This bounded synchronous operation provides no admission, enrollment,
+  trust, service use or registration. Require separate checks of both
+  hellos, Finished, atomic deployment enrollment and restart, pin
+  association, proof of the selected role and complete caller tests
+  before integration.
