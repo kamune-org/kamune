@@ -115,8 +115,15 @@ func TestIsValidPublicKey(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a := require.New(t)
-			key := pkixKey(t, rawPoint(t, tt.point, tt.negative))
+			point := rawPoint(t, tt.point, tt.negative)
+			key := pkixKey(t, point)
 			a.Equal(tt.valid, IsValidPublicKey(key))
+
+			wire := make([]byte, PublicIdentitySize)
+			wire[0], wire[1] = 1, 1
+			copy(wire[2:34], point)
+			_, err := ParsePublicIdentity(wire)
+			a.Equal(tt.valid, err == nil)
 		})
 	}
 

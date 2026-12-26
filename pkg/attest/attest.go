@@ -1,6 +1,5 @@
-// Package attest provides Ed25519 identity management for the kamune protocol.
-// It handles key generation, signing, verification, and serialization
-// (PKIX/SPKI for public keys, PKCS8 for private keys).
+// Package attest manages v2 Ed25519 keys and signatures. PublicIdentity
+// implements the independent RFC007 hybrid public identity encoding.
 package attest
 
 import (
