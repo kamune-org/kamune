@@ -1,0 +1,269 @@
+package engine
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	bolt "go.etcd.io/bbolt"
+
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+func TestV3ExclusiveCreation(t *testing.T) {
+	a := require.New(t)
+	path := filepath.Join(t.TempDir(), "store")
+	pass := []byte("only a test passphrase")
+	_, err := readV3Store(path, pass)
+	a.ErrorIs(err, os.ErrNotExist)
+	_, err = createV3Store(path, nil)
+	a.ErrorIs(err, ErrV3Passphrase)
+	_, err = os.Stat(path)
+	a.ErrorIs(err, os.ErrNotExist)
+
+	type result struct {
+		id  attest.PublicIdentity
+		err error
+	}
+	const n = 8
+	start := make(chan struct{})
+	done := make(chan result, n)
+	for range n {
+		go func() {
+			<-start
+			id, err := createV3Store(path, pass)
+			done <- result{id, err}
+		}()
+	}
+	close(start)
+	var winner attest.PublicIdentity
+	for range n {
+		got := <-done
+		if got.err == nil {
+			a.Zero(winner)
+			winner = got.id
+			continue
+		}
+		a.ErrorIs(got.err, os.ErrExist)
+		a.Zero(got.id)
+	}
+	a.NotZero(winner)
+	before, err := os.ReadFile(path)
+	a.NoError(err)
+	wire, err := winner.MarshalBinary()
+	a.NoError(err)
+	a.False(bytes.Contains(before, wire))
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		a.NoError(err)
+		a.Zero(info.Mode().Perm() & 0077)
+	}
+	_, err = readV3Store(path, []byte("wrong"))
+	a.ErrorIs(err, ErrWrongPassphrase)
+	_, err = readV3Store(path, nil)
+	a.ErrorIs(err, ErrV3Passphrase)
+	reopened, err := readV3Store(path, pass)
+	a.NoError(err)
+	a.Equal(winner, reopened)
+	after, err := os.ReadFile(path)
+	a.NoError(err)
+	a.Equal(before, after)
+}
+
+func TestV3ReadUsesOriginalHandle(t *testing.T) {
+	a := require.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store")
+	pass := []byte("test")
+	id, err := createV3Store(path, pass)
+	a.NoError(err)
+	f, err := os.Open(path)
+	a.NoError(err)
+	// A change to the name after open cannot change which bytes we validate.
+	if runtime.GOOS != "windows" {
+		a.NoError(os.Rename(path, filepath.Join(dir, "original")))
+		a.NoError(os.WriteFile(path, []byte("replacement"), 0600))
+	}
+	got, err := readV3File(f, pass)
+	a.NoError(err)
+	a.Equal(id, got)
+	if runtime.GOOS != "windows" {
+		b, err := os.ReadFile(path)
+		a.NoError(err)
+		a.Equal("replacement", string(b))
+	}
+}
+
+// Failures must leave even a group-readable database and its directory
+// unchanged. In particular, don't run the v2 chmod or lock-file cleanup.
+func checkV3Refusal(t *testing.T, path string, pass []byte, want error) {
+	t.Helper()
+	a := require.New(t)
+	a.NoError(os.Chmod(path, 0644))
+	before, err := os.ReadFile(path)
+	a.NoError(err)
+	info, err := os.Stat(path)
+	a.NoError(err)
+	files, err := os.ReadDir(filepath.Dir(path))
+	a.NoError(err)
+	id, err := readV3Store(path, pass)
+	a.Error(err)
+	if want != nil {
+		a.ErrorIs(err, want)
+	}
+	a.Zero(id)
+	id, err = createV3Store(path, pass)
+	a.ErrorIs(err, os.ErrExist)
+	a.Zero(id)
+	after, err := os.ReadFile(path)
+	a.NoError(err)
+	a.Equal(before, after)
+	end, err := os.Stat(path)
+	a.NoError(err)
+	a.True(os.SameFile(info, end))
+	a.Equal(info.Mode(), end.Mode())
+	remaining, err := os.ReadDir(filepath.Dir(path))
+	a.NoError(err)
+	a.Len(remaining, len(files))
+}
+
+func TestV3RejectForeignStores(t *testing.T) {
+	a := require.New(t)
+	dir := t.TempDir()
+	pass := []byte("test")
+	_, err := readV3Store(dir, pass)
+	a.ErrorIs(err, ErrV3Format)
+	for _, input := range []string{"", "not a database"} {
+		path := filepath.Join(t.TempDir(), "bad")
+		a.NoError(os.WriteFile(path, []byte(input), 0600))
+		checkV3Refusal(t, path, pass, nil)
+	}
+
+	old := filepath.Join(dir, "old")
+	legacy, err := NewBoltDB(old, nil)
+	a.NoError(err)
+	a.NoError(legacy.Command(func(root Namespace) error {
+		return root.Sub(defaultNamespace).PutEncrypted([]byte("attest"), []byte("old"))
+	}))
+	a.NoError(legacy.Close())
+	// Keep a recognizable v2 rewrite sibling present.
+	a.NoError(os.WriteFile(old+copyInfix+"12345", []byte("old copy"), 0600))
+	checkV3Refusal(t, old, pass, ErrV3Format)
+	t.Setenv("KAMUNE_DB_PATH", old)
+	_, err = createV3Store(filepath.Join(dir, "fresh"), pass)
+	a.NoError(err)
+	checkV3Refusal(t, old, pass, ErrV3Format)
+}
+
+func TestV3InterruptedCreation(t *testing.T) {
+	a := require.New(t)
+	path := filepath.Join(t.TempDir(), "store")
+	pass := []byte("test")
+	db, err := bolt.Open(path, 0600, nil)
+	a.NoError(err)
+	abort := errors.New("abort before commit")
+	err = db.Update(func(tx *bolt.Tx) error {
+		if _, err := initializeV3(tx, pass); err != nil {
+			return err
+		}
+		return abort
+	})
+	a.ErrorIs(err, abort)
+	a.NoError(db.Close())
+	checkV3Refusal(t, path, pass, ErrV3Format)
+}
+
+func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
+	a := require.New(t)
+	source := filepath.Join(t.TempDir(), "store")
+	pass := []byte("test")
+	id, err := createV3Store(source, pass)
+	a.NoError(err)
+	wire, err := id.MarshalBinary()
+	a.NoError(err)
+	original, err := os.ReadFile(source)
+	a.NoError(err)
+	mutate := func(name string, want error, fn func(*bolt.Bucket) error) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			a := require.New(t)
+			path := filepath.Join(t.TempDir(), "copy")
+			a.NoError(os.WriteFile(path, original, 0600))
+			db, err := bolt.Open(path, 0600, nil)
+			a.NoError(err)
+			a.NoError(db.Update(func(tx *bolt.Tx) error {
+				return fn(tx.Bucket([]byte(v3Bucket)))
+			}))
+			a.NoError(db.Close())
+			checkV3Refusal(t, path, pass, want)
+		})
+	}
+
+	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65"} {
+		key := []byte(name)
+		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
+			return b.Delete(key)
+		})
+		mutate("truncated "+name, ErrV3Format, func(b *bolt.Bucket) error {
+			return b.Put(key, b.Get(key)[1:])
+		})
+	}
+	mutate("unknown schema", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("format"), []byte{4, 1, 1})
+	})
+	mutate("extra field", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("unknown"), []byte{1})
+	})
+	mutate("mixed root", ErrV3Format, func(b *bolt.Bucket) error {
+		_, err := b.Tx().CreateBucket(defaultNamespace)
+		return err
+	})
+	mutate("substituted purpose", ErrV3Identity, func(b *bolt.Bucket) error {
+		return b.Put([]byte("ed25519"), b.Get([]byte("mldsa65")))
+	})
+	for _, name := range []string{"identity", "ed25519", "mldsa65"} {
+		mutate("invalid tag "+name, ErrV3Identity, func(b *bolt.Bucket) error {
+			sealed := bytes.Clone(b.Get([]byte(name)))
+			sealed[len(sealed)-1] ^= 1
+			return b.Put([]byte(name), sealed)
+		})
+	}
+	for _, name := range []string{"ed25519", "mldsa65"} {
+		mutate("valid seal wrong "+name, ErrV3Identity, func(b *bolt.Bucket) error {
+			h := v3Header{b.Get([]byte("id")), b.Get([]byte("salt"))}
+			wrap, err := h.wrapCipher(pass)
+			if err != nil {
+				return err
+			}
+			secret, err := wrap.DecryptWithAD(b.Get([]byte("wrapped")), h.ad("wrapped", nil))
+			if err != nil {
+				return err
+			}
+			data, err := h.dataCipher(secret)
+			if err != nil {
+				return err
+			}
+			return b.Put([]byte(name), data.EncryptWithAD(randomBytes(32), h.ad(name, wire)))
+		})
+	}
+}
+
+func BenchmarkV3ReadStore(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "store")
+	pass := []byte("test")
+	id, err := createV3Store(path, pass)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := readV3Store(path, pass)
+		if err != nil || got != id {
+			b.Fatalf("read identity: %v", err)
+		}
+	}
+}
