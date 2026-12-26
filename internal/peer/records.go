@@ -1,0 +1,282 @@
+package peer
+
+import (
+	"context"
+	"crypto/sha512"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/kamune-org/kamune/internal/box/pb"
+	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+var (
+	ErrRetired   = errors.New("peer connection retired")
+	ErrPeerClose = errors.New("authenticated peer close")
+)
+
+// One intent identifies one authenticated exchange. This is private
+// in-memory state, never a serialized session or a recovery credential.
+type attachment struct {
+	id     sessionID
+	pin    peerpin.Revision
+	req    request
+	result decision
+	final  [sha512.Size]byte
+	side   role
+}
+
+type ending byte
+
+const (
+	interrupted ending = iota
+	localClose
+	peerClose
+)
+
+// Only tests implement this contract. The owner must hold the matching
+// reservation and recheck the pin, ownership, pair generation, eligibility
+// and cancellation atomically with commit. On revocation, invalidate
+// under owner serialization and run the returned cleanup after unlocking.
+// A failed commit must neither retain nor call invalidate.
+type recordOwner interface {
+	attach(context.Context, attachment, func() func()) error
+	detach(attachment, ending)
+}
+
+// Copies share both serial queues, the retirement gate and all counters.
+type records struct{ *recordState }
+
+type recordState struct {
+	wire            carrier
+	owner           recordOwner
+	done            chan struct{}
+	pongs           chan [8]byte
+	probe           *challenge
+	out, in         *direction
+	exporter        []byte
+	local           peercred.Key
+	attached        attachment
+	writeMu, readMu sync.Mutex
+	mu              sync.Mutex
+}
+
+// activate is the last action of the serial handshake driver. The shared
+// claim also prevents duplicate installation through a copy of verified.
+func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
+	if v.claimed == nil || !v.claimed.CompareAndSwap(false, true) {
+		return records{}, ErrState
+	}
+	defer v.h.discard()
+	if w == nil {
+		return records{}, ErrState
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			err = errors.Join(err, w.Close())
+		}
+	}()
+	if o == nil || v.pin.Identity == (attest.PublicIdentity{}) {
+		return records{}, ErrState
+	}
+	if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
+		return records{}, err
+	}
+	intent := attachment{
+		pin: v.pin, side: v.h.side, req: v.h.req, result: v.h.result,
+	}
+	keys, err := v.h.derive()
+	if err != nil {
+		return records{}, err
+	}
+	defer keys.discard()
+	intent.id, intent.final = keys.id, keys.final
+	out, err := newDirection(keys.id, c2s, keys.c2s)
+	if err != nil {
+		return records{}, err
+	}
+	in, err := newDirection(keys.id, s2c, keys.s2c)
+	if err != nil {
+		return records{}, err
+	}
+	if intent.side == listener {
+		out, in = in, out
+	}
+	r := records{&recordState{
+		wire: w, owner: o, attached: intent, local: v.key,
+		out: out, in: in, exporter: keys.exporter,
+		done: make(chan struct{}), pongs: make(chan [8]byte, 1),
+	}}
+	keys.exporter = nil
+	if err := o.attach(v.ctx, intent, r.invalidate); err != nil {
+		clear(r.exporter)
+		return records{}, err
+	}
+	committed = true
+	// The owner now has an attachment. Cancellation here is a detach,
+	// never a rollback of a successful commit.
+	if err := v.ctx.Err(); err != nil {
+		r.interrupt()
+		return records{}, err
+	}
+	select {
+	case <-r.done:
+		return records{}, ErrRetired
+	default:
+	}
+	go r.answerPings()
+	return r, nil
+}
+
+// Mark retirement before releasing any serial queue. Close can block
+// or reenter the owner, so run cleanup outside every lock.
+func (r records) retireLocked(why ending) func() {
+	if r.out == nil {
+		return func() {}
+	}
+	close(r.done)
+	r.out.aead, r.in.aead = nil, nil
+	r.out, r.in = nil, nil
+	clear(r.exporter)
+	r.exporter = nil
+	r.local = peercred.Key{}
+	r.probe = nil
+	o, intent := r.owner, r.attached
+	r.owner, r.attached = nil, attachment{}
+	return func() {
+		_ = r.wire.Close()
+		o.detach(intent, why)
+	}
+}
+
+func (r records) invalidate() func() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.retireLocked(interrupted)
+}
+
+func (r records) interrupt() {
+	cleanup := r.invalidate()
+	cleanup()
+}
+
+func (r records) send(route pb.Route, data []byte) error {
+	return r.write(route, data, nil)
+}
+
+func (r records) write(route pb.Route, data []byte, p *challenge) error {
+	var cleanup func()
+	r.writeMu.Lock()
+	defer func() {
+		r.writeMu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.out == nil {
+		return ErrRetired
+	}
+	if p != nil {
+		if r.probe != nil {
+			return ErrProbePending
+		}
+		if err := p.expired(); err != nil {
+			return err
+		}
+	}
+	plain, err := r.out.prepare(r.local, route, data, time.Now())
+	if err != nil {
+		if errors.Is(err, ErrRecordLimit) || errors.Is(err, peercred.ErrClosed) {
+			cleanup = r.retireLocked(interrupted)
+		}
+		return err
+	}
+	wire, err := r.out.seal(plain)
+	clear(plain)
+	if err != nil {
+		cleanup = r.retireLocked(interrupted)
+		return err
+	}
+	if p != nil {
+		r.probe = p
+	}
+	r.mu.Unlock()
+	n, err := r.wire.writeFrame(wire)
+	r.mu.Lock()
+	if err == nil && n != len(wire) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		cleanup = r.retireLocked(interrupted)
+		return err
+	}
+	if r.out == nil {
+		return ErrRetired
+	}
+	if route == closeChat {
+		cleanup = r.retireLocked(localClose)
+	}
+	return nil
+}
+
+// Read and authenticate one record. Controls never reach the application.
+// The client driver must recheck liveness when delivering any queued work.
+func (r records) read(evidence bool) (record, error) {
+	var cleanup func()
+	r.readMu.Lock()
+	defer func() {
+		r.readMu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+	select {
+	case <-r.done:
+		return record{}, ErrRetired
+	default:
+	}
+	raw, err := r.wire.readFrame(recordLength)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.in == nil {
+		return record{}, ErrRetired
+	}
+	if err != nil {
+		if !errors.Is(err, ErrIdle) {
+			cleanup = r.retireLocked(interrupted)
+		}
+		return record{}, err
+	}
+	rec, err := r.in.open(r.attached.pin.Identity, raw, evidence)
+	if err != nil {
+		cleanup = r.retireLocked(interrupted)
+		return record{}, err
+	}
+	switch rec.metadata.Route {
+	case closeChat:
+		cleanup = r.retireLocked(peerClose)
+		return record{}, ErrPeerClose
+	case pong:
+		r.acceptPong([8]byte(rec.data))
+	case ping:
+		r.mu.Unlock()
+		select {
+		case r.pongs <- [8]byte(rec.data):
+		case <-r.done:
+		}
+		r.mu.Lock()
+		if r.in == nil {
+			return record{}, ErrRetired
+		}
+	default:
+		return rec, nil
+	}
+	return record{}, nil
+}

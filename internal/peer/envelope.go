@@ -92,7 +92,11 @@ func envelope(
 	if err != nil {
 		return nil, err
 	}
-	n, err := choosePadding(proto.Size(body), int(draw.Int64()))
+	return marshalPadded(body, int(draw.Int64()))
+}
+
+func marshalPadded(body *pb.SignedTransport, percent int) ([]byte, error) {
+	n, err := choosePadding(proto.Size(body), percent)
 	if err != nil {
 		return nil, err
 	}

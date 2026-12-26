@@ -35,7 +35,7 @@ func readVectors[T any](t testing.TB, group string, makeCases func() []T) []T {
 	t.Helper()
 	a := require.New(t)
 	name := vectorDir + "peer-" + group + ".json"
-	if *generate == group {
+	if makeCases != nil && *generate == group {
 		file := vectors[T]{vectorFormat, makeCases()}
 		raw, err := json.Marshal(file, json.Deterministic(true), jsontext.WithIndent("  "))
 		a.NoError(err)

@@ -3,6 +3,7 @@ package peer
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peercred"
@@ -43,13 +44,14 @@ type pending struct {
 // A verified pin still needs a revision check at local attachment. Store
 // and pairing policy must authorize any session decision independently.
 type verified struct {
-	ctx  context.Context
-	h    *handshake
-	key  peercred.Key
-	pins peerpin.Owner
-	pin  peerpin.Revision
-	path path
-	req  request
+	ctx     context.Context
+	h       *handshake
+	claimed *atomic.Bool
+	key     peercred.Key
+	pins    peerpin.Owner
+	pin     peerpin.Revision
+	path    path
+	req     request
 }
 
 func (p policy) prepare(ctx context.Context, side role) (*pending, error) {
@@ -192,7 +194,8 @@ func (a *pending) authenticate(
 		return nil, err
 	}
 	return &verified{
-		ctx: ctx, h: h, key: a.key, pin: pin, pins: a.pins,
+		ctx: ctx, h: h, claimed: new(atomic.Bool),
+		key: a.key, pin: pin, pins: a.pins,
 		path: a.path, req: got.request,
 	}, nil
 }
