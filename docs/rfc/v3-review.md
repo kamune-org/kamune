@@ -46,8 +46,8 @@ running across transports remain RFC007 work.
 
 **Design review passed for exclusive creation and read-only validation.**
 The reviewer required a precise layout and bounded KDF before coding.
-A follow-up review cleared the following prototype. Its functions are
-private to the engine and called only by tests. No client can select it.
+A follow-up review cleared the following prototype. Its storage functions
+are private to the engine. Only tests can select the prototype.
 
 **Unaffected under §5.0** for local identity consistency, assuming
 independent randomness, symmetric protection and a protected endpoint.
@@ -59,19 +59,24 @@ passphrase still permits guessing. This provides no rollback protection.
 
 ### Prototype layout
 
-The sole Bolt bucket is `kamune/store/3`. Require exactly these seven
+The sole Bolt bucket is `kamune/store/3`. Require exactly these eight
 leaf values before running the KDF. The first three fields are public
 and bound into every sealed value. Sizes include nonce and tag.
 
 | Key | Bytes | Contents |
 | --- | ---: | --- |
-| `format` | 3 | Schema and identity header, hex `03 01 01` |
+| `format` | 4 | Schema, identity header and layout revision, hex `03 01 01 02` |
 | `id` | 32 | Random store identifier |
 | `salt` | 32 | Independent Argon2id salt |
 | `wrapped` | 72 | Wrapped fresh 32-byte data secret |
 | `identity` | 2,026 | Sealed RFC007 public identity |
 | `ed25519` | 72 | Sealed 32-byte Ed25519 seed |
 | `mldsa65` | 72 | Sealed 32-byte ML-DSA-65 seed |
+| `pins` | 41–64,361 | Sealed table of up to 32 contact pins |
+
+The pin revision supersedes the private seven-field prototype. Reject
+its marker `03 01 01` before the KDF and writable promotion, even if
+someone added a table. Never create missing fields on reopen.
 
 The prototype takes a nonempty passphrase. Argon2id uses three passes,
 64 MiB, four lanes and 32 output bytes. The existing HKDF-SHA512 helper
@@ -81,7 +86,8 @@ storage labels do not enter the protocol registry. Each XChaCha20-Poly1305
 value has a fresh 24-byte nonce, ciphertext and 16-byte tag. Associated
 data concatenates the engine's v1 `valueAD` for the bucket and key,
 `format`, `id` and `salt`. Both seed records also append the complete
-public identity. A salt change requires atomic resealing.
+public identity. The pin table appends that identity and the byte `01`.
+A salt change requires atomic resealing.
 
 Create exclusively with mode 0600. Use a five-second Bolt lock timeout.
 Check the commit and close results and sync the parent directory on Unix.
@@ -108,7 +114,7 @@ A missing primitive or failed check makes writable access unavailable.
 1. Open the existing file read-only. Under Bolt's shared lock, validate
    the schema, passphrase and both keys. Retain the store ID, public
    identity and SHA-512/256 of all file bytes. The prototype bounds the
-   seven-field store at 1 MiB. This is not a limit for future history.
+   identity and pin store at 1 MiB. Future history needs a separate bound.
 2. While the shared lock and original handle are live, acquire a second
    handle by the platform mechanism below. Never request creation,
    truncation or mode changes. Refuse existing extra hard links.
@@ -259,8 +265,8 @@ with empty algorithm contexts. A digest on its own cannot establish
 what it covers. The handshake must bind the actual events and signer,
 check Finished and enforce every expectation and verifier decision.
 
-The private engine owner keeps only the credential from the final Bolt
-validation. Closing the store first waits for signing and disables all
+The private engine owner retains the credential and pin cipher from final
+Bolt validation. Closing the store waits for signing and disables all
 copies. Clearing owned buffers cannot guarantee erasure of copies in
 the Go runtime and cryptographic libraries. The credential exposes no
 private key export, arbitrary signing, service or pairing operation.
@@ -389,6 +395,41 @@ reviewed prototype permits enrollment and matching only. Its bounded
 sealed table discloses the count through length. It adds no rollback
 protection. No client or storage migration is approved.
 
+The plaintext starts with a one-byte count and contains exactly that
+many 2,010-byte entries. Each entry holds a nonzero 16-byte local contact
+reference, an eight-byte big-endian revision of one and the full remote
+identity. Require strictly increasing contacts, a valid identity other
+than the local one and no extra bytes. Absence is revision zero and has
+no entry. Check the sealed size and stride before Argon2id. Validate the
+whole table during both opens and inside each pin transaction.
+
+The owner serializes enrollment, comparison and close. A match uses a
+read transaction. Enrollment rereads the table, requires absence, stages
+a new seal and checks cancellation immediately before allowing commit.
+Cancellation after this decision can leave a committed pin even when
+the handshake fails. An uncertain commit disables all owner and signer
+handles until a fresh validated reopen. Incognito uses the same revision
+and scope checks in an isolated memory context with a new key.
+
+**Test bridge review passed.** Only the `kamune_v3_integration` build
+tag exposes the narrow engine helpers. They require a Go test binary
+before accessing files or generating keys. They return a signing handle,
+a single contact owner and a closer. The [native workflow][ci] runs both
+the engine tests and the tagged peer tests.
+
+On darwin/arm64 the 32-contact store reopened at 524,288 bytes. Tests
+checked unique nonces, absence of plaintext contacts and keys, unchanged
+transaction IDs for matches and rejected writes, and correctly sealed
+inconsistent tables. Both possible outcomes of an uncertain commit
+required reopen. Process exit before and after the Bolt commit preserved
+absence and enrollment respectively across two restarts.
+
+Both handshake roles used the actual owners in tests. Changed keys failed
+before prompting. Concurrent approvals, loss of Confirm, refusal, stale
+callbacks, close and reopens with identical keys exercised the revision
+boundary. Selecting a local contact on an unrestricted listener remains
+open. No selection may depend on the clear hello or a claimed name.
+
 ## Peer record design
 
 **Independent design review passed** before isolated implementation.
@@ -403,4 +444,90 @@ sequence, correct AEAD context, independent trust and key disposal.
 Sizes and timing remain visible. **Degraded** for separate Ed25519
 authorship evidence. The signature remains mandatory. It grants no
 durable authority. Key installation requires the same verified exchange
-and successful attachment. Carrier and lifetime checks remain open.
+and successful attachment.
+
+### Frame and carrier evidence
+
+**Independent carrier design review passed for isolated tests.** The §5.0
+assessment above applies. Only test code supplies an attachment owner.
+The shared claim consumes one verified exchange. A successful attachment
+binds the side, exact request and decision codes, pin, ID and final hash.
+The owner keeps the exporter privately. Cancellation after local commit
+detaches the connection. It cannot roll back the committed attachment.
+
+Independent read and write queues span carrier I/O. Retirement disables
+both keys before the next queued operation. Only a timeout with no bytes
+consumed can retry. Tests cover truncation, uncertain writes even after
+all bytes, blocked I/O in both directions, exhaustion, prior ciphertext
+after role reversal and concurrent use of copies. A bounded Pong queue
+lets simultaneous Pings complete on an unbuffered stream. Authenticated
+Close, interruption and malformed controls have distinct outcomes.
+
+The [record vectors](testdata/v3/peer-records.json) follow `peer.new`
+with two chats, Ping, Pong and Close. They include the signing inputs,
+padding, plaintext, associated data, derived nonces and wire bytes. The
+tests regenerate both directions from the recorded handshake and open
+the frozen wire bytes separately. A Python calculation and OpenSSL
+signing independently reproduced the keys, IDs, metadata, nonces, AD,
+signatures and padded plaintext. The Go tests check the ciphertext.
+The five handshake frames and records also crossed loopback TCP, KCP
+over the existing UDP path and an in-memory relay Message codec. Service
+authentication, relay transport overhead and live routing remain open.
+
+### Padding measurements
+
+One 1,000-iteration sample per case on the same Mac measured signing,
+padding, sealing, transfer, opening and signature verification. Sizes
+include the tag and exclude carrier overhead. Times are per operation.
+The smallest-bucket comparison is available only in the benchmark.
+
+| Carrier and input | Baseline bytes | Smallest bytes | Baseline µs | Smallest µs |
+| --- | ---: | ---: | ---: | ---: |
+| TCP, 80-byte chat | 823.4 | 528 | 67.3 | 57.7 |
+| TCP, Ping | 890.5 | 528 | 57.8 | 57.4 |
+| TCP, 32 KiB payload | 65,447 | 65,447 | 261.8 | 264.4 |
+| KCP, 80-byte chat | 928.9 | 528 | 75.2 | 70.4 |
+| KCP, Ping | 872.1 | 528 | 74.2 | 69.5 |
+| KCP, 32 KiB payload | 65,447 | 65,447 | 1,001.9 | 875.6 |
+| Message codec, 80-byte chat | 850.0 | 528 | 45.5 | 44.2 |
+| Message codec, Ping | 919.7 | 528 | 46.0 | 44.3 |
+| Message codec, 32 KiB payload | 65,447 | 65,447 | 253.5 | 252.4 |
+
+All short baseline samples reached a maximum of 16,400 wire bytes.
+Random selection affects the averages. A 32 KiB payload plus the signed
+envelope requires the largest bucket under either policy. These samples
+do not settle the proposed limits or establish production latency.
+
+```sh
+go test -race -count=1 -tags kamune_v3_integration ./internal/peer
+go test -run '^$' -bench '^BenchmarkRecordPadding$' -benchtime=1000x \
+  ./internal/peer
+```
+
+## Listener admission design
+
+**Independent design review passed for isolated implementation.**
+**Unaffected under §5.0** for identity, connection keys and accepted
+records under the same verification assumptions. **Degraded** for UDP
+path protection and availability. Routing, a source or a cookie grants
+no trust. No service or client switch is approved.
+
+Apply RFC008 rate limits before reserving work. Count reliable sources
+at accept and forgeable sources only after the complete proof and
+Finished. Use the shared addressless network bucket for rate checks on
+forgeable and relayed paths. Include relay connections in the aggregate
+limit. Only waiting and hello stages can evict their own members. Keep
+canceled work charged while it drains, including nonpreemptible signing.
+
+Use the RFC007 measurement budgets. The aggregate authenticated pool
+has no settled size. Start with 256 for testing. Include one-time relay
+queue delay from authenticated Matched and refuse when full. The earliest
+applicable discovery or waiting deadline wins through validation of the
+first inbound hello, including at equality. Keep a timely handoff and its
+original timing independently of the discovery timer. Serialize release
+and transfer with cancellation and shutdown.
+
+The tests need fixed contacts, a cancellable Message carrier, controlled
+deadline cases, per-stage capacity checks and measured hybrid workloads.
+Production sizing, unrestricted contact selection, RFC010 shared-route
+ownership and the durable attachment transaction remain open.
