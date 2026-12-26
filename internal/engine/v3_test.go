@@ -228,7 +228,7 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65"} {
+	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins"} {
 		key := []byte(name)
 		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
 			return b.Delete(key)
@@ -240,6 +240,27 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 	mutate("unknown schema", ErrV3Format, func(b *bolt.Bucket) error {
 		return b.Put([]byte("format"), []byte{4, 1, 1})
 	})
+	mutate("previous seven-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("pins")); err != nil {
+			return err
+		}
+		return b.Put([]byte("format"), []byte{3, 1, 1})
+	})
+	mutate("old marker with table", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("format"), []byte{3, 1, 1})
+	})
+	mutate("nested pin bucket", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("pins")); err != nil {
+			return err
+		}
+		_, err := b.CreateBucket([]byte("pins"))
+		return err
+	})
+	for _, n := range []int{42, 41 + v3EntrySize - 1, 41 + 33*v3EntrySize} {
+		mutate("invalid table size", ErrV3Format, func(b *bolt.Bucket) error {
+			return b.Put([]byte("pins"), make([]byte, n))
+		})
+	}
 	mutate("extra field", ErrV3Format, func(b *bolt.Bucket) error {
 		return b.Put([]byte("unknown"), []byte{1})
 	})

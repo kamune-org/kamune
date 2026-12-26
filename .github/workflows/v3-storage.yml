@@ -43,3 +43,4 @@ jobs:
         run: |
           go version
           go test -race -count=1 -v -run '^TestV3' ./internal/engine
+          go test -race -count=1 -tags kamune_v3_integration ./internal/peer

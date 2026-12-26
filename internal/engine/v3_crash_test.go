@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/peerpin"
 )
 
 // Exit without running any cleanup, with the relevant handles still live.
@@ -83,6 +85,64 @@ func TestV3ReopenProcessExit(t *testing.T) {
 			a.Equal(id, db.key.Identity())
 			a.NoError(db.Close())
 			check(true)
+		})
+	}
+}
+
+func TestV3EnrollmentProcessExit(t *testing.T) {
+	const stopped = 43
+	pass := []byte("test")
+	a := require.New(t)
+	contact := peerpin.Contact{5}
+	id := syntheticV3Peer(t, 5)
+	if args := flag.Args(); len(args) == 3 && args[0] == "v3-pin-exit" {
+		s, err := reopenV3(args[2], pass)
+		a.NoError(err)
+		defer runtime.KeepAlive(s)
+		if args[1] == "before" {
+			// Exit after staging the Put and before Bolt can commit.
+			s.db = pinTransaction{v3Database: s.db, after: func() {
+				os.Exit(stopped)
+			}}
+		}
+		p := s.pinsFor(contact)
+		got, err := p.Commit(t.Context(), pinSnapshot(t, p), id)
+		a.NoError(err)
+		a.Equal(id, got.Identity)
+		a.Equal("after", args[1])
+		os.Exit(stopped)
+	}
+
+	exe, err := os.Executable()
+	a.NoError(err)
+	for _, stage := range []string{"before", "after"} {
+		t.Run(stage, func(t *testing.T) {
+			a := require.New(t)
+			path := filepath.Join(t.TempDir(), "db")
+			local, err := createV3Store(path, pass)
+			a.NoError(err)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestV3EnrollmentProcessExit$",
+				"--", "v3-pin-exit", stage, path)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			a.ErrorAs(err, &exit, "%s", out)
+			a.Equal(stopped, exit.ExitCode(), "%s", out)
+			for range 2 {
+				s, err := reopenV3(path, pass)
+				a.NoError(err)
+				a.Equal(local, s.key.Identity())
+				got := pinSnapshot(t, s.pinsFor(contact))
+				if stage == "before" {
+					a.Zero(got.Identity)
+					a.Zero(got.Number)
+				} else {
+					a.Equal(id, got.Identity)
+					a.EqualValues(1, got.Number)
+				}
+				a.NoError(s.Close())
+			}
 		})
 	}
 }

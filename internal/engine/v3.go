@@ -19,9 +19,10 @@ import (
 // RFC006 §6.4 bootstrap prototype. Neither operation exposes a writable
 // store. Keep separate from NewBoltDB and its v2 repair and upgrade paths.
 const (
-	v3Bucket   = "kamune/store/3"
-	v3Format   = "\x03\x01\x01" // schema, identity format, identity suite
-	v3Overhead = 24 + 16        // XChaCha20-Poly1305 nonce and tag
+	v3Bucket = "kamune/store/3"
+	// Schema, identity format, identity suite, local layout revision.
+	v3Format   = "\x03\x01\x01\x02"
+	v3Overhead = 24 + 16 // XChaCha20-Poly1305 nonce and tag
 )
 
 var (
@@ -184,6 +185,7 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 		"identity": data.EncryptWithAD(wire, h.ad("identity", nil)),
 		"ed25519":  data.EncryptWithAD(ed, h.ad("ed25519", wire)),
 		"mldsa65":  data.EncryptWithAD(ml, h.ad("mldsa65", wire)),
+		"pins":     data.EncryptWithAD([]byte{0}, h.pinAD(wire)),
 	} {
 		if err := b.Put([]byte(key), value); err != nil {
 			return zero, err
@@ -192,19 +194,24 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	return id, nil
 }
 
-func validateV3(tx *bolt.Tx, pass []byte) (peercred.Key, error) {
-	var zero peercred.Key
+// Reject earlier layouts, nested buckets and invalid sizes before the
+// passphrase KDF or writable promotion. Never infer a missing empty table.
+func v3Layout(tx *bolt.Tx) (*bolt.Bucket, error) {
 	root := tx.Cursor()
 	name, _ := root.First()
 	if string(name) != v3Bucket {
-		return zero, ErrV3Format
+		return nil, ErrV3Format
 	}
 	if extra, _ := root.Next(); extra != nil {
-		return zero, ErrV3Format
+		return nil, ErrV3Format
 	}
 	b := tx.Bucket(name)
 	if b == nil || string(b.Get([]byte("format"))) != v3Format {
-		return zero, ErrV3Format
+		return nil, ErrV3Format
+	}
+	size := len(b.Get([]byte("pins")))
+	if !validV3PinSize(size) {
+		return nil, ErrV3Format
 	}
 	sizes := map[string]int{
 		"format": len(v3Format), "id": 32, "salt": 32,
@@ -212,6 +219,7 @@ func validateV3(tx *bolt.Tx, pass []byte) (peercred.Key, error) {
 		"identity": attest.PublicIdentitySize + v3Overhead,
 		"ed25519":  ed25519.SeedSize + v3Overhead,
 		"mldsa65":  mldsa.PrivateKeySize + v3Overhead,
+		"pins":     size,
 	}
 	err := b.ForEach(func(k, v []byte) error {
 		size, ok := sizes[string(k)]
@@ -222,9 +230,22 @@ func validateV3(tx *bolt.Tx, pass []byte) (peercred.Key, error) {
 		return nil
 	})
 	if err != nil || len(sizes) != 0 {
-		return zero, ErrV3Format
+		return nil, ErrV3Format
 	}
+	return b, nil
+}
 
+type v3Secrets struct {
+	key  peercred.Key
+	pins v3PinCipher
+}
+
+func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
+	var zero v3Secrets
+	b, err := v3Layout(tx)
+	if err != nil {
+		return zero, err
+	}
 	h := v3Header{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
 	wrap, err := h.wrapCipher(pass)
 	if err != nil {
@@ -270,5 +291,10 @@ func validateV3(tx *bolt.Tx, pass []byte) (peercred.Key, error) {
 		key.Close()
 		return zero, ErrV3Identity
 	}
-	return key, nil
+	pins := v3PinCipher{cipher: data, ad: h.pinAD(wire)}
+	if _, err := pins.load(b, id); err != nil {
+		key.Close()
+		return zero, err
+	}
+	return v3Secrets{key: key, pins: pins}, nil
 }

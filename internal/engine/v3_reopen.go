@@ -9,11 +9,10 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// This bound applies only to the seven-field bootstrap prototype.
+// This bound applies only to the identity and pin prototype.
 const v3BootstrapLimit = 1 << 20
 
 var (
@@ -26,41 +25,30 @@ type v3State struct {
 	storeID  [32]byte
 }
 
-// Only the final, validated writer may keep a signing credential.
-type v3Store struct {
-	db  *bolt.DB
-	key peercred.Key
-}
-
-func (s *v3Store) Close() error {
-	s.key.Close()
-	return s.db.Close()
-}
-
 func inspectV3(db *bolt.DB, pass []byte) (v3State, error) {
-	state, key, err := unlockV3(db, pass)
-	key.Close()
+	state, secrets, err := unlockV3(db, pass)
+	secrets.key.Close()
 	return state, err
 }
 
-func unlockV3(db *bolt.DB, pass []byte) (v3State, peercred.Key, error) {
+func unlockV3(db *bolt.DB, pass []byte) (v3State, v3Secrets, error) {
 	var state v3State
-	var key peercred.Key
+	var secrets v3Secrets
 	err := db.View(func(tx *bolt.Tx) error {
 		var err error
-		key, err = validateV3(tx, pass)
+		secrets, err = validateV3(tx, pass)
 		if err != nil {
 			return err
 		}
-		state.identity = key.Identity()
+		state.identity = secrets.key.Identity()
 		copy(state.storeID[:], tx.Bucket([]byte(v3Bucket)).Get([]byte("id")))
 		return nil
 	})
 	if err != nil {
-		key.Close()
-		return v3State{}, peercred.Key{}, err
+		secrets.key.Close()
+		return v3State{}, v3Secrets{}, err
 	}
-	return state, key, nil
+	return state, secrets, nil
 }
 
 // A candidate owns a descriptor for the validated file. The caller must
@@ -214,13 +202,14 @@ func (c *v3Candidate) openWriter(
 	if err != nil {
 		return nil, err // Bolt owns f even on failure.
 	}
-	got, key, err := unlockV3(db, pass)
-	store := &v3Store{db: db, key: key}
+	got, secrets, err := unlockV3(db, pass)
 	if err != nil || got != c.state {
-		return nil, errors.Join(ErrV3Changed, err, store.Close())
+		secrets.key.Close()
+		return nil, errors.Join(ErrV3Changed, err, db.Close())
 	}
 	if err := c.loc.check(c.info); err != nil {
-		return nil, errors.Join(err, store.Close())
+		secrets.key.Close()
+		return nil, errors.Join(err, db.Close())
 	}
-	return store, nil
+	return newV3Store(db, secrets), nil
 }
