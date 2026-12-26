@@ -1,1726 +1,1074 @@
-# RFC: Rendezvous Tokens Derived from the Peer Pair
+# RFC010 — Pairing and rendezvous tokens
 
-**Status:** Draft
-
-This proposal is not in the tree. Pair tokens and reconnect tokens
-from the handshake exporter are not a shipped wire format. The relay
-and broker tokens in the tree are the ones in [RELAY.md](../RELAY.md).
-
-**Target:** Kamune Protocol Specification before v1.0 (not scheduled)
-
-**Relates to:** §5.2 (Session Data), §6 (Protocol Flow), §7 (Encryption and
-Key Derivation), §9.3 (Relay), §11.3 (Stored Entities), §13 (Constants and
-Limits), §14 (Error Conditions); RELAY.md "Threat Model", "Frame Schema",
-"Connection Flow", "Token Lifecycle", "Session Lifetime", "Go Client",
-"Static Tokens", "ECDH-Derived Relay Tokens", "Relay Listener Reconnection"
-and the broker "Static Tokens"; RFC006 (overview), RFC007 (handshake), RFC008
-(UDP path), RFC009 (relay leg), RFC011 (broker)
-
----
+**Status** Draft for the next incompatible protocol. The current
+implementation still uses the formats in [RELAY](../RELAY.md).
+This draft supersedes the old static-key derivation and raw token APIs.
+It requires the new identities and fresh database in
+[RFC006](RFC006_protocol-rework.md#51-hybrid-protection-and-a-fresh-start).
 
 ## 1. Summary
 
-Replace the public static relay and broker tokens, today the SHA-256 of the
-two Ed25519 identity keys, with tokens that only the two peers can compute:
-HKDF-SHA512 over the X25519 Diffie-Hellman of the two identity keys, bound to
-the authenticated key of the relay or broker the token is used at, and to the
-direction of the rendezvous. Reconnect tokens stop using a separate ephemeral
-X25519 exchange over `SessionData` and come from RFC007's session exporter.
-Every token is 32 bytes on every wire.
-
-A connection that arrives on a pair token, or that a client dials with one,
-completes only with the pair's peer key. The library checks this before the
-`RemoteVerifier` runs, on both sides. The relay gains a `Refused` record, so a
-client can tell a missing session from a token in use, and a dialer that joins
-and stays silent can no longer hold or tear down a listener. The Go `Token`
-type prints, logs and marshals as a 12-hex-character handle.
-
-This RFC is the token part of the pre-v1.0 rework described in RFC006,
-which is not implemented now. It ships as a wire-incompatible hard cut, as
-RFC004 does: the token formats, the relay `Register` contract, the broker
-token input, the on-disk token store, the daemon JSON API and the exported
-Go API all change. No backward compatibility is kept, so
-older clients and relays must upgrade, together with RFC007, RFC009 and
-RFC011.
-
-Findings closed: RC-04 and RC-07 jointly with RFC011, RC-18, DOC-01; the
-token parts of BUS-21 and DMN-11 (partly closed). Section 20 has the detail.
-
-## 2. Current Behavior
-
-The statements below describe the current code.
-
-### 2.1 Static tokens
-
-`relayconn.TokenFromKeys` (`pkg/relayconn/token.go`) returns
-`SHA-256(lo ‖ hi)`, where `lo` and `hi` are the two raw Ed25519 public keys
-sorted bytewise. It has no secret input and no label. Anyone who knows both
-public keys (share cards, or one handshake with each peer) computes it, and
-the value is the same for both directions and at every relay and broker. The
-bus and the daemon call it through `deriveP2PToken` (`cmd/bus/p2p.go`,
-`cmd/daemon/p2p.go`) for static relay listeners and dials and for static
-broker registrations.
-
-The broker codec (`pkg/relayconn/broker/codec.go`) carries 16-byte tokens.
-`WireToken` cuts the 32-byte static token to its first 16 bytes, and the
-clients compare the token in `NOTIFY(PEER_MATCHED)` with
-`broker.TokenMatches`.
-
-### 2.2 Random tokens
-
-`SessionManager.Create` (`cmd/relay/internal/services/session.go`) draws 16
-bytes from `crypto/rand`. `CreateWith`, for a token the listener supplies,
-calls `relayconn.ValidateUserToken`: exactly 32 bytes, not all zero, not one
-repeated byte, and a byte-frequency Shannon entropy above 3 bits per byte. On
-the client, `checkRegisteredToken` accepts a relay-assigned token of 16 or 32
-bytes. A p2p listener started without a token gets one from the broker in
-`NOTIFY(TOKEN_ASSIGNED)`; tokens from `generate_p2p_token` are 16 random
-bytes drawn by the client.
-
-### 2.3 Reconnect tokens
-
-On every established session that is not incognito, both clients call
-`deriveAndStoreRelayTokens` (daemon: `dial`, `serverHandler`,
-`makeReconnectFn`; bus: `ConnectToServer`, `serverHandler`). It calls
-`relayconn.BeginRelayTokenExchange`, which sends an ephemeral X25519 public
-key in a `SessionData` frame under the field `ecdh_pubkey`. The receive loop
-hands the peer's frame to `finishRelayToken`, which calls
-`relayconn.CompleteRelayTokenPayload`. `RelayTokenPending.Complete` uses the
-raw X25519 output as the HKDF-SHA512 PRK and expands three 32-byte tokens with
-info `"kamune/relay-reconnect/v1/" ‖ u32be(i)`. The tokens are stored as the
-session meta `relay_tokens` (`storage.RelayTokensKey`).
-
-The listener side (`awaitRelayResume` in both clients, with
-`registerResumeToken` in the bus) registers the stored tokens one at a time
-and removes each from the stored list once the relay has seen it. The dialer
-side (daemon `makeReconnectFn`, and the reconnect function built in bus
-`ConnectToServer`) tries the stored list with `dialRelayFuncMultiToken`. The
-TUI takes no part; its `receiveLoop` drops `SessionData` frames.
-
-### 2.4 Binding a rendezvous to a peer
-
-`RemoteVerifier` receives the storage and the remote peer, nothing else.
-`verifyPeer` (`handshake.go`) runs on both sides (`dial.go`, `server.go`) and
-has no expected key. Nothing in the library ties a connection that arrived on
-a static token to the peer the token was computed for.
-
-The bus adds two application-level checks. On a dial to a selected peer it
-wraps the verifier with `pinPeer`, which rejects any other key before the
-verifier sees it. On its static relay and broker listeners it records the
-peer key (`peerKeySet` in `peergate.go`, `pinRelayListener`,
-`p2pListener.admitsPeer`), and `serverHandler` closes a session with another
-key through `admittedBy`. That check runs after the handshake, so the
-verifier has already run. The daemon has neither check.
-
-### 2.5 Relay registration
-
-`handleRelayConn` (`cmd/relay/internal/handlers/ws_handler.go`, used by the
-WebSocket and the TCP listeners) closes the channel without a reply when
-`Create`, `CreateWith` or `Join` fails, when `MODE_JOIN` carries no token, and
-when the mode is `MODE_UNSPECIFIED`. The three `SessionManager` failures are
-logged with `slog.Error`. A client cannot tell a missing session from a token
-in use.
-
-`Join` on a session that already has a dialer returns `ErrTokenConsumed`.
-`Leave` for either side deletes the session and closes the other side's
-channel, so a dialer that joins and leaves tears the listener down, and a
-dialer that joins and sends nothing holds the session until `session_ttl`. A
-`RelayListener` (`pkg/relayconn/listener.go`) creates its connection only
-when the dialer's first frame arrives, so the listener never learns of such a
-dialer.
-
-### 2.6 Display and logging
-
-Token entries in both clients are keyed by the token string:
-`tokenTracker.token`, `markRelayTokenConsumed`, bus `RemoveRelayToken` and
-daemon `handleRemoveRelayToken`. Log lines print the first eight hex
-characters (`logToken` in the bus, `shortToken` in the daemon). The full token
-goes into events and the UI: the daemon `relay_token` and `relay_tokens`
-events, the bus `relay-token` event, and the return value of bus
-`StartServer`, which in static mode is the static token.
-
-DAEMON.md says that with `peer_pub_b64` set, `generate_relay_token` and
-`generate_p2p_token` derive the token "via ECDH" so that only that peer can
-connect.
-
-## 3. Problems
-
-- **Squatting and address disclosure (RC-04).** Anyone who knows both public
-  keys can register a pair's static relay token first, after which the real
-  listener's `CreateWith` returns `ErrTokenInUse`. The same party can join
-  the token and hold the session, or leave and close the listener, or
-  register the token at the broker, which matches the listener and returns
-  its IP and port.
-- **No direction.** "A listens for B" and "B listens for A" share one token.
-  When both peers listen for each other on one relay, the second `CreateWith`
-  fails; when the first then dials, its `MODE_JOIN` reaches its own listener.
-  At the broker the two listeners' registrations match each other, so each
-  is sent the other's address and neither dials; under RFC011's slot rule
-  they would instead evict each other.
-- **Truncation on the broker wire (RC-07).** Static tokens lose half their
-  bytes on the broker wire, and clients need a special compare.
-- **Reconnect derivation (RC-18).** The raw X25519 output is used as an HKDF
-  PRK, and the info binds no session or identity. The exchange also costs a
-  `SessionData` round that the TUI has to drop.
-- **No identity binding (DOC-01).** With the Quick or Auto-Accept verifier, a
-  relay operator or a squatter can put another identity behind a static
-  rendezvous, while DAEMON.md presents static tokens as exclusive to the
-  peer.
-- **Tokens in logs and events (BUS-21, DMN-11).** Full tokens and token
-  prefixes reach log buffers, exported log files and UI events.
-- **Weak check (RC-19).** `ValidateUserToken` measures byte frequency, which
-  says nothing about how hard a token is to guess.
-
-## 4. Decisions
-
-### 4.1 Design decisions
-
-1. **Static pair secret: X25519 between the two Ed25519 identity keys**,
-   converted to Montgomery form (RFC 7748 section 4.1 birational map; the
-   private scalar is the Ed25519 secret scalar `SHA-512(seed)[0:32]`, clamped
-   by X25519). No new key, no change to the handshake's identity, and a
-   contact card that carries only the Ed25519 key is enough. libsodium ships
-   the same conversion (`crypto_sign_ed25519_pk_to_curve25519`,
-   `crypto_sign_ed25519_sk_to_curve25519`) and age uses it for `ssh-ed25519`
-   recipients; Thormarker (IACR ePrint 2021/509) proves joint security for
-   this reuse when the DH output is hashed. The raw DH value never leaves
-   `pkg/attest`.
-2. **HKDF-SHA512 Extract-then-Expand.** Extract with a protocol salt over the
-   DH and both identity keys (the X3DH and Noise practice of hashing public
-   keys into the key derivation); Expand with an injective fixed-layout
-   `info` that names purpose, service, direction and a reserved counter.
-3. **Tokens are bound to the authenticated service key**: the relay static
-   key of RFC009, or the broker key the client pins in the broker address
-   (RFC011). A token for relay R1 is useless at R2, and a man in the middle
-   with its own key gets a token that does not exist at the real service.
-4. **Static tokens are directional.** "A listens for B" and "B listens for A"
-   are different tokens, so both peers can listen for each other on one relay
-   or broker, and no dial reaches its own listener.
-5. **A pair rendezvous is bound to the peer's identity.** A connection that
-   arrives on a pair token, or that a client dials with one, completes only
-   if the authenticated remote key is the pair's peer key. The library
-   enforces this before the `RemoteVerifier` runs (section 7.7). Tokens stay
-   routing secrets; authentication stays with the kamune handshake (RFC007).
-6. **Reconnect tokens come from RFC007's session exporter**
-   (`Transport.ExportKeyingMaterial`, modelled on RFC 8446 section 7.5). The
-   `SessionData` `ecdh_pubkey` exchange is deleted.
-7. **Every token is 32 bytes on every wire.** The relay checks only length
-   and non-zero. `ValidateUserToken` and its entropy heuristic are deleted.
-   No API turns a human-chosen string into a token: `ParseToken` takes 64 hex
-   characters.
-8. **Tokens are secrets by default in code.** `rendezvous.Token` prints, logs
-   and marshals as a 12-hex-character handle. Only a random (bearer) token
-   can be revealed in full, for sharing.
-
-### 4.2 Maintainer decisions
-
-- The rework is not implemented now. This RFC is a Draft that targets the
-  specification before v1.0, with no release scheduled.
-- No backward compatibility: the change is a wire-incompatible hard cut, as
-  in RFC004. There is no version negotiation, no migration of stored
-  `relay_tokens`, and no acceptance of 16-byte tokens.
-- Listener identity exposure to anyone who can reach a listener, including
-  the relay operator, is accepted for now (RFC007, where KAM-10 is listed as
-  partly closed); contact-only listeners are left for a future RFC. This RFC
-  does not change what a responder reveals in the handshake. What it changes
-  depends on where the static listener waits:
-  - **Relay static listener.** The relay routes to the listener only by the
-    pair token, and only the peer and that relay's operator hold the token
-    (the operator learns it from `Register`). Before this RFC anyone who
-    knew both public keys could reach it.
-  - **Broker static listener.** The token keeps third parties from matching
-    the listener at the broker, but it does not guard the listener's
-    socket. That socket is a UDP socket with no knock key (section 9.4,
-    RFC008), and anyone who learns its UDP address can deliver an RFC007
-    ClientHello and learn the listener's identity: the broker operator,
-    which sees the address of every registrant without knowing the token
-    (RFC011 sends only `RID`), a peer that matched it earlier, or an
-    on-path observer. Today both clients pass packets on a broker punch
-    socket only from IPs that a `PEER_MATCHED` named (bus
-    `punchFilter.expect`, daemon `p2pListener.admitPeer`). Whether the new
-    listener keeps such a filter, fed from RFC011's `Match.Peer`, is RFC008
-    open question 1; how far matched-address filtering limits this
-    exposure depends on that answer.
-  - Random tokens and direct listeners stay reachable by whoever holds the
-    token or the address.
-
-  A future contact-only-listener RFC would call `attest.PairSecret` with its
-  own salt.
-
-### 4.3 Agreements with other RFCs
-
-- RFC007 runs the `PeerConstraint` check of section 7.7 in both roles (the
-  initiator before it sends its identity, the responder before its
-  verifier), sets `VerifyRequest.Pinned` for a responder whose check ran and
-  passed, and adds `ErrSelfConnection` for a remote key equal to the local
-  key. The direction byte already prevents reflection on pair tokens;
-  `ErrSelfConnection` covers random tokens.
-- RFC009 accepts `Refused` as an alternative to `Registered` for the relay's
-  record 0 (field 7 of `Frame`), gives `Dial` no positional token, and types
-  `WithToken` and `WithTokenFunc` with `pkg/rendezvous` from the start.
-- RFC011's `Endpoint.Register` takes a `rendezvous.Token`. The p2p listener
-  records the expected peer per match, and this RFC's client commits add the
-  `ExpectPeer` wrapping (section 7.7).
-
-### 4.4 Proposed defaults
-
-These are the design's recommendations. They stand unless the maintainer
-changes them.
-
-| Item | Proposed default | Reason |
-| --- | --- | --- |
-| Static token rotation | None in v1: one token per (pair, direction, service); `n = 0` kept in `info` so rotation can return without a layout change | Rotation only kept the service operator from linking one pair's registrations over days, which source IP and timing already allow, and it cost a clock dependency (section 21) |
-| Relay `dialerGrace` | 10 s | RFC007's initiator sends its first frame as soon as the relay pairs it, so 10 s leaves room for a slow link (section 13) |
-| Reconnect pool size | 3 | Index 0 is the normal case; index 1 covers a stale registration of our own at index 0; index 2 covers a second quick network change |
-| Reconnect first-frame watchdog | 10 s | Bounds a dial that a stale index-0 session swallows (section 12.4) |
-| Static listener retry | backoff 2, 4, 8, 16, 30, 30, ... s; after a session ends, 1 s plus a uniform draw in [0, 4 s) | Gives the relay time to run `Leave` for the old session; the wait after a session ends is the one the clients use today after an unused resume listener |
-
-## 5. Token Types, Before and After
-
-| Token | Today | After this RFC |
-| --- | --- | --- |
-| Relay random | relay `crypto/rand`, 16 B, shared out of band | relay `crypto/rand`, 32 B, shared out of band (bearer) |
-| Relay static | `SHA256(lo‖hi)`, 32 B, public, undirected | `HKDF(pair, "relay-static", relay_id, dir, 0)`, 32 B, secret to the pair, directional |
-| Broker random | broker `TOKEN_ASSIGNED` or client `crypto/rand`, 16 B | client `crypto/rand`, 32 B (RFC011 removes `TOKEN_ASSIGNED`) |
-| Broker static | `SHA256(lo‖hi)` cut to 16 B on the wire | `HKDF(pair, "broker-static", broker_id, dir, 0)`, 32 B; RFC011 derives `RID` from it and the token never leaves the client |
-| Relay reconnect pool | 3 × `HKDF-Expand(raw X25519 ss, "kamune/relay-reconnect/v1/" ‖ u32be(i))` after a `SessionData` exchange | 3 × `HKDF-Expand(exporter root, info("relay-reconnect", relay_id, 0x00, i))` |
-
-## 6. Threat Model
-
-Goals:
-
-- **G1.** Nobody but the two peers can compute a static token, given both
-  public keys, the pair's tokens for other services or for the other
-  direction, and the tokens of other pairs. The relay a token is bound to
-  learns it when a peer presents it in `Register`; the broker never sees it
-  (RFC011 sends `RID`).
-- **G2.** Without the pair secret, a pair's tokens for two services, or for
-  the two directions, are unlinkable. A token is stable over time at one
-  service, so that service links the registrations of one direction of one
-  pair over time. It can do that by source IP and timing anyway.
-- **G3.** A token leaves the client only after the relay proved possession of
-  the relay static key the token is bound to (RFC009's `finished_r`). Broker
-  tokens never leave the client.
-- **G4.** Reconnect tokens are fresh per established session (cold or
-  resumed) and are replaced after the next one.
-- **G5.** A session over a pair rendezvous (static or reconnect) completes
-  only with the pair's peer key, whatever the verifier mode. Anyone who
-  learns the token (the relay operator, a first-contact impostor, a reader of
-  relay logs) can at most deny service and, by dialing the listener, learn
-  its identity key as RFC007 section 8.3 allows (section 4.2); it cannot put
-  another identity behind the token.
-
-Non-goals and residual risks:
-
-- A random token shared out of band stays a bearer token. The verifier is the
-  only access control on a random-token listener.
-- The relay operator can refuse, drop, reorder, or squat a token it has seen,
-  and the broker operator the same for a `RID` (denial of service). Tokens do
-  not authenticate peers.
-- A static broker listener is a UDP socket with no knock key. The token keeps
-  third parties from matching it at the broker, but anyone who learns the
-  socket's address (the broker operator, an earlier peer, an on-path
-  observer) can reach it without the token and learn its identity, unless
-  the matched-address filter of RFC008 open question 1 is kept, which
-  narrows who can reach it (section 4.2).
-- Static tokens are classical. An adversary with a cryptographically relevant
-  quantum computer and both public keys computes `PRK_pair`, then every
-  static token and broker `RID` of the pair, past and future. Combined with
-  relay or broker logs this reveals the pair's rendezvous history and,
-  through the broker, its addresses. Today anyone can do this without a
-  quantum computer, so it is no regression. Message confidentiality stays
-  hybrid (RFC007), and the relay leg that carries the token is hybrid
-  (RFC009). A post-quantum pair secret is deferred (section 21).
-- Compromise of A's identity key reveals `PRK_AX` for every contact X. The
-  attacker can then dial any X that listens for A on a broker and learn X's
-  address. It can impersonate A anyway; the point is that a contact's
-  location privacy depends on the other side's key too.
-
-## 7. Cryptographic Construction
-
-`‖` is concatenation and `u64be(n)` is 8-byte big-endian. ASCII strings carry
-no terminator unless `0x00` is written. HKDF is HKDF-SHA512; identifiers use
-SHA-256.
-
-### 7.1 Ed25519 to X25519
-
-Inside `pkg/attest`, unexported:
-
-```
-x_priv(sk) = SHA-512(seed(sk))[0:32]              passed to crypto/ecdh, which clamps
-x_pub(pk)  = u = (1 + y) / (1 - y) mod 2^255-19   y from pk with bit 255 cleared,
-                                                  32 bytes little-endian
-```
-
-`x_pub` runs only on keys that `attest.IsValidPublicKey` accepts (canonical,
-on the curve, not of small order). `checkPoint` already excludes y in {1,
-p − 1, 0, y8, p − y8}, where y8 is the y-coordinate of the points of order 8
-(`smallOrderY` in `pkg/attest/attest.go`), so `1 − y ≠ 0` and `u ≠ 0`.
-Inputs to `x_pub` are public, so the `math/big` arithmetic `attest` already
-uses is acceptable (`filippo.io/edwards25519` is not in the module graph).
-The secret scalar is handled only by `ecdh.X25519().NewPrivateKey`, never by
-`math/big`. A torsion component on the peer's point does not matter: the
-clamped scalar is a multiple of 8.
-
-### 7.2 Pair secret
-
-```
-dh       = X25519(x_priv(self), x_pub(peer))      crypto/ecdh rejects all-zero
-lo, hi   = the two raw 32-byte Ed25519 keys, sorted bytewise ascending
-PRK_pair = HKDF-Extract(SHA-512, salt = "kamune/pair/v1", IKM = dh ‖ lo ‖ hi)   64 B
-```
-
-`self == peer` is rejected (`ErrSamePeer`). With both raw keys in the IKM, a
-torsion-shifted or sign-flipped key that maps to the same `u` gives a
-different PRK. `PRK_pair` is held only in memory and recomputed on demand (one
-X25519, one HMAC). `dh` is a local variable in `attest` and is never
-returned.
-
-### 7.3 Expand info layout
-
-```
-info(purpose, svc, dir, n) =
-    "kamune/rendezvous/v1" ‖ 0x00 ‖ purpose ‖ 0x00 ‖ svc[32] ‖ dir[1] ‖ u64be(n)
-```
-
-`purpose` is one of the fixed ASCII strings below (none contains `0x00`),
-`svc` is always 32 bytes, `dir` one byte and `n` eight bytes, so the encoding
-is injective. The info for a relay static token is 75 bytes.
-
-| purpose | key | svc | dir | n | length |
-| --- | --- | --- | --- | --- | --- |
-| `relay-static` | `PRK_pair` | relay_id | 0x01 or 0x02 (7.5) | 0 | 32 |
-| `broker-static` | `PRK_pair` | broker_id | 0x01 or 0x02 (7.5) | 0 | 32 |
-| `relay-reconnect` | `reconnect_root` | relay_id | 0x00 | index 0..2 | 32 |
-| `p2p-punch` | `PRK_pair` | 32 zero bytes | 0x00 | 0 | 32 |
-
-`n` is fixed at 0 for static tokens; it is reserved for a later rotation or
-re-key counter. `p2p-punch` is RFC008's knock key for direct P2P
-(`PairKey.PunchKey()`). A direct path has no service key, so `svc` is 32
-zero bytes, and both ends need the same key, so `dir` is `0x00`. It is a MAC
-key, never a token, and never leaves the client. `dir = 0x00` means that
-something other than the pair fixes the roles (the session, for reconnect).
-
-### 7.4 Service identifier
-
-```
-service_id(pub[32]) = SHA-256("kamune/service-id/v1" ‖ 0x00 ‖ pub)
-```
-
-- `relay_id`: `pub` is RFC009's `relayleg.PublicKey` (32 raw bytes) as
-  authenticated by `finished_r`.
-- `broker_id`: `pub` is the broker X25519 public key carried in the broker
-  address (`udp://host:port?rk=rk1-...`, RFC011), which is the static key of
-  the relay that runs the broker.
-
-When the broker uses the relay's key, `relay_id == broker_id`; the purpose
-strings keep relay and broker tokens apart. When a service changes its key,
-both peers see the new key and derive new tokens together.
-
-Binding broker tokens to `broker_id` repeats what RFC011's `RID` salt already
-does. It costs nothing, since every broker address carries `rk=`; it keeps
-the relay and broker rules identical, and it keeps a pair's tokens at two
-brokers unlinkable even if a later broker version stops salting `RID` with
-its key.
-
-### 7.5 Direction
-
-```
-dir(listener) = 0x01 if the listener's raw Ed25519 key is lo
-                0x02 if it is hi
-ListenToken(purpose, svc) = Expand(PRK_pair, info(purpose, svc, dir(self), 0), 32)
-DialToken(purpose, svc)   = Expand(PRK_pair, info(purpose, svc, dir(peer), 0), 32)
-```
-
-`ListenToken` of (A, B) equals `DialToken` of (B, A) and differs from
-`ListenToken` of (B, A). The listener is the side that sends `MODE_CREATE` to
-the relay or registers `RoleListen` at the broker, whatever the kamune server
-and dialer roles are (they coincide in all clients).
-
-### 7.6 Reconnect root
-
-```
-reconnect_root = t.ExportKeyingMaterial("kamune/relay-reconnect", nil, 32)
-token_i        = HKDF-Expand(reconnect_root,
-                             info("relay-reconnect", relay_id, 0x00, i), 32)
-                 for i in 0, 1, 2
-```
-
-The exporter output is a uniform key (RFC007), so Expand alone is the correct
-RFC 5869 use; the RC-18 defect (raw X25519 output used as a PRK, no context)
-disappears with the code that had it. The root depends on RFC007's full
-transcript and hybrid (X-Wing) key schedule. Both peers compute it when the
-transport is established, cold or resumed, with no message exchange. `dir` is
-`0x00` because the previous session fixes the roles: its responder
-re-listens and its initiator re-dials. No code path listens and dials on the
-same pool, and `DialWithResume` pins the stored peer key, so a client that
-reached itself on a reconnect token would fail G5 anyway; a role byte would
-encode a constant.
-
-Pool size 3: index 0 is the normal case; the listener moves to index 1 when
-the relay still holds a stale registration of its own at index 0 (the TCP
-close not yet seen), and to index 2 after a second quick network change. More
-indices only add relay connections on a miss.
-
-### 7.7 Expected peer rule
-
-This rule implements G5. A pair rendezvous connection carries the pair's peer
-key. The handshake checks it, on both sides, once the remote identity is
-authenticated and before the `RemoteVerifier` runs:
-
-```go
-// package kamune
-
-// PeerConstraint is implemented by a Conn that may carry a session only
-// with particular peers. The handshake calls AllowPeer with the remote
-// PKIX key after the remote has proved possession of it. false aborts
-// with ErrPeerKeyMismatch before the RemoteVerifier runs.
-type PeerConstraint interface {
-	AllowPeer(pkix []byte) bool
-}
-
-// ExpectPeer wraps c so that only one of keys is accepted. With no keys
-// it returns c unchanged.
-func ExpectPeer(c Conn, keys ...[]byte) Conn
-```
-
-- **Relay.** `relayconn` conns created with `WithExpectedPeer` or `WithPair`
-  implement `AllowPeer` (byte equality on PKIX). Conns without it return
-  true.
-- **Broker and UDP.** The p2p listener records, per authenticated `Match`,
-  the expected key of the registration that matched (none for a random
-  token) under `Match.Peer` for 120 s, and wraps each conn from that address
-  with `ExpectPeer(conn, keys...)`. If any registration that matched that
-  address in the window was random, the conn is not constrained. The dialer
-  wraps its conn with `ExpectPeer(conn, peer)`. This RFC's client commits own
-  the wrapping code in `p2plistener.go`, `broker.go` and the p2p dial path.
-  They land on top of RFC011's client rewrite, and RFC008's later client
-  commit keeps the wrappers when it replaces kcp-go with
-  `ListenUDP`/`DialUDP`.
-- **Direct P2P.** When the peer key is known, the direct P2P conn
-  (`directp2p.go`) is wrapped with `ExpectPeer(conn, peer)`.
-- **Dialers** also pass RFC007's `DialWithPeerKey(peer)` whenever the peer
-  key is known. That option does not exist before RFC007's root switch, so
-  RFC007's client commit adds it on these paths; until then the conn's
-  `PeerConstraint` gives the check. On the responder side, where RFC007 has
-  no pin, `PeerConstraint` is the only check.
-
-### 7.8 Random tokens and handles
-
-```
-random token = 32 bytes from crypto/rand, not all zero
-               (relay Create; clients for broker random mode)
-handle(t)    = hex(SHA-256("kamune/token-handle/v1" ‖ 0x00 ‖ t)[0:6])   12 hex chars
-```
-
-The handle is the only token-derived string that may be logged or shown for a
-derived token.
-
-### 7.9 Test vectors
-
-Computed with Go 1.26.6 (`crypto/ed25519`, `crypto/ecdh`, `crypto/hkdf`,
-`math/big`); `relay-static, A listens` and `p2p-punch` were also reproduced
-with Python `hmac` and `hashlib`. The implementation's known-answer test must
-reproduce all of them.
-
-```
-seed_A = 01 × 32           seed_B = 02 × 32
-edA     8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c
-edB     8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394
-xA      1b1b58dd50ea14b60da17b790cd02754d970c9bab864ebb3c0f3016fe51d3f57
-xB      60346e7c911a5f6ba154129174cafe75b294ac3bbd5549632f48cec6266f8410
-dh      4181d7302557342bdb6d061c4b1eebea828ecb625c3368b7111680793307220b
-PRK     d9e99e7737ca7f04493966f553aac678a99b9f034159d8afed13d60c51296165
-        af3d6afdb61cf34af0efa7c439e27b0825ccab7bf1fb7f8e504b36b05347b5a2
-lo = edB (0x81 < 0x8a), so dir(A listens) = 0x02, dir(B listens) = 0x01
-
-relay static pub  = aa × 32
-svc(relay)  a1e8be00254100a1c26e98beae6453c6e70e27da57e7c7ab4268608abe197629
-broker pub        = bb × 32
-svc(broker) c6fffd6ded35d244a71c26931a15bbbdcaa067c96d6238dc753b3dd6587b3eba
-
-info(relay-static, svc(relay), 0x02, 0) =
-  6b616d756e652f72656e64657a766f75732f76310072656c61792d737461746963
-  00a1e8be00254100a1c26e98beae6453c6e70e27da57e7c7ab4268608abe197629
-  020000000000000000                                      (75 bytes)
-
-relay-static,  A listens  06092b9ce253d28857c1a7757a69ce3efc2a12ae9712ffef3aaca89f559c1a4a
-relay-static,  B listens  94014bc8d792d201aa674348c3735d0ffe8f189672ab8286103e2b7275de36d1
-broker-static, A listens  06fb7ac8f6aab7183c93cdd39a379abfef98ead6519d8ccb97a3c0e58b4de63d
-broker-static, B listens  6109e9bbce69faf6b6cfcef585e3fc709c35ad1374b2375033983d484858f0cc
-
-reconnect_root = 33 × 32, svc(relay)
-reconnect[0]  e753d2bc11b59e2a304a06b0bbf6c6420b3732aec3a174b8645cee37b3f45197
-reconnect[1]  edffdb7af9a324711b376ce65e65f3e9a63318a50b12020adef6b1aac64c84bf
-reconnect[2]  eff23211bd4a5558a981be9073bb1ebf5a4c52941ec77c9889d10232e05e3925
-
-handle(relay-static, A listens)  d4577ee27751
-
-p2p-punch (either side)  54367d7f800f4c3cf6360583b206a416d79aa17fe72e6ca696f0ecbf6577c72e
-  (info is 72 bytes: purpose "p2p-punch", svc 32 zero bytes, dir 0x00, n 0)
-```
-
-### 7.10 Patterns reused
-
-- Static-static DH as a shared rendezvous secret: the `ss` term of Noise KK
-  and the identity DH of X3DH; XEdDSA is the same key conversion in the other
-  direction.
-- Extract with a protocol salt, Expand with structured `info`: RFC 5869 and
-  TLS 1.3 `HKDF-Expand-Label` (RFC 8446 section 7.1).
-- Exporter: RFC 8446 section 7.5 and RFC 5705.
-- Binding a credential to a server identity: TLS 1.3 session tickets and PSK
-  identities are valid only with the server that issued them.
-- Directional keys from one shared secret: the per-direction traffic secrets
-  of TLS 1.3 and the initiator and responder keys of Noise `Split()`.
-- Expected peer: TLS client certificate pinning on the server side; SSH
-  `authorized_keys` restricted to one key per forwarded port.
-
-## 8. Wire Changes
-
-### 8.1 Relay protobuf
-
-In `pkg/relayconn/pb/relay.proto`, the field numbers of `Register` and
-`Registered` stay; the contract changes:
-
-```protobuf
-message Register {
-  bytes token = 1;  // MODE_CREATE: empty (relay picks a random 32-byte
-                    // token) or exactly 32 bytes. MODE_JOIN: exactly 32
-                    // bytes. Any other length, or 32 zero bytes: Refused
-                    // TOKEN_INVALID.
-  Mode  mode  = 2;
-  ...
-}
-message Registered {
-  bytes token = 1;  // always 32 bytes
-  ...
-}
-```
-
-A new record lets a client tell a missing session from a taken token:
-
-```protobuf
-message Frame {
-  oneof kind {
-    ...                       // fields 1 to 5 as today; 6 reserved by RFC009
-    Refused refused = 7;
-  }
-}
-
-message Refused {
-  Reason reason = 1;
-  enum Reason {
-    REASON_UNSPECIFIED = 0;
-    TOKEN_NOT_FOUND    = 1;   // MODE_JOIN: no waiting session
-    TOKEN_IN_USE       = 2;   // MODE_CREATE: token already registered;
-                              // MODE_JOIN: session already has a dialer
-    TOKEN_INVALID      = 3;   // CheckWire failed, or MODE_JOIN with no token
-    SESSION_FULL       = 4;   // max_conns reached
-    SESSION_EXPIRED    = 5;
-    BAD_REGISTER       = 6;   // MODE_UNSPECIFIED or unknown mode
-  }
-}
-```
-
-Field 6 is `auth` today; RFC009 deletes `Auth` and reserves the number.
-
-Rules:
-
-- `Refused` is valid only as the relay's record 0, in place of `Registered`
-  (RFC009: the relay's first record is `Registered`). The relay closes the
-  channel right after writing it. RFC009's alerts are sent before its
-  ServerHello; `Refused` is an authenticated record after it, so only the
-  relay that holds the relay key can send it.
-- A client that receives `Refused` after `Registered`, or a second record 0,
-  closes with RFC009's `ErrBadMessage`.
-- A `Refused` with `REASON_UNSPECIFIED`, or with a value the client does not
-  know (proto3 keeps unknown enum values as integers), maps to `ErrRefused`.
-
-The record tells the sender nothing new: a `MODE_JOIN` that gets
-`Registered`, or a closed channel, already showed whether a session existed.
-
-### 8.2 Broker contract with RFC011
-
-RFC011 owns the broker wire, and this RFC needs nothing on it. The contract is
-on RFC011's client API:
-
-- The client never sends a token. RFC011 derives
-  `RID = ExpandLabel(HKDF-Extract(salt = "kamune broker v2 rid " ‖ S_pub,
-  ikm = token), "rendezvous", "", 32)` from this RFC's 32-byte token, where
-  `ExpandLabel` uses RFC011's prefix `kamune broker v2 ` and the salt string
-  ends with a space.
-- Static P2P tokens: `pk.ListenToken(rendezvous.Broker, broker_id)` for
-  `RoleListen`, `pk.DialToken(rendezvous.Broker, broker_id)` for `RoleDial`.
-  Directional tokens put A-listens-for-B and B-listens-for-A in different
-  `RID`s, so two listeners of one pair no longer evict each other under
-  RFC011's slot rule ("same role, newer cookie: the slot moves"), and a
-  client's own `DIAL` never meets its own `LISTEN`.
-- Random P2P tokens: `rendezvous.NewRandomToken()` in the client.
-- `Endpoint.Register(ctx, tok rendezvous.Token, role)` takes this RFC's type,
-  not `[]byte`. A zero token returns `rendezvous.ErrTokenZero`; RFC011 has
-  no `ErrBadToken` and no reference to `relayconn.ValidateUserToken`.
-- No epoch overlap, so one registration per (pair, role) and no match
-  dedupe. The dialer registers once and calls `Wait` with a 30 s context
-  (RFC011).
-- `Match` carries no token or key; the client knows which registration
-  matched from the `Registration` it reads. No client compares a notified
-  token, so `broker.TokenMatches` goes with RFC011's removal of the v1 codec.
-
-## 9. Interfaces with Other RFCs
-
-### 9.1 RFC007: handshake
-
-- `func (t *Transport) ExportKeyingMaterial(label string, context []byte,
-  length int) ([]byte, error)`. This RFC uses label `kamune/relay-reconnect`
-  (RFC007 reserves the `kamune/` prefix), context nil, length 32. With these
-  arguments the call fails only after the transport is closed, and the
-  clients call it right after establishment.
-- `DialWithPeerKey(pub []byte)`, `DialWithResume(sessionID)` (which pins the
-  stored key), `Transport.Resumed()`, `Transport.SessionID()`.
-- The `PeerConstraint` check of section 7.7, in RFC007's checks on receipt.
-  Initiator: after the responder's signature and Finished verify, next to
-  the pin check, before it sends anything, so SIGMA-I identity protection
-  holds (the initiator never sends its identity to a key the conn forbids).
-  Responder: right after the initiator's signature and Finished verify,
-  before the version check and the verifier; on failure it closes without a
-  Confirm. Failure: `ErrPeerKeyMismatch`. When the check ran and passed,
-  `VerifyRequest.Pinned` is true on either side, so the Quick and
-  Auto-Accept modes behave as for a pinned initiator.
-- **Interim check.** Until RFC007's root switch lands, this RFC adds the same
-  check to today's `verifyPeer`, which already receives `cn` and `peer`:
-  `if pc, ok := cn.(PeerConstraint); ok && !pc.AllowPeer(peer.PublicKey)
-  { return ErrPeerKeyMismatch }`, before `opts.remoteVerifier`.
-  `verifyPeer` runs on both sides today, so this covers dialer and listener.
-  `ErrPeerKeyMismatch` is defined in the root `errors.go` by this RFC;
-  RFC007 keeps that definition and moves the check into its handshake.
-  Static modes do not ship in a release without one of the two.
-- Identity stays a single Ed25519 key. If RFC007 ever adds a separate X25519
-  identity key, only `attest.PairSecret` changes, and share cards must carry
-  that key.
-
-### 9.2 RFC009: relay leg
-
-- `relayleg.PublicKey [32]byte`, text form `rk1-...`. The client sends
-  `Register` only as record 0, after `finished_r` verified. A failed
-  handshake, `ErrRelayKeyUnknown` or `ErrRelayKeyChanged` returns before any
-  `TokenFunc` runs.
-- `ListenResult.RelayKey` and `(*RelayConn).RelayKey()` as RFC009 defines
-  them.
-- `Dial` has no positional token; the token is an option (section 10.4).
-  `checkRegisteredToken` keeps its role with one length,
-  `rendezvous.TokenSize`; its "sent empty" branch stays for relay-assigned
-  random tokens.
-- Record 0 from the relay is `Registered` or `Refused` (section 8.1). This
-  RFC's commits that touch `relayHandshake`, `listenHandshake` and the
-  relay's record-0 handling merge after RFC009's `Dial`/`Listen` commit and
-  after RFC009's commit that moves the relay to the new relay leg.
-- RFC009's first-contact policy is unchanged. A token derived during a first
-  contact with an impostor is bound to the impostor's key, is useless at the
-  real relay, and the impostor cannot pass G5. Waiting at an impostor is the
-  same loss any on-path attacker causes.
-
-### 9.3 RFC011: broker
-
-- Section 8.2.
-- `NewClient(a broker.Address)`, where `a.Key` is the broker's
-  `relayleg.PublicKey` from the address's `rk=`. `broker_id` is
-  `rendezvous.NewServiceID(a.Key)`; RFC011's `Client.ServiceID()` returns
-  the same value and either may be used.
-- The p2p listener and dialer apply the expected-peer rule of section 7.7.
-  `RemoveP2PToken` calling `Registration.Close`, and the dial-side `Wait`
-  with 30 s, belong to RFC011.
-
-### 9.4 RFC008: UDP path
-
-This RFC provides `PairKey.PunchKey() [32]byte` (purpose `p2p-punch`,
-section 7.3), which RFC008 uses as the direct-P2P knock key
-(`UDPWithKnockKey`). Broker P2P listeners have no knock key. This RFC's client
-commits wrap the UDP conns with `kamune.ExpectPeer` (section 7.7); RFC008
-keeps the wrappers.
-
-## 10. Go API
-
-### 10.1 `pkg/attest`
-
-New file `pairsecret.go`; commit prefix `kamune:`.
-
-```go
-// PairSecret returns HKDF-Extract(SHA-512, salt, X25519(self, peer) ‖ lo ‖ hi)
-// for this identity and peerPKIX (section 7.2). The raw DH is not exposed.
-// salt must start with "kamune/". Errors: ErrInvalidKey (peer fails
-// IsValidPublicKey or bad PKIX), ErrSameKey, an empty or unprefixed salt.
-func (a *Attest) PairSecret(peerPKIX []byte, salt string) ([64]byte, error)
-
-var ErrSameKey = errors.New("attest: peer key equals own key")
-```
-
-Unexported: `edToX25519Public(pub ed25519.PublicKey) ([]byte, error)` with
-`math/big` on the public point, and `x25519Private(seed []byte)
-(*ecdh.PrivateKey, error)` through `crypto/ecdh`. Any later static DH calls
-`PairSecret` with its own salt.
-
-### 10.2 New package `pkg/rendezvous`
-
-Commit prefix `kamune:`. The package imports `attest` only. `relayconn`,
-`relayconn/broker`, `cmd/relay` and the clients import it.
-
-```go
-package rendezvous
-
-const (
-	TokenSize         = 32
-	ReconnectPoolSize = 3
-	ReconnectLabel    = "kamune/relay-reconnect"
-)
-
-var (
-	ErrTokenSize    = errors.New("rendezvous: token must be 32 bytes")
-	ErrTokenZero    = errors.New("rendezvous: token is all zero")
-	ErrTokenFormat  = errors.New("rendezvous: token must be 64 hex characters")
-	ErrDerivedToken = errors.New("rendezvous: a derived token cannot be revealed")
-	ErrSamePeer     = errors.New("rendezvous: peer key equals own key")
-)
-
-// Token is a 32-byte rendezvous token. Its zero value is invalid.
-// It formats, logs and marshals as "tok:" + Handle().
-type Token struct {
-	b       [TokenSize]byte
-	derived bool
-}
-
-func NewRandomToken() (Token, error)
-// ParseToken trims leading and trailing ASCII whitespace, then requires
-// exactly 64 hex digits (either case, no "0x"). Zero: ErrTokenZero.
-func ParseToken(s string) (Token, error)
-// TokenFromWire takes a relay-assigned token (bearer). ErrTokenSize,
-// ErrTokenZero.
-func TokenFromWire(b []byte) (Token, error)
-// CheckWire is the relay's only token check.
-func CheckWire(b []byte) error
-
-func (t Token) Reveal() (string, error)  // lowercase hex; ErrDerivedToken
-func (t Token) Bytes() []byte            // copy, for relayconn and broker only
-func (t Token) Handle() string           // section 7.8
-func (t Token) Derived() bool
-func (t Token) IsZero() bool
-func (t Token) Equal(u Token) bool       // constant time on the bytes
-func (t Token) String() string           // "tok:" + Handle()
-func (t Token) Format(f fmt.State, verb rune)   // every verb: String()
-func (t Token) LogValue() slog.Value     // String()
-func (t Token) MarshalText() ([]byte, error)    // String()
-
-type ServiceID [32]byte
-func NewServiceID(pub [32]byte) ServiceID        // section 7.4
-
-// TokenFunc derives a token once the relay key is authenticated.
-type TokenFunc func(svc ServiceID) (Token, error)
-
-type Purpose uint8
-const (
-	Relay  Purpose = iota + 1 // "relay-static"
-	Broker                    // "broker-static"
-)
-
-type PairKey struct{ /* prk [64]byte; peer []byte; dirSelf, dirPeer byte */ }
-
-func NewPairKey(self *attest.Attest, peerPKIX []byte) (*PairKey, error)
-func (k *PairKey) Peer() []byte                              // PKIX copy
-func (k *PairKey) ListenToken(p Purpose, svc ServiceID) Token // self listens
-func (k *PairKey) DialToken(p Purpose, svc ServiceID) Token   // peer listens
-func (k *PairKey) RelayListen() TokenFunc  // ListenToken(Relay, svc)
-func (k *PairKey) RelayDial() TokenFunc    // DialToken(Relay, svc)
-func (k *PairKey) PunchKey() [32]byte      // 7.3 p2p-punch, RFC008's knock key
-
-type Exporter interface {
-	ExportKeyingMaterial(label string, context []byte, n int) ([]byte, error)
-}
-
-type ReconnectRoot [32]byte
-
-func NewReconnectRoot(e Exporter) (ReconnectRoot, error)
-// ReconnectRootFromBytes returns false unless b is 32 non-zero bytes.
-func ReconnectRootFromBytes(b []byte) (ReconnectRoot, bool)
-func (r ReconnectRoot) Token(svc ServiceID, i int) Token
-func (r ReconnectRoot) Funcs() []TokenFunc  // ReconnectPoolSize, index order
-```
-
-Derived tokens (from `PairKey` and `ReconnectRoot`) have `derived = true`.
-`NewRandomToken`, `ParseToken` and `TokenFromWire` give `derived = false` (a
-parsed token is one the user already holds in full). `NewPairKey` maps
-`attest.ErrSameKey` to `ErrSamePeer` and passes `attest.ErrInvalidKey`
-through. There is no `Destroy`: `PRK_pair` is a Go value the runtime may
-copy, so zeroing cannot be promised.
-
-One type with a `derived` flag, rather than separate bearer and pair token
-types, keeps `WithToken`, `ListenResult.Token`, RFC011's `Register` and the
-client structs single. No format, log or marshal path prints a derived token,
-and no method returns its hex: `Reveal` returns `ErrDerivedToken`, and
-`Bytes` is the wire accessor for `relayconn` and the broker client. The
-redaction tests of section 16 check this.
-
-### 10.3 Root package `kamune`
-
-`PeerConstraint` and `ExpectPeer` as in section 7.7, in the new file
-`peerconstraint.go`, and `ErrPeerKeyMismatch` in `errors.go`. Commit prefix
-`kamune:`.
-
-### 10.4 `pkg/relayconn`
-
-Commit prefix `relayconn:`. On top of RFC009's API:
-
-```go
-func Dial(ctx context.Context, a Address, opts ...Option) (*RelayConn, error)
-func Listen(ctx context.Context, a Address, opts ...Option) (*ListenResult, error)
-
-// WithToken registers (Listen) or joins (Dial) a token the caller holds.
-func WithToken(t rendezvous.Token) Option
-// WithTokenFunc derives the token from the authenticated relay key.
-func WithTokenFunc(f rendezvous.TokenFunc) Option
-// WithExpectedPeer makes the resulting conns implement
-// kamune.PeerConstraint for this PKIX key.
-func WithExpectedPeer(pkix []byte) Option
-// WithPair is WithTokenFunc(pk.RelayListen()) on Listen or
-// WithTokenFunc(pk.RelayDial()) on Dial, plus WithExpectedPeer(pk.Peer()).
-func WithPair(pk *rendezvous.PairKey) Option
-
-// AllowPeer implements kamune.PeerConstraint; true without an expected peer.
-func (c *RelayConn) AllowPeer(pkix []byte) bool
-
-var (
-	ErrNoToken        = errors.New("relayconn: dial needs a token option")
-	ErrTokenOptions   = errors.New("relayconn: more than one token option")
-	ErrTokenInUse     = errors.New("relayconn: relay reports token in use")
-	ErrTokenNotFound  = errors.New("relayconn: relay has no session for token")
-	ErrTokenInvalid   = errors.New("relayconn: relay rejected the token")
-	ErrSessionFull    = errors.New("relayconn: relay session table is full")
-	ErrSessionExpired = errors.New("relayconn: relay session expired")
-	ErrRefused        = errors.New("relayconn: relay refused the registration")
-)
-
-type ListenResult struct {    // RFC009's, one field changed
-	Listener     *RelayListener
-	Token        rendezvous.Token // was []byte
-	TTL          time.Duration
-	SessionTTL   time.Duration
-	RelayKey     relayleg.PublicKey
-	FirstContact bool
-}
-```
-
-Rules:
-
-- Option checks run before any network I/O. `Dial` with no token option
-  returns `ErrNoToken`; two of `WithToken`, `WithTokenFunc` and `WithPair`
-  return `ErrTokenOptions`. `Listen` with none registers an empty token, and
-  the relay assigns a random one, read with `TokenFromWire`.
-- A `TokenFunc` runs after `finished_r` verified, with
-  `rendezvous.NewServiceID(relayKey)`. If it returns an error or a zero
-  token, `Dial` and `Listen` close the channel without sending `Register` and
-  return that error (`ErrTokenZero` for a zero token).
-- `Refused` maps as follows: `TOKEN_NOT_FOUND` to `ErrTokenNotFound`,
-  `TOKEN_IN_USE` to `ErrTokenInUse`, `TOKEN_INVALID` to `ErrTokenInvalid`,
-  `SESSION_FULL` to `ErrSessionFull`, `SESSION_EXPIRED` to
-  `ErrSessionExpired`, and anything else (`REASON_UNSPECIFIED`,
-  `BAD_REGISTER`, unknown) to `ErrRefused` wrapping the number. A channel
-  that closes with neither record keeps the read error of RFC009's C4 state
-  (today the dial and listen helpers, `relayHandshake` and `listenHandshake`,
-  wrap it as "read registered").
-- `RelayListener` passes its expected peer to the `RelayConn` it creates.
-
-Deleted: `TokenFromKeys`, `ValidateUserToken`, `ErrTokenTooShort`,
-`ErrTokenInsufficientEntropy`, `ErrInvalidKeySize`, `RelayTokenPending` (with
-`Complete`), `BeginRelayTokenExchange`, `CompleteRelayTokenPayload`,
-`SessionDataPeerKey`, `DeriveRelayTokens`, `ErrECDHPeerKeyMissing`,
-`relayTokenSize`, `peerTokenSize`, `tokenPoolSize`, `tokenInfoPrefix`,
-`log2`. Most of `pkg/relayconn/token.go` goes.
-
-### 10.5 `cmd/relay`
-
-Commit prefix `relay:`.
-
-- `services.SessionManager.Create` returns the bytes of
-  `rendezvous.NewRandomToken()`. `CreateWith` and `Join` call
-  `rendezvous.CheckWire`. `session.go` imports `relayconn` only for
-  `ValidateUserToken` today; that import goes.
-- The session map key stays the hex of the token.
-- Silent-dialer re-arm (section 13).
-- The registration handler sends `Refused{reason}` as record 0 before closing
-  when `Create`, `CreateWith` or `Join` fails: `ErrTokenNotFound` to
-  `TOKEN_NOT_FOUND`; `ErrTokenInUse` and `ErrTokenConsumed` to
-  `TOKEN_IN_USE`; a `CheckWire` error or `MODE_JOIN` without a token to
-  `TOKEN_INVALID`; `ErrSessionFull` to `SESSION_FULL`; `ErrSessionExpired` to
-  `SESSION_EXPIRED`; an unknown mode to `BAD_REGISTER`. The write uses the
-  handler's existing write deadline; a failed write is ignored.
-- The three `slog.Error` calls for refused registrations in
-  `handleRelayConn` (code RFC009 rewrites) become `slog.Debug` with the reason
-  and the client IP, never the token. Static-listener retries and dial misses
-  are routine.
-
-### 10.6 `pkg/storage`
-
-Commit prefix `kamune:`.
-
-- Add `RelayReconnectKey = "relay_reconnect"`: a session meta holding the 32
-  raw bytes of a `ReconnectRoot`. Any other length is treated as absent.
-- Delete `RelayTokensKey` (`"relay_tokens"`) once no client uses it. No
-  migration: a leftover `relay_tokens` meta is ignored, and
-  `pruneIdleSessions` deletes it with the session.
-
-### 10.7 Names that look alike
-
-`relayconn.ErrTokenInvalid` (the relay sent `Refused TOKEN_INVALID`) and
-`relayconn.ErrInvalidRelayToken` (existing: the token in `Registered` has the
-wrong length) are different errors. So are `rendezvous.ErrSamePeer` and
-`attest.ErrSameKey` (token derivation) and `kamune.ErrSelfConnection`
-(RFC007, handshake).
-
-## 11. Error Handling
-
-| Condition | Where | Result |
-| --- | --- | --- |
-| Peer key fails `IsValidPublicKey` | `NewPairKey` | `attest.ErrInvalidKey`; client code `invalid_peer_key`; nothing registered, no fallback to random |
-| Own key equals peer key | `NewPairKey` | `ErrSamePeer`; client code `invalid_peer_key` |
-| `TokenFunc` error or zero token | `relayconn` | close before `Register`, return the error |
-| Zero `Token` passed to `Register` (RFC011) | broker client | `ErrTokenZero` |
-| Token not 32 bytes, or all zero, on the wire | relay | `Refused TOKEN_INVALID`, close, debug log without the token |
-| User pastes a 32-hex-character (old) token | `ParseToken` | `ErrTokenFormat`; client code `invalid_token`, message "tokens are 64 hex characters" |
-| `Reveal` on a derived token | client | `ErrDerivedToken`; a bug, logged at error, nothing shown |
-| Static `CREATE` gets `ErrTokenInUse` | client listener | status `waiting`, retry with backoff (12.1) |
-| Static dial gets `ErrTokenNotFound` | client dialer | client code `peer_not_listening` |
-| Remote key differs from the pair's peer | handshake | `ErrPeerKeyMismatch`; client code `peer_key_mismatch`; logged at warn with the remote fingerprint |
-| Relay authentication fails (RFC009) | `relayconn` | the `TokenFunc` is never called |
-| Stored reconnect root of the wrong length | client | treated as absent; cold start |
-
-## 12. State Machines
-
-### 12.1 Static relay listener
-
-This machine runs in the bus and the daemon. One entry per (relay address,
-peer). `generate_relay_token` or `StartServer` for a peer that already has a
-live static entry on that relay returns that entry.
-
-```
-IDLE        --start-->            REGISTERING
-REGISTERING --Registered-->       LISTENING              status active
-REGISTERING --ErrTokenInUse,
-              network error,
-              ErrSessionFull-->   WAITING(k)             status waiting
-REGISTERING --ErrRelayKeyUnknown,
-              ErrRelayKeyChanged,
-              ErrTokenInvalid-->  FAILED                 status error, needs user
-WAITING(k)  --after backoff(k)--> REGISTERING            k = k + 1
-LISTENING   --conn accepted-->    SERVING                status consumed
-LISTENING   --token_ttl expiry,
-              listener died-->    REGISTERING            immediately
-SERVING     --session ended-->    REGISTERING after 1 s + uniform [0, 4 s)
-any         --remove(id),
-              server stop-->      STOPPED                Stop() the listener
-backoff(k)  = 2, 4, 8, 16, 30, 30, ... seconds
-```
-
-A static listener serves one session at a time per relay: while the session
-runs, the relay still holds the token. The wait before registering again is
-the one the clients use today after a resume listener ends unused
-(`awaitRelayResume` in the daemon, `resumeBackoff` in the bus), and it gives
-the relay time to run `Leave` for the old session.
-
-### 12.2 Static relay dialer
-
-```
-pk   = NewPairKey(self, peer)                  error -> invalid_peer_key
-conn = relayconn.Dial(ctx, addr, WithPair(pk))
-  ErrTokenNotFound -> peer_not_listening
-  ErrTokenInUse    -> peer_busy (the peer's listener is serving a session)
-t    = kamune dial over conn with DialWithPeerKey(peer)
-  ErrPeerKeyMismatch -> peer_key_mismatch
-```
-
-One relay connection per attempt.
-
-### 12.3 Static broker rendezvous
-
-On RFC011's client API:
-
-```
-listener: once per (p2p listener, peer)
-    svc = NewServiceID(broker address key)
-    reg = ep.Register(ctx, pk.ListenToken(Broker, svc), RoleListen)
-    record reg -> expected peer pk.Peer() for 7.7
-    remove(id) -> reg.Close()
-dialer:
-    reg = ep.Register(ctx, pk.DialToken(Broker, svc), RoleDial)
-    m   = reg.Wait(30 s context)
-    KCP (after RFC008, the UDP path) to m.Peer,
-    conn wrapped with ExpectPeer(conn, pk.Peer()),
-    kamune dial with DialWithPeerKey(pk.Peer())
-```
-
-RFC011's `Registration` refreshes itself; this RFC adds no refresh loop.
-
-### 12.4 Reconnect
-
-```
-on Established (cold or resumed), both sides, unless incognito:
-    root = NewReconnectRoot(t)
-    if the transport came from DialWithResume(old) and !t.Resumed():
-        delete relay_reconnect of old; the session is new (RFC007)
-    store root under t.SessionID()
-listener re-registration (awaitRelayResume):
-    for i, f in root.Funcs():
-        Listen(ctx, addr, WithTokenFunc(f), WithExpectedPeer(peer))
-        ok -> done; ErrTokenInUse -> next i; other error -> backoff, restart at 0
-dialer reconnect (daemon makeReconnectFn, bus reconnect in ConnectToServer):
-    for i, f in root.Funcs():
-        conn = Dial(ctx, addr, WithTokenFunc(f), WithExpectedPeer(peer))
-          ErrTokenNotFound, ErrTokenInUse -> next i
-        t = kamune DialWithResume(sessionID) over conn, with a first-frame
-            watchdog: conn is closed if no frame arrives within 10 s
-          ok -> done
-          watchdog fired, or close before Established -> close conn, next i
-    exhausted -> cold start (unchanged)
-```
-
-Moving on after a handshake failure covers a stale index-0 session that the
-relay still pairs. The 10 s bound applies only to the first frame (RFC007's
-ServerHello), through a client-side `Conn` wrapper that closes the conn when
-its first `ReadBytes` has not returned in time; after that, RFC007's own
-deadlines apply. A 10 s limit on the whole handshake would break resumes
-toward a Strict responder, which prompts on every handshake, resumed ones
-included (RFC007). An `ExportKeyingMaterial` error means the transport has
-already closed (section 9.1): it is logged at warn, nothing is stored, and the
-session is not resumable through the relay. The `RouteSessionData` handler
-for `ecdh_pubkey` is deleted in both clients; `RouteSessionData` stays as a
-generic route.
-
-The root is not consumed by registering it, so the per-token removal of
-today's loop (`popRelayToken` in the daemon, `removePoolToken` in the bus)
-goes. The loop's other exits stay: the session can no longer be resumed, the
-user removed the entry, the server stopped, or the resume window passed. On
-those exits the client deletes the session's `relay_reconnect` meta where
-`dropRelayPool` deletes `relay_tokens` today.
-
-Combined with RFC007 and RFC009, both reconnect loops:
-
-- stop without retrying on RFC007's final errors (`ErrVerificationFailed`,
-  `ErrHandshakeRejected`, `ErrPeerKeyMismatch`, `ErrSelfConnection`,
-  `ErrNoResumptionState`, `ErrVersionMismatch`, `ErrUnsupportedProtocol`,
-  `ErrResumeInProgress`, `ErrResumeRefused`) and on
-  `relayconn.IsRelayTrustError(err)` (RFC009);
-- move to the next reconnect index on `relayconn.ErrTokenNotFound`,
-  `ErrTokenInUse`, or a first-frame watchdog close;
-- on other errors, back off and restart at index 0;
-- on success with `!t.Resumed()`, close the old live session, start a new
-  one with `t.SessionID()` (RFC007), delete the old session's
-  `relay_reconnect` and store the new root.
-
-## 13. Relay-Side Hardening
-
-This is the relay half of RC-04. Today a dialer that joins and sends nothing
-holds the session until `session_ttl`, and a dialer that leaves tears down the
-listener (`SessionManager.Join` and `Leave`). With pair tokens and G5 only the
-relay can do this to a static listener, but holders of a bearer random token
-still can. The change is in `cmd/relay/internal/services`:
-
-```go
-type session struct {
-	listener, dialer *exchange.Channel   // RFC009: *relayleg.Channel
-	expiry, sessionExpiry time.Time
-	joinedAt  time.Time  // new
-	forwarded bool       // new: the dialer has forwarded a Message
-}
-const dialerGrace = 10 * time.Second
-```
-
-`SessionManager` gains an unexported `now func() time.Time` (default
-`time.Now`), used by every expiry check in `session.go`, so tests can move
-time without sleeping.
-
-- `Recipient(token, sender)`: when `sender == sess.dialer`, set
-  `sess.forwarded = true` (already under `sm.mu`).
-- `Leave(token, ch)` with `ch == sess.dialer` and `!sess.forwarded`: set
-  `sess.dialer = nil`, clear `sessionExpiry`, keep the session, and do not
-  close the listener. The listener never saw the dialer (`RelayListener`
-  creates a conn only on the first `Message`), so nothing needs undoing.
-- `Join` on a session with `sess.dialer != nil && !sess.forwarded &&
-  now > joinedAt + dialerGrace`: close the old dialer and take its place. A
-  kamune initiator sends its first frame at once, so 10 s leaves room for a
-  slow link.
-- Unchanged: a dialer that forwarded anything consumes the session as today.
-
-## 14. Client Changes
-
-### 14.1 Daemon
-
-`cmd/daemon`, commit prefix `daemon:`.
-
-Token code:
-
-- Replace `deriveP2PToken` with `pairKey(peerPubB64) (*rendezvous.PairKey,
-  error)` over `store.Attester()` and `decodePeerPubKey`.
-- `listenRelayTracked` takes `[]relayconn.Option` instead of
-  `staticToken []byte`. Static mode passes `WithPair(pk)` and runs under the
-  machine of section 12.1.
-- `dialRelayFuncMultiToken` takes `[]rendezvous.TokenFunc` and the peer key.
-- `dial` (`CmdDial`): today the relay branch passes `params.Token` and the
-  p2p branch decodes `params.P2PToken`; `DialParams.PeerPubB64` is not read.
-  After this RFC, relay with `peer_pub_b64` and no `token` dials with
-  `WithPair`; p2p with `peer_pub_b64` and no `p2p_token` uses
-  `DialToken(Broker, svc)`; `token` (or `p2p_token`) together with
-  `peer_pub_b64` returns `invalid_params`, the rule the bus applies in
-  `resolveP2PDialerToken`. With `peer_pub_b64`, the kamune dial passes
-  `DialWithPeerKey` once RFC007 provides it.
-- `start_server` with `transport: relay` accepts `peer_pub_b64` and starts a
-  static listener (today it passes no token to `listenRelayTracked`), for
-  parity with the bus.
-- `relayToken` and `p2pToken` gain `ID` (8 random bytes, hex), `Handle` and
-  `Status`; `Token` is filled only for `mode == "random"`, through
-  `Reveal()`.
-- `tokenTracker` and `markRelayTokenConsumed` key by `ID`. Keyed by token
-  string, as today, an empty `Token` would match every derived entry.
-  `listenRelayTracked` stores the `ID`, not the hex of `result.Token`.
-- `handleGenerateRelayToken` returns the live static entry for a peer that
-  has one, as `GenerateP2PToken` already does; today it registers another.
-  Its peer key check moves from `parsePeerPubB64ToRaw` to `NewPairKey`.
-- `handleRemoveRelayToken` and `RemoveRelayTokenParams` take `id`.
-- p2p listener and dialer: the `ExpectPeer` wrapping of section 7.7 in
-  `p2plistener.go`, `broker.go` and, with a known peer key, `directp2p.go`.
-
-Reconnect code:
-
-- Delete `deriveAndStoreRelayTokens`, `finishRelayToken`,
-  `liveSession.relayToken` and the `SessionData` branch of the receive loop
-  (`messaging.go`). Add `storeReconnectRoot(t, session)` where
-  `deriveAndStoreRelayTokens` is called today (`dial`, `serverHandler`,
-  `makeReconnectFn`), with the rules of section 12.4.
-- `awaitRelayResume` and `makeReconnectFn` follow section 12.4;
-  `loadRelayPool` reads `RelayReconnectKey`; `popRelayToken` goes.
-
-Logs and events (the token part of DMN-11):
-
-- Every `addLogEntry` and `slog` call that prints a token or a prefix of one
-  (`shortToken`) prints `Handle()`.
-- `EvtRelayToken` (`announceRelayToken`) carries `{id, mode, handle,
-  token?}`.
-
-`parsePeerPubB64ToRaw` loses its last callers (`deriveP2PToken` and the peer
-key check in `handleGenerateRelayToken`) and is deleted. `decodeTokenList`
-loses its token callers (`loadRelayPool` and the reconnect dial in
-`makeReconnectFn`), but `relayResumable` still reads `resumption_tokens`
-with it, so it is deleted once RFC007 replaces that store and removes its
-last caller.
-
-### 14.2 Daemon JSON API
-
-Changes to DAEMON.md and `cmd/daemon/schema`:
-
-| Command / event | Change |
+Rendezvous lets two peers find a connection. A match grants no trust,
+pairing, access to history or permission to continue a session. Every
+connection runs [RFC007](RFC007_handshake-v2.md#connection-establishment).
+
+| Route | Credential source | Lifetime | Who can share it |
+| ----- | ----------------- | -------- | ---------------- |
+| First contact through a service | Inviting client's fresh random token | One successful match, at most 24 hours from creation | Inviter shares the complete invitation |
+| Paired rendezvous | Confirmed pairing root | Current pairing generation | Neither peer exports the token |
+| Relay reconnect | Current connection exporter | Eligible logical session, replaced on successful attachment | Neither peer exports the pool |
+
+All tokens are exactly 32 bytes. Reject empty, all-zero, truncated and
+legacy values. Never generate a token from user text or public identity
+keys. A relay receives its token inside a verified channel. A broker
+receives only a locally derived 32-byte rendezvous identifier (`RID`)
+as the routing credential. The peers keep the broker token private.
+
+## 2. Implementation transition
+
+The existing `relayconn.TokenFromKeys` uses public keys, the relay can
+assign 16-byte tokens, the broker truncates tokens and clients exchange
+`ecdh_pubkey` in session data for reconnects. Retire these paths together
+with `ValidateUserToken`, `TokenMatches` and stored `relay_tokens`.
+Keep `RouteSessionData` for RFC007's negotiated extensions. A previous
+contact, token, pin or conversation cannot bootstrap a new pairing.
+
+The following sections describe the target protocol. Section 13 lists
+outstanding validation and implementation work.
+
+## 3. Service selection and privacy
+
+Verify the selected deployment, requested service role, hybrid proofs,
+key confirmation and all pin constraints before releasing a routing
+credential or invoking a derivation callback. Apply this on every retry.
+Never include a token or RID in a hello, cookie request or discovery
+exchange. Unknown trust requires separate verification and a fresh
+service handshake. Stop on conflicts and storage failures.
+
+One verified deployment can run both services. Keep role selection,
+service IDs, credentials and channels independent. A changed deployment
+requires explicit verification and invalidates dependent registrations.
+It leaves peer pairings intact. Never switch services implicitly.
+
+A service sees addresses, timing, matches and reuse of its own stable
+identifiers. It can interrupt routing. Neither service receives the
+invitation link, peer fingerprint, pairing root, session ID or peer
+private keys. A recipient can correlate invitations by their public
+inviter fingerprint. See the
+[RFC006 metadata matrix](RFC006_protocol-rework.md#12-metadata-confidentiality).
+
+## 4. Invitations
+
+### 4.1 Issuance and sharing
+
+First contact through a relay or broker requires a one-time invitation.
+Direct connections can establish pairing without a service. Confirmed
+contacts can still choose to use an invitation.
+
+1. Select and verify the service. The inviting client generates a fresh
+   nonzero 32-byte token with a cryptographic random source. Scope it
+   to this invitation and service. Never ask a service to mint a token
+   or reuse one across services, purposes or attempts.
+2. Record creation time and a finite application-selected expiry. Submit
+   a one-time listener registration under section 5. Share only after
+   validating the authenticated acceptance and effective deadline.
+3. Share one canonical link. Its QR code encodes exactly the same bytes.
+   Include the peer protocol version (`0x03`), transport, canonical service
+   endpoint with versioned deployment fingerprint, invitation token,
+   inviter's full 32-byte peer fingerprint and effective lifetime information.
+   Bind the link to the accepted registration as described in section 5.
+   Keep the token outside the nested service address. Never include a
+   relay access key, pair root or reusable route.
+4. Parse locally. Reject missing, malformed, duplicated, conflicting or
+   unsupported fields before dialing. Check the peer version independently
+   of the relay, broker and UDP path versions. Enforce the deployment
+   constraint separately from the inviter fingerprint. Apply section 6 before
+   disclosing the dialer's identity. Possession of the link cannot
+   independently approve either identity.
+
+An identity card remains the four sentences and optional display name.
+It carries no invitation or QR code. Show the effective invitation expiry
+and support cancellation. Copies and scans share one redemption.
+
+#### Wire assignments
+
+Use [RFC006 binary encoding](RFC006_protocol-rework.md#61-wire-assignments).
+The following one-byte codes are independent. The role fields belong to
+their respective exchanges. Never insert a service or registration role
+in the link itself.
+
+| Registry | Values in hex |
 | --- | --- |
-| `generate_relay_token` | params add `peer_pub_b64?`. Response `{id, mode: random\|static, token?, handle, status, ttl_ns, session_ttl_ns, expires_at}`; `token` only for `random`; an existing static entry for the peer is returned as is |
-| `remove_relay_token` | params `{id}` (was `{token}`) |
-| `list_relay_tokens`, evt `relay_tokens` | entries `{id, mode: random\|static\|reconnect, token?, handle, peer_pub_b64?, status: registering\|active\|waiting\|consumed\|error, ttl_ns, session_ttl_ns, expires_at}`; mode `ecdh` is renamed `reconnect` |
-| evt `relay_token` | `{id, mode, handle, token?}` |
-| `generate_p2p_token` | params `{peer_pub_b64?}` (RFC011 removes `broker_addr`: the running p2p listener's broker applies). Response `{id, mode, token?, handle, broker_addr, peer_pub_b64?, status}`; `status` values follow RFC011 (`pending`, `active`, `contested`, `lost`) |
-| `remove_p2p_token` | params `{id}` |
-| `list_p2p_tokens`, evt `p2p_tokens` | same shape as the relay entries |
-| `dial` | relay: `token` (64 hex) or `peer_pub_b64`; p2p: `p2p_token` or `peer_pub_b64`; both: `invalid_params` |
-| `start_server` | relay: `peer_pub_b64?` starts a static listener |
-| `get_share_info` | relay: a relay-assigned random token, as today (now 32 B). p2p: the first `random` entry, else `p2p_token_required` (today it takes the first entry whatever its mode). Never a static token or its handle, relay or p2p |
-| error codes | new: `invalid_token`, `peer_not_listening`, `peer_busy`, `peer_key_mismatch`, `p2p_token_required`. `invalid_peer_key` is not new: it exists today (the peer commands and `generate_relay_token`) and widens to every `NewPairKey` failure. RFC007's client commit also uses `peer_key_mismatch` for `kamune.ErrPeerKeyMismatch` from a pin |
+| Transport | `01` TCP relay, `02` TLS relay, `03` WS relay, `04` WSS relay, `05` UDP broker |
+| Service role | `01` relay, `02` broker |
+| Registration role | `01` listen/create, `02` dial/join |
+| Registration use | `01` one-time, `02` reusable |
+| Pair ordering | `01` lower identity, `02` higher identity |
+| Routing direction | `00` symmetric, `01` lower listens, `02` higher listens |
+| Pool index | `00`, `01`, `02` for reconnect. For a non-pool operation use exactly `00`. The purpose selects the interpretation. |
+| Pairing message | `01` request, `02` proposal, `03` authorization, `04` confirmation, `05` outcome, `06` cancellation |
 
-Share URLs carry a token only for random tokens: relay
-`relay://?addr=...&token=...&psk=1` (RFC009), p2p
-`p2p://host:port?rk=...&token=<64 hex>` (RFC011).
+**Link bytes.** Concatenate the following fields. Use format `01` and
+peer version `03` (hex). The transport selects the endpoint scheme.
 
-Schema files: `_shared/relay-token.schema.json` (mode enum, `token`
-optional, `id` and `handle` required), `events/relay_token`, `relay_tokens`,
-`p2p_tokens`, `commands/generate_relay_token`, `remove_relay_token`,
-`list_relay_tokens`, `generate_p2p_token`, `remove_p2p_token`,
-`list_p2p_tokens`, `dial`, `start_server`.
-
-### 14.3 Bus
-
-`cmd/bus`, commit prefix `bus:`. Go: the same changes as the daemon in
-`network.go`, `p2p.go`, `p2plistener.go`, `broker.go`, `directp2p.go` and
-`relay.go`, plus:
-
-- `StartServer` in relay mode with a non-empty `peerPubB64` already fails
-  when the derivation fails. After this RFC the failure comes from
-  `NewPairKey`, the error is `invalid_peer_key`, and nothing is registered.
-- `StartServer` in static mode returns `""` as the token (today it returns
-  the static token). The `relay-token` event and the log line carry the
-  handle.
-- Static dials in `ConnectToServer` (`relayDialToken`) and
-  `resolveP2PDialerToken` use `WithPair` or `DialToken`, and
-  `DialWithPeerKey` once RFC007 provides it.
-- `tokenTracker` and `markRelayTokenConsumed` (`app.go`) key by `ID`;
-  `logToken` call sites print the handle.
-- `storeReconnectRoot` where `deriveAndStoreRelayTokens` is called today
-  (twice in `ConnectToServer`, once in `serverHandler`); `loadRelayPool`
-  reads `RelayReconnectKey`; `awaitRelayResume` and `registerResumeToken`
-  follow section 12.4, and `removePoolToken` goes.
-- `decodeTokenList` (`network.go`) and `parsePeerPubB64ToRaw` (`peers.go`) as
-  in the daemon.
-
-The bus already has an application-level peer gate (section 2.4): `pinPeer`
-on dials, and `peerGate`, `peerKeySet`, `pinRelayListener` and `admittedBy`
-on static listeners, checked in `serverHandler` after the verifier. For the
-conns this RFC constrains, `PeerConstraint` rejects the same keys earlier,
-before the verifier. Whether the bus keeps the gate as a second check is open
-(section 22). The resume-listener check `admitsSession` concerns the session
-ID, not the key, and this RFC does not change it.
-
-Bound methods:
-
-```go
-func (a *App) GenerateRelayToken(peerPubB64 string) (relayToken, error)
-func (a *App) RemoveRelayToken(id string) error
-func (a *App) GenerateP2PToken(peerPubB64 string) (p2pToken, error) // RFC011
-func (a *App) RemoveP2PToken(id string) error
+```text
+format:u8 | peerVersion:u8 | transport:u8 | N:u16 | endpoint:B[N]
+instance:B[16] | token:B[32] | inviterDigest:B[32]
+created:u64 | effectiveExpiry:u64
 ```
 
-Today `GenerateRelayToken` returns the token string, `GenerateP2PToken`
-takes a broker address and returns a string, and both remove methods take a
-token.
+Require 1–512 ASCII bytes for the nested endpoint, including its
+deployment fingerprint. Use the lowercase scheme, `://`, canonical
+host and explicit decimal port (1–65535 without leading zeros). Apply
+[RFC009 §4.1](RFC009_relay-leg-v2.md#41-address-format). For WS and WSS
+omit the default `/ws` path. Otherwise include a slash-led path using
+unreserved ASCII characters and slashes, with uppercase percent escapes
+for other bytes. Reject dot segments, escaped separators and redundant
+escapes. TCP, TLS and UDP have no path. Require exactly one query
+parameter `dp=d1-<digest>`. Local TLS and relay credentials are separate.
 
-Frontend:
+The instance is the service's nonzero 16-byte listener identifier.
+The inviter digest is the raw peer fingerprint from RFC006 §6.2.
+The payload is `101 + N` bytes, at most 613. Prefix its unpadded
+base64url encoding with `kamune://invite/` (at most 834 ASCII bytes
+in total). No query or fragment follows that encoding. Require exact
+round-trip serialization including the nested endpoint, scheme and
+digest. Reject invalid lengths before allocation. Share exactly this
+text in copies and QR codes. Check scanning at the upper bound on each
+target client. Shorten the configured endpoint or fail before issuing
+a link that cannot be represented. Never truncate it.
 
-- `lib/models.ts`: `RelayToken` and `P2PToken` gain `id`, `handle` and
-  `status`; `token` becomes optional.
-- `lib/stores.ts`, `lib/Sidebar.svelte`, `lib/SignalingTokens.svelte`: rows
-  and removal are keyed by `id`; static rows show the peer name, the handle
-  and the status, with no copy button.
-- `App.svelte`: the `relay-token` toast shows the handle for a static
-  listener. The three places that say static tokens are derived from the
-  peers' public keys and that anyone who knows both keys can derive the same
-  token, and the static-token tip in `lib/hints.ts`, are replaced with: "Only
-  you and this peer can compute this token. The relay sees it; a connection
-  on it is accepted only from this peer's key."
-- `lib/P2PFallbackDialog.svelte`: the relay token input accepts 64 hex
-  characters.
-- Regenerate the Wails bindings.
+### 4.2 Time limits
 
-This closes the token part of BUS-21.
+Applications choose the default. Require an expiry strictly after
+creation and at most 24 hours later. Reject unlimited, missing or longer
+lifetimes. A service can shorten the deadline. Preserve the earliest
+accepted deadline across all operations, including retries, refreshes,
+copies and scans. A renewable broker lease can end earlier. A relay
+must cap the shared deadline at its nonrenewable offer cutoff under
+[RFC009 §7](RFC009_relay-leg-v2.md#7-registration-and-forwarding)
+or refuse issuance. Display only the accepted effective deadline.
 
-### 14.4 TUI
+**Time encoding.** Carry creation and absolute expiry as UTC
+Unix seconds only for one-time registrations. Reject invalid ranges,
+overflow and creation in the future.
+The service also caps validity by its own receipt time and policy. Return
+the effective expiry in the authenticated acceptance. The inviter checks
+it before sharing. Reject a changed deadline on redemption. Use elapsed
+time locally as an additional limit so clock rollback cannot extend a
+live timer. Fail closed if validity cannot be established. Test clock
+skew and expiry at the exact second boundary.
 
-`cmd/tui`, commit prefix `tui:`. The TUI uses random tokens only.
+The inviting client and service independently enforce expiry. The
+dialer refuses to begin redemption at or after the deadline. The service
+must commit the match strictly before expiry. The inviter must also
+authenticate and accept the first match notification strictly before
+its own effective deadline. On a broker route both roles must also
+accept Matched before invitation expiry and within
+[RFC011's delivery window](RFC011_broker-v2.md#match-delivery-deadlines).
+Verify the accepted listener instance,
+original effective expiry and unique match ID. The service's view of
+time cannot extend the local deadline.
 
-- The relay dial (RFC009's `relayconn.Dial` on an `Address`) passes
-  `relayconn.WithToken(tok)`.
-- `relayclient.go`: `relayDial` parses the token with
-  `rendezvous.ParseToken` instead of `hex.DecodeString`, and maps
-  `ErrTokenFormat` to "tokens are 64 hex characters".
-- `welcome.go`: the placeholder "Token (hex)" becomes "Token (64 hex)".
-- `relayserver.go`: `result.Token` is a `rendezvous.Token`, shown with
-  `Reveal()` (relay-assigned, random).
-- `tea.go`: drop the `receiveLoop` comment about bus and the daemon sending
-  `RouteSessionData` frames to set up relay tokens.
+Serialize that local transition with cancellation and expiry. If the
+notification wins, stop the invitation timer. Path setup and the peer
+handshake may finish after expiry under their own timeouts. If local
+cancellation or expiry wins, refuse the connection, even if the service
+committed earlier. Report uncertainty if the remote outcome is unknown.
+A committed invitation remains spent. On the ordered relay stream close
+on a second Matched. A broker can retransmit the same result under
+RFC011 §8.3. Neither case restarts a timer or reopens the listener.
 
-## 15. Constants and Labels
+## 5. Registration and atomic redemption
 
-| Item | Value | Used by |
+Carry role (listen or dial), use (one-time or reusable), routing
+credential and applicable lifetime and registration fields inside the
+authenticated service channel. Reject ambiguous modes, class changes,
+missing required fields and mismatched credentials. A dial request
+cannot create or restore a one-time listener. The service never needs
+to distinguish a paired route from a reconnect route to enforce reuse.
+
+| Operation | State transition |
+| --------- | ---------------- |
+| Accept one-time listener | Install one live registration with immutable bounds and a single owner. |
+| Refresh before expiry | Renew only the same live owner's lease within the original deadline. |
+| Match | Atomically check live ownership, use, credential and deadline, select one dialer and consume the invitation. |
+| Cancel, expire or lose owner before match | Retire the registration. No future match. |
+| Retry after match | At most repeat the same authenticated outcome for the same operation. Never allocate another match. |
+
+Serialize cancellation, expiry, refresh, withdrawal and competing
+redemptions with the match decision. Mark the invitation spent before
+sending success to either side. The first committed transition wins.
+A link holder may consume a match even if they never complete peer
+verification. Silence, disconnect, failed verification, loss of either
+reply or failure to save a pin never restore the invitation.
+
+If a request might have committed, a client may retrieve an authenticated
+result for that same operation where supported. Otherwise stop and use a
+fresh invitation. Never treat silence as proof of non-consumption. A
+definitive refusal before a match permits retry only while the original
+listener is known to be live and the refusal is retryable. Stop using a
+locally cancelled invitation immediately. Report an unconfirmed remote
+cancellation as uncertain.
+
+**Restart rule.** Keep invitations tied to a live service
+registration. Return a fresh, opaque registration identifier on creation
+and carry it in the link and redemption alongside the credential. Bind
+it to the service instance and never reuse it. Only creation assigns
+the identifier. Never let a caller choose an old one. A restart that
+loses the live registration invalidates the link. A new registration
+requires a fresh token and link. Persistent pairings survive. This lets
+services retain bounded in-memory state without rebuilding spent
+invitations from client input. The identifier is public routing metadata
+and cannot authorize a match alone.
+
+## 6. Expected peer and client policy
+
+A routing credential and an expected peer may be supplied together.
+The credential selects the route. The expected identity adds a constraint.
+Reject conflicting route selectors, such as an explicit invitation and
+a request to derive a paired token. A bare token cannot replace a link.
+
+1. Collect the applicable invitation fingerprint, explicit expectation,
+   verified pins, pairing and logical session ownership. Reject known
+   conflicts before dialing. Never let one input override another.
+2. Verify both RFC007 identity proofs and Finished. Compare every
+   applicable fingerprint to the proven identity and every complete
+   expected identity byte for byte. Reject self-connections. Check both
+   roles before their verifier runs. The dialer checks before sending
+   InitiatorAuth and the listener before Confirm.
+3. Require normal verifier approval even on a match. Fail a mismatch
+   without changing pins, revoking pairing or retrying with fewer checks.
+
+Combine constraints in the core. Alternatives within a single allowed
+set are a union. Independent sets must all accept the same identity.
+Adding a wrapper must preserve earlier checks, the original broker
+association and the underlying connection's return-routability status.
+A missing required association fails before the verifier.
+
+Enforce this in the core on direct, relay, broker and reconnect paths.
+Remove a duplicate post-verifier identity gate in Bus or daemon only
+after tests establish equivalent earlier enforcement on every affected
+path. Preserve separate application consent, listener authorization
+and session ownership checks.
+
+## 7. Pairing and derivation
+
+### 7.1 Permanent pairing
+
+**Decision.** Use [`RoutePairing`](RFC007_handshake-v2.md#permanent-pairing)
+on an established, mutually verified connection. Either peer may ask to
+pair. Both implement this core route even when they send no capability
+advertisement. A successful handshake, a pin, an invitation match and
+ordinary chat cannot establish pairing. Section 7.3 governs suspension.
+
+1. **Request and propose.** Either peer can initiate. The coordinator
+   proposes a fresh generation on one verified connection under the
+   [concurrency rules](#simultaneous-pairing-attempts). Keep the attempt
+   in memory. Neither a request nor a proposal counts as approval.
+2. **Authorize.** Each peer must approve this specific permanent pairing
+   locally. Each signs the same canonical pairing commitment and its
+   own signer role with both Ed25519 and ML-DSA-65. Verify both
+   signatures from the other peer against the full identity authenticated
+   on this connection. Require both peers' authorizations. Never accept
+   a single signature, a handshake proof or a frame signature in place
+   of the dedicated credential authorization.
+3. **Confirm.** After validating both authorizations, each peer sends
+   confirmation bound to this attempt and both authorizations. Require
+   local confirmation sent and matching peer confirmation received on
+   this connection before committing. Reject out-of-order confirmations.
+   Handshake Confirm cannot serve as a pairing confirmation.
+4. **Commit locally.** Recheck that the attempt is still current, that
+   both verified identities are unchanged and that no intervening
+   revocation or replacement invalidated the attempt. Atomically install
+   the complete record in section 7.2. Only then enable paired routes.
+   Pairing never starts a listener or registers a token by itself.
+
+Use a distinct, versioned authorization context. Bind the operation
+(establish permanent pairing), peer protocol and version, both complete
+canonical identities in bytewise order, generation and this connection's
+completed handshake transcript to the commitment. Bind each signature
+to its signer's position in that order. A logical session ID can span
+connections and cannot identify the attempt. Do not transfer approvals
+or confirmations between attempts, even for the same two identities.
+
+The authenticated peer protocol and version fix the suite under
+[RFC006 §6.1](RFC006_protocol-rework.md#61-wire-assignments). Use this
+context for pairing and reconnect operations. Never send or select a
+separate handshake suite in a pairing payload, invitation or registration.
+Keep the identity suite byte inside each full identity.
+
+Apply all ordinary RFC007 frame checks. Once a record passes those
+checks, refusal or an invalid pairing message fails only the affected
+operation. Discard incomplete state and secrets on failure, timeout,
+cancellation or disconnect. Preserve verified pins and any previously
+confirmed pairing. A fresh attempt after interruption requires a new
+handshake and generation, with a new invitation if using a service.
+
+A local commit cannot guarantee that the other peer persisted its
+record. If only one side saved the generation, follow
+[RFC006 §5.5](RFC006_protocol-rework.md#55-pairing-and-reconnects).
+Never resume pending state or silently reconstruct a missing pairing.
+
+#### Pairing payloads
+
+Use decimal route 15. The first byte is the pairing message code in
+section 4.1. The remaining fields are fixed. Scope all messages to the
+authenticated connection. Numbers in the following table are hex codes,
+and sizes include the first byte.
+
+| Code | Remaining payload | Bytes |
+| ---- | ----------------- | ----- |
+| `01` Request | intent u8 | 2 |
+| `02` Proposal | intent u8, generation[32] | 34 |
+| `03` Authorization | generation[32], signer u8, hybrid proof[3373] | 3,407 |
+| `04` Confirmation | generation[32], signer u8, MAC[64] | 98 |
+| `05` Outcome | generation[32], result u8 | 34 |
+| `06` Cancellation | generation[32] | 33 |
+
+Intent `01` asks to establish and `02` explicitly asks to re-pair.
+Apply this table to requests and proposals using the verified handshake
+outcome and the current local pair revision. Both sides use the same
+intent even when just one retains a record. Stale work is rejected
+before applying the table.
+
+| Verified state on this connection | Intent `01` | Intent `02` |
 | --- | --- | --- |
-| `PairSecret` salt | `kamune/pair/v1` | relay and broker static tokens, `PunchKey` |
-| Expand info prefix | `kamune/rendezvous/v1` | purposes `relay-static`, `broker-static`, `relay-reconnect`, `p2p-punch` |
-| Hash labels | `kamune/service-id/v1`, `kamune/token-handle/v1` | `NewServiceID`, `Handle` |
-| Exporter label | `kamune/relay-reconnect` | RFC007's exporter, this RFC's only use |
-| Token size | 32 B on every wire (`rendezvous.TokenSize`) | `checkRegisteredToken` (RFC009), relay `CheckWire`, `DeriveRID` input (RFC011) |
-| Handle | 12 hex characters (48 bits) | logs, events, UI |
-| Reconnect pool | 3 indices (`ReconnectPoolSize`) | both clients |
-| Reconnect first-frame watchdog | 10 s | client reconnect dialer |
-| Relay dialer grace | 10 s (`dialerGrace`) | relay `SessionManager` |
-| Broker match wait | 30 s (RFC011) | static and random P2P dials |
-| Relay-leg handshake | 30 s (RFC009) | `Register` and `Refused` travel inside it |
-| Session meta `relay_reconnect` | 32-byte reconnect root; other lengths are absent | both clients |
-| Session meta `relay_tokens` | removed; ignored if present | none |
+| New, both generations absent | Allow first pairing | Decline |
+| Matching confirmed generations, including an approved recheck | Already paired | Already paired |
+| Different generations or one absent, successful restricted Recovery | Decline | Allow replacement with fresh mutual pairing approval |
+| Disagreement without approved Recovery | No pairing route | No pairing route |
 
-No other RFC uses these strings for another purpose. RFC007 reserves a second
-`PairSecret` salt, `kamune/2 contact tag` (RFC007 sections 12.6 and 25.1),
-for the contact-only listeners now left to a future RFC; a different salt
-gives an independent PRK from the same DH.
+An already-paired result leaves the generation, routing roots and
+session ownership unchanged. Never replace a matching pair through
+a normal chat. A successful Recovery permits asking for replacement
+only while that connection remains restricted and current. Neither
+handshake approval nor prior consent counts as pairing approval.
 
-## 16. Test Plan
+Never merge unequal intents or infer consent. Check the sender's position
+against the pair ordering. Results are `01` declined, `02` busy, `03`
+already paired and `04` stale. No result can signal successful pairing.
+Only a response or cancellation before a proposal can carry 32 zero
+bytes, scoped to the sole outstanding request on this connection.
+It cannot cancel a selected generation. A requester cancelling across
+a crossed proposal must decline that proposal by its generation.
+Never reuse an outstanding request slot for an unrelated attempt.
 
-All tests use `a := require.New(t)`.
+Use the [shared functions][schedule] with `pair/1`. For the selected
+proposal encode the following byte strings. The leading `03` in `P`
+is the peer version. Both identities are the full 1,986 bytes.
+`E` is the 64-byte RFC007 exporter. `Tfinal` is its final transcript
+digest. Use both from the selected connection only.
 
-### 16.1 Unit: `pkg/attest`
+[schedule]: RFC006_protocol-rework.md#shared-transcript-and-key-schedule
 
-- `edToX25519Public(pk)` equals the public key of
-  `ecdh.X25519().NewPrivateKey(SHA-512(seed)[0:32])` for 1000 random keys.
-- `a.PairSecret(B, s) == b.PairSecret(A, s)`; different salts differ.
-- Rejected peers (table): identity point `01 00..00`, a small-order point,
-  non-canonical `y >= p`, wrong PKIX algorithm, a 31-byte raw key, own key
-  (`ErrSameKey`). Salts `""` and `"x/"` are rejected.
+```text
+P = 03 || lo || hi || generation
+C = H(D(commitment) || intent || P || Tfinal)
+proof input = SignInput(<position>-sign,C)
+A = H(C || loAuthorization || hiAuthorization)
+PRK_pair = K(E,root,P || A,64)
+confirmation = MAC(K(PRK_pair,<position>-confirm,C,64), A)
+```
 
-### 16.2 Unit: `pkg/rendezvous`
+Substitute `lo` or `hi` for position. Each authorization in A is the
+complete 3,407-byte inner payload including its type. Both sides use
+the exact bytes sent, including their own signatures. Never regenerate
+proofs when assembling A. Use the RFC006 proof order. Compute the
+candidate root only after both approvals and proofs. Never send it.
+Until commit use it only for confirmation. Erase it on abort and
+enable routing only after the local transaction succeeds.
 
-- The known answers of section 7.9, including the 75-byte info.
-- Direction: `ListenToken` of (A, B) equals `DialToken` of (B, A) and
-  differs from `ListenToken` of (B, A); the same for `Broker`.
-- Separation table, all pairwise distinct: relay vs broker, svc1 vs svc2,
-  both directions, pair (A, B) vs (A, C), reconnect indices 0, 1 and 2,
-  reconnect vs static under one svc.
-- Public data cannot reproduce a token: `SHA256(lo‖hi)`, `SHA256(lo‖hi)[:16]`
-  padded, and HKDF over `lo‖hi` without `dh` all differ from every token.
-- `ErrSamePeer`; `ErrInvalidKey` passes through.
-- `CheckWire`: 0, 16, 31, 33 bytes and 32 zeros rejected; `00 01 .. 1f`
-  accepted (the entropy heuristic is gone on purpose).
-- `ParseToken`: round trip with `Reveal`; uppercase accepted; surrounding
-  spaces and newline trimmed; an inner space, a `0x` prefix, 32 and 63 hex
-  digits, and all-zero rejected.
-- Redaction: for a derived and a random token, `fmt.Sprint`, `%v`, `%s`,
-  `%x`, `%#v`, `%d`, the `slog` text and JSON handlers with `slog.Any`, and
-  `json.Marshal` of a struct holding a `Token` contain neither the 64-hex
-  form nor any 12-character window of it, and do contain the handle.
-- `Reveal` on a derived token returns `ErrDerivedToken`.
-- `ReconnectRoot` with a fake `Exporter`: label `kamune/relay-reconnect`,
-  context nil, length 32; `ReconnectRootFromBytes` rejects 31 and 33 bytes
-  and zero.
-- `Handle` is 12 hex characters and is not a prefix of the hex.
+#### Simultaneous pairing attempts
 
-### 16.3 Unit: `pkg/relayconn`
+**Decision.** Compare both complete, validated RFC007 public identities
+lexicographically as unsigned bytes. The lower identity (`lo`) coordinates
+pairing. Reject equality as self-pairing. Both peers compute this locally,
+independent of dialer role, transport, session ID and who asked first.
+The coordinator selects the attempt. Each peer still decides whether to
+authorize that exact attempt.
 
-With an in-process relay, as the existing tests use:
+The other peer sends a request on its chosen verified connection. The
+coordinator can propose directly when initiating locally. Serialize both
+events against the same in-memory state for the ordered identity pair
+across all connections. Reserve the connection and fresh generation
+atomically before sending a proposal. Only one proposal may be pending.
 
-- `WithPair` on `Listen`: the `TokenFunc` receives the svc of the relay key
-  RFC009's handshake authenticated; the relay sees `ListenToken(Relay, svc)`.
-- `Listen` with no token gets a 32-byte random token; a fake relay answering
-  16 bytes fails with `ErrInvalidRelayToken`.
-- `Dial` without a token returns `ErrNoToken`; two token options return
-  `ErrTokenOptions`; both without connecting (counting dialer).
-- A `TokenFunc` that returns an error, and one that returns a zero `Token`:
-  the fake relay counts zero `Register` records and the channel closes.
-- A relay that fails RFC009's authentication: the `TokenFunc` counter stays
-  at 0.
-- `Refused` mapping, one case per reason, plus `REASON_UNSPECIFIED`, value 42
-  (`ErrRefused`), and `Refused` after `Registered` (`ErrBadMessage`).
-- `AllowPeer`: a conn from `WithExpectedPeer(B)` allows B and rejects C; a
-  conn without it allows any key.
+**Attempt eligibility.** Track a local revision per identity pair.
+Capture the handshake start order before the remote identity is known.
+After verification, reject pairing work on a connection whose handshake
+began before the pair's latest invalidating event. One implementation
+uses a local monotonic event counter and a per-pair last-change value.
+Never send these values to the peer. Retain them while older work exists.
 
-### 16.4 Unit: root `kamune`
+Advance the revision on abort of the selected attempt, commit, suspension,
+clearance of suspension, revocation or replacement. Check the revision
+at request, proposal and commit, including a delayed first request
+on another chat. A busy reply or a rejected contender cannot advance
+it. Older chats may still carry ordinary messages. After interruption,
+only a fresh handshake can start pairing.
+A recovery connection that itself records suspension uses the resulting
+revision after the atomic check in section 7.3.
 
-- `ExpectPeer` with the handshake: a server over a constrained conn with an
-  accept-all verifier rejects identity C with `ErrPeerKeyMismatch`, and the
-  verifier is never called (counter). The same on the dialer side.
+Generate the pairing generation with a cryptographic random source.
+Use exactly 32 bytes, reject all zeros and never reuse a prior generation.
+The identifier is unordered. It grants no authority and conveys no claim
+of freshness by itself. Include it in both credential authorizations,
+both confirmations, the pair exporter context and the confirmed record.
+Compare it on later handshakes under
+[RFC007](RFC007_handshake-v2.md#pairing-generation-agreement).
+Keep it out of clear frames, addresses, service operations and logs.
 
-### 16.5 Unit: `cmd/relay/internal/services`
+| Event | Action |
+| ----- | ------ |
+| First eligible request or local initiation | The coordinator reserves this connection and proposes a fresh generation here. |
+| Requests cross or repeat on the selected connection | Join the existing attempt. Keep its generation, approvals and original deadline. Do not prompt or sign twice. |
+| Another connection requests pairing while a proposal is pending | Return pairing busy on that connection only. Do not queue, preempt or move the attempt. |
+| A proposal arrives while the other peer is waiting for a reply on another connection | A request alone reserves nothing. Handle the coordinator's proposal on its own connection and require approval there. Never carry consent over from the waiting request. |
+| The wrong peer proposes, or a different proposal competes with an active one | Reject the competing proposal. Preserve the active attempt. |
+| Either intent arrives on a chat with matching confirmed generations | Return already paired. Do not propose a replacement or disclose the root. |
 
-- `Create` returns 32 bytes; `CreateWith` and `Join` reject 16, 31, 33 bytes
-  and zero, and accept any other 32 bytes.
-- Silent dialer: join, leave without a `Message`: the session is still
-  listed, the listener channel is open, and a second `Join` succeeds. Join,
-  stay silent 11 s (the `now` hook of section 13): a second `Join` replaces
-  it and the first channel is closed. Join, forward one `Message`, leave:
-  the session is removed as today.
+Match each approval, confirmation, cancellation, timeout and write
+completion to the selected connection and generation. A busy response
+applies only to its originating request. Ignore stale events after the
+normal frame checks. A rejected contender cannot clear the reservation,
+refresh its deadline or change session ownership.
 
-### 16.6 Unit: `cmd/relay/internal/handlers`
+Hold the reservation through the local commit or abort. Release it only
+if the same attempt still owns it. A failed write or interruption follows
+the fresh-handshake rule above. Never promote a waiting request or copy
+pending state onto a replacement connection. A successful commit cannot
+be overwritten by a late completion from a different attempt.
 
-- One `Refused` reason per `SessionManager` error, then close; `MODE_JOIN`
-  with an empty token gets `TOKEN_INVALID`; `MODE_UNSPECIFIED` gets
-  `BAD_REGISTER`.
-- The log line of a refused registration is at debug and holds no token
-  bytes.
+**Cancellation and commit.** Serialize cancellation and timeout with
+the local commit. Before mutual confirmation, disconnect aborts. After
+mutual confirmation, disconnect alone permits a pair-only commit under
+section 9.2. If cancellation wins, abort without publishing any record.
+If commit wins, report the committed result even if cancellation arrives
+before the callback. Undo requires explicit revocation. On an uncertain
+write, keep automatic use blocked until the store establishes the result.
+Never replay a pending approval or let a late callback publish it.
 
-### 16.7 Client tests
+### 7.2 Pair secret and lifetime
 
-- Daemon log test: `generate_relay_token` with `peer_pub_b64`; capture
-  stderr, `get_logs` and the `relay_tokens` and `relay_token` events; the
-  derived token's hex appears in none of them, and its handle appears.
-- Daemon `generate_relay_token` twice for one peer: one entry, the same `id`.
-- Daemon `dial` with `token` and `peer_pub_b64`: `invalid_params`.
-- Daemon `get_share_info` with only static entries (relay and p2p): no token
-  and no handle in the result; p2p returns `p2p_token_required`.
-- Static listener re-registration: end a session while the relay holds the
-  token for 2 s more (a test hook delays `Leave`); the listener reports
-  `waiting`, retries, and is `active` again.
-- Bus `StartServer` with a malformed `peerPubB64`: error `invalid_peer_key`,
-  and the test relay sees no `Register`.
-- Bus Wails `relay-token` event for a static entry has no `token` field.
-- Reconnect after a cold fallback (`DialWithResume` returns
-  `Resumed() == false`): the old session's `relay_reconnect` meta is deleted
-  and the loop uses the new session ID.
-- Storage: a store with a leftover `relay_tokens` meta opens, and the meta is
-  ignored; a `relay_reconnect` value of 31 bytes is treated as absent.
+Derive `PRK_pair` locally from the RFC007 exporter of the connection
+carrying the approved attempt. Use a dedicated pairing purpose, bound
+to the peer protocol and version, both full identities (`lo`, `hi`, sorted
+bytewise) and the fresh generation. Reject self-pairing. Never convert
+identity signing keys into agreement keys. Never transmit the root or
+use it as proof of identity or as a traffic key.
 
-### 16.8 Negative integration tests
+Store the root, peer version, both full identities and confirmed generation
+together. An incognito client keeps this record only in memory. A
+confirmed pairing survives session expiry, reconnection and service
+changes. Revocation or a change to either identity invalidates the
+pairing and dependent routes and session eligibility. A mismatched
+incoming identity cannot trigger revocation or replacement. Require
+explicit re-verification of a changed identity and fresh pairing.
 
-In the relay module's `handlers` package:
+**Explicit revocation.** Commit locally even if the peer is offline.
+Advance the pair revision, erase its root, invalidate all derived
+credentials and handles, cancel pending work and terminate the affected
+live connections under [RFC007][end-live]. Stop delivery at commit.
+Withdraw registrations where possible without waiting for remote success.
+Keep the independently verified peer pin unless the user also removes it.
+Only fresh mutual pairing can restore paired use. Approved peer identity
+replacement ends the old relationship in the same way and installs the
+new verified pin. Neither event transfers an old session to a new pair.
 
-- Squat: A listens with `WithPair`; identity C, which knows both public keys,
-  sends `MODE_JOIN` and `MODE_CREATE` with `SHA256(lo‖hi)` and both HKDF
-  variants without `dh`. The joins get `TOKEN_NOT_FOUND`, the creates
-  register unrelated sessions, and B's dial still reaches A.
-- Malicious relay: the test reads A's listen token (it holds `pkAB`, as a
-  relay that logged `Register` would) and dials it as identity C, with an
-  accept-all verifier on A. A's handshake fails with `ErrPeerKeyMismatch` and
-  A's verifier is not called. Mirror case: C listens on B's dial token; B's
-  dial fails with `ErrPeerKeyMismatch` before B sends its identity.
-- Cross-relay: a token derived for relay R1 used at R2 gets
-  `TOKEN_NOT_FOUND`.
-- Both directions: A listens for B and B listens for A on one relay at the
-  same time; both registrations succeed; A's `WithPair` dial reaches B's
-  listener (the handshake peer is B), not its own.
-- Stale reconnect index: index 0 is held by a silent fake listener and the
-  real listener is on index 1; the dialer gives up on index 0 when the
-  first-frame watchdog fires and resumes on index 1.
-- Broker (in RFC011's `brokertest`, owned jointly with RFC011): a third party
-  registering `SHA256(lo‖hi)` in 16- or 32-byte form gets no match; two
-  listeners of one pair (both directions) hold separate slots across ten
-  refreshes; A's `DIAL` never matches A's own `LISTEN`.
+[end-live]: RFC007_handshake-v2.md#revocation-and-live-connections
 
-### 16.9 End-to-end test
+### 7.3 Lost state and re-pairing
 
-The test lives in `cmd/relay/internal/handlers/tokens_e2e_test.go` and
-follows the pattern of `frame_size_test.go`, which runs kamune servers and
-dialers over a real relay: `startTestRelay` runs the relay's hub and its TCP,
-TLS and WebSocket handlers on loopback listeners, and `openTestStorage` opens
-each peer's store in `t.TempDir()`. `startTestRelay` leaves `session_ttl` at
-0; no step depends on a timer.
+When either peer lacks the matching confirmed generation, stop automatic
+rendezvous and continuation for that pair. A routing miss alone cannot
+establish that state is lost. Keep independent verified pins. Never
+recover a pairing from a contact card, a peer's assertion or an old ID.
 
-1. Start the relay with a generated static key (RFC009's API) on loopback,
-   through `startTestRelay`.
-2. Identities A, B and C with `attest.New`, storage from `openTestStorage`.
-3. A: `relayconn.Listen(ctx, addr, WithPair(pkAB))` wrapped in
-   `kamune.ServeWithListener`, with an accept-all verifier. B:
-   `relayconn.Dial(ctx, addr, WithPair(pkBA))` through `kamune.NewDialer`
-   with `DialWithPeerKey(A)`. One message each way.
-4. Both compute `NewReconnectRoot(t)`; assert they are equal.
-5. The test closes B's `RelayConn`. A registers again with
-   `root.Funcs()[0]` on a new `kamune.Server` over the same storage (a
-   `RelayListener` yields one conn). B dials with the root funcs and
-   `DialWithResume`. One message; assert `t.Resumed()` and a new root that
-   differs from the old one.
-6. C tries `MODE_JOIN` with every token it can compute from public data while
-   A listens again with `WithPair`; all get `TOKEN_NOT_FOUND`, and B's next
-   dial still reaches A.
+**Durable generation checks.** Before evaluating an exchange that can
+suspend a persisted generation, commit a local pending-check marker.
+On the dialer do this before sending InitiatorAuth. On the listener do
+it after verification and before comparing the request. Bind each marker
+to the pair, generation, local revision and a unique local attempt.
+Store no pending approvals or connection secrets. Bound outstanding
+checks and fail setup before comparison if the marker cannot be saved.
+Never silently use a memory-only substitute.
 
-Steps 4 and 5 need RFC007's exporter and land with the reconnect commits;
-steps 1 to 3 and 6 land with the switch.
+Serialize resolution with the revision check. Remove only this attempt's
+marker. Commit a mismatch and its suspension atomically with removal,
+before publishing the result. On agreement or on refusal, timeout or
+cancellation without a verified mismatch, clear the marker without
+suspending. Resolve a recheck that lifts suspension at attachment.
+Once disagreement is established, cancellation cannot discard it.
+A stale completion cannot clear a newer marker or modify a successor.
+A live check alone need not block unrelated sessions. Do not attach
+until the local outcome is durable. An explicit recheck that clears a
+block commits that change only with successful local attachment.
 
-### 16.10 Cross-RFC tests
+If completion cannot be recorded, block automatic use immediately.
+On startup inspect unresolved markers before restoring registrations,
+knock keys, reconnects or continuation. A marker for the current
+generation with no live owner requires explicit resolution under the
+same restrictions as suspension, even if the pair record still reads
+as active. Keep that state across another restart. An approved matching
+New check may clear orphaned markers for that revision at attachment.
+Replacement or revocation retires the old revision and its markers.
+A failed recheck never clears earlier uncertainty. Incognito performs
+the transitions in its own memory-only context.
 
-RFC007 owns the cross-RFC run of RFC006, which uses this RFC's pieces: a relay
-with a generated key and access key; listener and dialer with `WithPair`;
-RFC007's handshake with `DialWithPeerKey` and the conn's `PeerConstraint`;
-Strict verifiers on both sides; a reconnect through reconnect index 0 with the
-first-frame watchdog, checking that the Strict responder is prompted on the
-resume without the dialer giving up. A second case on the broker uses RFC011's
-`brokertest`, directional broker tokens, RFC008's `ListenUDP`/`DialUDP`, and
-`ExpectPeer` on both conns: a third identity handed the pair's broker listen
-token registers `RoleListen` before the real listener, the honest dialer
-matches it, the UDP path completes, and the handshake fails with
-`ErrPeerKeyMismatch` before the dialer sends its identity or any verifier runs.
+**Suspension.** Apply [RFC007's comparison][agreement] only on a
+verified, current exchange. Serialize it with the pair revision check.
+A stale exchange fails locally without modifying a newer record.
+For a confirmed mismatch suspend the local confirmed generation even
+if recovery is declined. Resolve the marker and record suspension before
+reporting the refusal. A peer without a record stays unpaired. Preserve
+the complete record and pins. A timeout, routing failure or refusal
+without verified disagreement cannot suspend.
 
-## 17. Documentation Changes
+Persist suspension with the generation across restart and failed recovery.
+Block automatic use immediately, including continuation, fallback,
+dedicated knocks, new admissions, cached handles and queued retries.
+Cancel pending paired work and withdraw registrations where possible.
+Ignore stale completions. Existing live chats continue without new rights.
+If the update fails, keep use blocked and report the storage error.
+On uncertain storage state require explicit resolution before reuse.
 
-Prefix `docs:`, one commit per file.
+A fresh user-initiated New request over direct TCP or a new invitation
+may explicitly recheck the pair. Require local user approval to clear
+suspension, full verification, the same nonzero generation on both sides
+and successful local attachment under the unchanged revision. Clear it
+atomically with the new session, without restoring expired or revoked
+rights. This handles a delayed mismatch after the peers already agree.
+Never clear suspension on a retry, a restricted chat alone or a timeout.
+Revocation removes the record. Successful replacement supersedes it.
 
-- `docs/RELAY.md` (gets the derivation; SPEC does not):
-  - "What the Relay Observes" (the "Persistent identifier" and "Social
-    graph" rows and the static-token paragraph under the table) and "What a
-    Compromised Relay Can and Cannot Do" (the bullet on computing the pair's
-    static token from the two public keys): replace with section 6 of this
-    RFC, including the classical-only pair secret and the key-compromise
-    scope.
-  - "Frame Schema" (`Register` and `Registered` comments, the new `Refused`
-    record) and "Connection Flow" (listener and dialer steps): 32-byte tokens
-    only.
-  - "Token Lifecycle", including "Design decision: 16-byte tokens": one
-    32-byte length on every wire. The silent-dialer re-arm goes into "Token
-    Lifecycle" and "Session Lifetime".
-  - "Go Client": the token-check bullet.
-  - "Static Tokens" becomes "Rendezvous Token Derivation" with sections 7.1
-    to 7.8 and the vectors; properties G1 to G5; the exact claim: "Only the
-    two peers can compute it. The relay it is presented to learns it. A
-    connection on it is accepted only from the peer's key." No rotation, and
-    why.
-  - "ECDH-Derived Relay Tokens" becomes "Reconnect Tokens": exporter
-    derivation, no `SessionData` exchange, pool and dialer rules.
-  - "Relay Listener Reconnection": drop "ECDH-derived tokens"; describe
-    sections 12.1 and 12.4.
-  - The broker "Static Tokens": input to RFC011's `RID`, jointly with
-    RFC011's rewrite.
-- `docs/SPEC.md`: §5.2 use case (remove the `ecdh_pubkey` exchange); one line
-  in RFC007's exporter text listing `kamune/relay-reconnect` as a user; the
-  `PeerConstraint` step in RFC007's authentication text; §11.3 replaces
-  `relay_tokens` with `relay_reconnect`; §13 gains the token size (32
-  bytes).
-- `docs/DAEMON.md`: `generate_relay_token`, `generate_p2p_token`, `dial`,
-  `start_server`, `get_share_info`, every token schema of section 14.2, the
-  examples and the `relay_tokens` event (no `token` for static entries;
-  `id`, `handle`, `status`), and the new error codes. Remove "via ECDH";
-  state what the token is derived from, who can compute it, and the
-  expected-peer rule. This closes DOC-01.
-- `cmd/tui/README.md` and `cmd/bus/README.md` where they mention token
-  length or static tokens.
-- `AGENTS.md`: `pkg/rendezvous` joins the `pkg/` list in the rework's final
-  cleanup commit.
-- `CHANGELOG.md` is not touched unless the maintainer asks.
+[agreement]: RFC007_handshake-v2.md#pairing-generation-agreement
 
-Order per document, from RFC006: SPEC after RFC007, RFC008 and RFC009;
-RELAY.md after RFC009 and before RFC011 and RFC008; DAEMON.md after RFC009
-and RFC011 and before RFC008 and RFC007; `cmd/bus/README.md` and
-`cmd/tui/README.md` after RFC009 and before RFC007.
+For continuing disagreement or one-sided loss require a user-initiated
+RFC007 recovery request on a fresh verified connection. Use a new
+invitation through a selected service or an explicitly arranged direct
+TCP connection. Keep both users' recovery approvals separate from
+pairing consent. Never try an unkeyed dedicated UDP path to recover
+from a missing or stale knock key. A changed identity requires separate
+explicit re-verification before recovery.
 
-## 18. Implementation Plan
+Allow a new restricted chat without prior history. Block paired routes
+and automatic continuation on that connection until the new generation
+commits. Apply the same coordinator and hybrid authorizations as on
+first pairing. Preserve prior confirmed state on failure. At successful
+local replacement, atomically invalidate the old generation's handles,
+knock keys, reconnect roots and eligibility. Withdraw obsolete service
+registrations where possible. A stale callback cannot reinstall them.
+Only the selected live conversation can gain the new association.
 
-Each line is one commit with a subject of 72 characters or fewer. Numbers
-are local to this RFC; dependencies on other RFCs name the RFC.
+### 7.4 Service and role binding
 
-### 18.1 Root additions
+Use the 32-byte service ID from
+[RFC006 §6.2](RFC006_protocol-rework.md#62-domain-assignments). Select
+the label for the authenticated role and hash its length-prefixed bytes
+with the complete 1,986-byte deployment identity. Use the raw digest
+for all service ID inputs below. Never substitute an endpoint, address
+fingerprint, transport key or the other role's service ID.
 
-These land first, before the other RFCs' new packages. Additive; each commit
-builds and tests green in every module.
+Use HKDF-SHA512 with separate, unambiguous versioned contexts for each
+purpose. Include the service ID and direction for paired tokens and
+the service ID and pool index for reconnect tokens. Bind the pairing
+generation through its root. Reject an invalid output without falling
+back to a random or legacy token. Apply RFC006 §6.
 
-| # | Prefix | Change | Depends on |
-| --- | --- | --- | --- |
-| 1 | `kamune:` | `attest.PairSecret`, conversion helpers, `ErrSameKey`, tests (`pkg/attest/pairsecret.go`) | none |
-| 2 | `kamune:` | `pkg/rendezvous` with tests and vectors, including `PunchKey` | 1 |
-| 3 | `kamune:` | `PeerConstraint`, `ExpectPeer` (`peerconstraint.go`), `ErrPeerKeyMismatch`, interim check in `verifyPeer` | none |
-| 4 | `kamune:` | storage `RelayReconnectKey` | none |
+| Purpose | Source | Scope | Output |
+| ------- | ------ | ----- | ------ |
+| Relay paired | Pair root | Relay service ID and listener direction | 32-byte token |
+| Broker paired | Pair root | Broker service ID and listener direction | 32-byte token, local input to RID |
+| Relay reconnect | Connection reconnect root | Relay service ID and index 0, 1 or 2 | 32-byte token |
+| Direct P2P knock | Pair root | No service, same on both ends | 32-byte key |
 
-RFC009's `Dial`/`Listen` commit and RFC011's codec commit use
-`rendezvous.Token` and `TokenFunc` directly, so they come after commit 2.
-RFC007's root switch moves the check of commit 3 into its handshake.
+Use `routing/1` with RFC006 §6.2 functions. Here `S` is the verified
+service ID, `d` and `i` are the one-byte direction and pool index,
+and `P` has the encoding from section 7.1 with the confirmed generation.
+Use the current successful connection's exporter and 24-byte ASCII
+session ID for the reconnect root, subject to section 9.2.
 
-### 18.2 Relay module
+```text
+R = K(E,reconnect-root,P || ID,64)
+relay paired    = K(PRK_pair,relay-static,S || d || 00,32)
+broker paired   = K(PRK_pair,broker-static,S || d || 00,32)
+relay reconnect = K(R,relay-reconnect,S || 00 || i,32)
+direct knock    = K(PRK_pair,p2p-punch,00 || 00,32)
+RID             = MAC(token,D(broker-rid) || S)[0:32]
+```
 
-After RFC009's relay commits:
+Each `00` denotes one zero byte. Paired d is `01` or `02`. Reconnect
+and direct knock use symmetric direction. Use the entire broker token
+as the MAC key, including for a one-time invitation. Send only the first
+32 MAC bytes as RID. Service identities and fingerprints never supply
+secret input. Reject all-zero credentials.
 
-| # | Prefix | Change | Depends on |
-| --- | --- | --- | --- |
-| 5 | `relay:` | 32-byte random tokens, `CheckWire` (today's clients accept a 32-byte `Registered` token) | 2 |
-| 6 | `relay:` | silent-dialer re-arm in `SessionManager` | none |
-| 7 | `relayconn:` | `Refused` in `relay.proto`, regenerated | RFC009 `Dial`/`Listen` |
-| 8 | `relay:` | send `Refused`; refusal logs at debug | 7, RFC009's relay-leg switch in the relay |
+### 7.5 Direction and registration
 
-`relay.proto` is regenerated with `make gen-proto` in each commit that
-changes it; the later of this RFC's commit 7 and RFC009's `Auth` removal
-rebases and regenerates, never hand-merges. RFC011's relay switch follows
-these commits.
+Order the full identities as in section 7.1. Use one direction when
+`lo` listens and the other when `hi` listens. The listener derives for
+itself and the dialer derives for its peer. Both compute the same token
+for that direction. Two peers listening for each other use distinct
+registrations. Keep the token stable within its generation and service.
+Periodic rotation remains deferred.
 
-### 18.3 Switch
+Automatic rendezvous requires a current, unsuspended pair. Applications
+choose whether, when and where to register. Disabling registration or
+changing services leaves pairing intact. Recheck generation, trust,
+selection and suspension before using cached handles or retrying. Keep
+an opaque local registration ID independent of the token. A late close
+or refresh must never affect a replacement owner.
 
-These commits merge as one unit. The root module's tests pass at every
-commit; the sub-modules build again at the last commit of the unit, as RFC009
-does for its own switch.
+## 8. Service contracts
 
-| # | Prefix | Change | Depends on |
-| --- | --- | --- | --- |
-| 9 | `relayconn:` | `WithExpectedPeer`, `WithPair`, `AllowPeer`, `Refused` mapping and sentinels, `ListenResult.Token` as `rendezvous.Token`, 32-byte only | 2, 3, 7, RFC009 `Dial`/`Listen` |
-| 10 | `daemon:` | static relay and p2p through `PairKey`, `dial` and `start_server`, ids, `ExpectPeer` wrapping, schemas | 9 |
-| 11 | `daemon:` | handles in logs and events | 10 |
-| 12 | `bus:` | the same Go changes, fail-closed `StartServer` | 9 |
-| 13 | `bus:` | frontend and Wails bindings | 12 |
-| 14 | `tui:` | section 14.4 | 9 |
+### 8.1 Relay
 
-Commit 9 touches no root file and may land before RFC007's root switch.
-Within each client file the order across RFCs is: RFC009's client commits,
-RFC011's, this RFC's 10 to 14, RFC008's, this RFC's 15 and 16, then RFC007's
-client commits. RFC007's compile fixes for the new `RemoteVerifier` land with
-its root switch, before 15 and 16. Each RFC's schema edits sit in its own
-client commit; this RFC rebases onto RFC011's schema edits.
+Follow [RFC009](RFC009_relay-leg-v2.md#7-registration-and-forwarding).
+Preserve the protobuf envelope. Reserve field 6 and the name `auth`.
+Use field 7 for `Refused` and field 8 for `Matched`.
+Send one encrypted `Register` as client
+record zero. Require `MODE_CREATE` or `MODE_JOIN` and a client-supplied
+32-byte token for both. Add the use and invitation fields of section 5.
+A successful `Registered` must echo the exact token and agree with the
+registration and lifetime constraints. Reject duplicate, malformed or
+out-of-order replies. Never treat an unauthenticated error as a refusal.
 
-### 18.4 Reconnect
+**Atomic match.** Under one ownership check, a successful `MODE_JOIN`
+binds the waiting listener to one dialer and consumes a one-time
+registration before acknowledging the join. Listener creation alone
+does not consume it. Send the listener an authenticated `Matched` before
+forwarding any peer frame on a one-time route. Enforce section 4.2 at
+receipt. On acceptance hand the connection to RFC007 immediately.
+Start its ClientHello deadline at Matched acceptance, including queue
+time. Neither a delayed Accept nor Ping or Pong can extend that deadline.
+Close an abandoned one-time match without making the listener available
+again. If the listener cannot tell whether a join occurred, retire the
+link. Closing a waiting listener cancels that registration.
 
-After RFC007's root switch, which provides the exporter:
+**Reusable registrations only.** Keep one waiting registration per
+token. Until the first dialer Message is committed to forwarding,
+release a departed dialer or allow replacement after 10 seconds of
+silence. Serialize that first forward with departure and replacement.
+At that instant bind both legs to an independent forwarding session
+and remove the waiting registration atomically. Never replace either
+leg in that stream. An old timeout or close can affect only its owner.
 
-| # | Prefix | Change | Depends on |
-| --- | --- | --- | --- |
-| 15 | `daemon:` | reconnect roots from the exporter, section 12.4 | RFC007, 4, 9 |
-| 16 | `bus:` | the same | RFC007, 4, 9 |
+On receiving the first forwarded Message, hand off the connection and
+immediately start a fresh RFC009 leg for the same token if a standing
+listener or another eligible discovery still needs it. Recheck section
+7.5 and coalesce concurrent requests for one waiting slot. Do not wait
+for the peer handshake or stream closure. Keep each chat's original
+deadline. A pool token follows section 9.3 without automatic renewal.
 
-### 18.5 Deletions, end-to-end test, docs
+For transient registration failures on a persistent paired listener,
+start with delays of 2, 4, 8, 16 and then 30 seconds. Never retry a
+trust or protocol failure on this timer. These delays do not apply to
+invitations.
 
-| # | Prefix | Change | Depends on |
-| --- | --- | --- | --- |
-| 17 | `relayconn:` | delete `TokenFromKeys`, `ValidateUserToken`, the `SessionData` exchange and the old constants | 10 to 16 |
-| 18 | `kamune:` | storage: drop `RelayTokensKey` | 15, 16 |
-| 19 | `relay:` | end-to-end test (steps 1 to 3 and 6 may land after 14) | 9, 15 |
-| 20 | `docs:` | section 17, one commit per file | all |
+**Authenticated refusal.** Return `Refused` in place of `Registered`
+as relay record zero, then close. Use these reason codes.
+An unknown or unspecified code is a terminal refusal.
 
-RFC007's storage cleanup comes after 17 and 18. The rework's final
-`kamune: delete pkg/exchange` commit comes after RFC007's root switch,
-RFC009's helper removal, RFC011's relay switch and v1 removal, and commit
-17. RFC011's broker client takes `rendezvous.Token` in RFC011's own commits.
+| Code | Reason | Client action |
+| ---- | ------ | ------------- |
+| 1 | `TOKEN_NOT_FOUND` | Stop for an unavailable invitation. A reconnect may try the next index. |
+| 2 | `TOKEN_IN_USE` | Never displace an invitation match. For reusable routes follow contention policy. |
+| 3 | `TOKEN_INVALID` | Stop. No alternate credential. |
+| 4 | `SESSION_FULL` | Back off only if the operation remains eligible and no match committed. |
+| 5 | `SESSION_EXPIRED` | Retire the registration. Never extend an invitation. |
+| 6 | `BAD_REGISTER` | Stop and report a protocol error. |
 
-## 19. Compatibility
+### 8.2 Broker
 
-The change is a wire-incompatible hard cut. It lands with RFC007, RFC009 and
-RFC011, which change the peer handshake, the relay leg and the broker wire,
-so no peer, relay or broker from before the rework interoperates with one
-after it. Within this RFC:
+[RFC011](RFC011_broker-v2.md) owns the broker wire. Its revised design
+must authenticate the broker role and establish fresh hybrid traffic
+keys independently of the relay. Protect registration, notification,
+refresh, replacement and withdrawal. Derive `RID` locally from the entire
+token and verified broker service ID under a separate broker purpose.
+Send only `RID` as the routing credential. No token, peer identity or
+peer fingerprint belongs in a registration or match.
 
-- a relay-assigned token of 16 bytes fails `checkRegisteredToken` with
-  `ErrInvalidRelayToken`, and the relay refuses any token that is not 32
-  non-zero bytes (`Refused TOKEN_INVALID`);
-- a 32-hex-character token pasted by a user fails `ParseToken` with
-  `ErrTokenFormat`;
-- a stored `relay_tokens` meta is ignored and pruned with its session;
-- static tokens change value; both peers derive the new ones from the keys
-  they already hold.
+**Atomic match.** Pair exactly one live `LISTEN` with one `DIAL` for
+the same RID and use. For an invitation require the exact accepted
+listener instance and deadline. Commit both addresses and registrations,
+consume the invitation and remove both from matching before notifying
+either client. Never let a same-role registration replace the invitation
+owner. Apply the same local notification cutoff in section 4.2.
+A repeated notification can report the original match only.
+Deduplicate by authenticated operation and match identity. Never deliver
+twice or refresh path admission from a duplicate.
 
-## 20. Findings
+A reusable listener may register again after a match. An eligible dialer
+may start a new registration only as a bounded retry under section 9.3
+and RFC011 §8.3. Serialize successors for the same local route under
+RFC011 §11.2. A one-time listener must stop refreshing.
+Lost packets cannot turn retransmission into a second redemption.
+Apply [RFC011 delivery deadlines](RFC011_broker-v2.md#match-delivery-deadlines)
+to both roles. Lease expiry stops matching and renewal. A committed
+result can still arrive within the delivery window, subject to
+cancellation, channel retirement, invitation and discovery cutoffs.
+Keep path admission and peer handshake timers separate.
+Withdrawal ends only the caller's registration. A client must ignore
+stale replies from a previous owner, channel or registration.
 
-From `docs/RED_TEAM_REVIEW.md`:
+### 8.3 UDP paths
 
-| Finding | Status | Notes |
-| --- | --- | --- |
-| RC-04 | Closed, jointly with RFC011 | Third-party squatting: secret directional tokens (7.2 to 7.5). Identity behind a learned token: G5 (7.7). Relay teardown and holding by a silent dialer: section 13. Broker address leak to a passive observer: RFC011 (the token never leaves the client) |
-| RC-18 | Closed, needs RFC007 | The raw-X25519 PRK code is deleted; reconnect tokens come from RFC007's exporter (7.6) |
-| RC-07 | Closed, jointly with RFC011 | This RFC makes every token 32 bytes and removes the client-side compare of a notified token; RFC011 removes truncation (`RID`) and owns the 30 s match wait |
-| DOC-01 | Closed | DAEMON.md and code comments state the real derivation and the expected-peer rule, which ships with it (G5) |
-| BUS-21 | Partly closed | Token part: handle-only logging and `Token` formatting. Exported log file permissions are not addressed here |
-| DMN-11 | Partly closed | Token part: handle-only logging and `Token` formatting. Exported log file permissions and line injection through peer names are not addressed here |
-| BUS-03, DMN-07 | Not closed here | Owned and closed by RFC011: `RemoveP2PToken` calls `Registration.Close` |
+Use [RFC008 admission](RFC008_udp-path-layer.md#124-broker-p2p-admission)
+on the shared broker socket. Install only fresh authenticated matches.
+Retain each registration's expected identity and expiry separately.
+A shared source IP never merges approvals. Capture a unique immutable
+match association at INIT under [RFC011 §11.2][association]. Carry it
+through Accept and verification. Reject ambiguity. Never look up a
+replacement by IP or port at Accept. Removing an entry does not close
+established paths. RFC011 owns the match table and sole socket reader.
 
-Touched but not claimed. The implementer checks these after the change and
-records the result:
+One broker match permits a single path attempt. Apply RFC008's broker
+retry rules with the same CID and INIT. Exhaustion requires a fresh
+match on an eligible reusable route or a new invitation if spent.
+Neither a path failure nor another match changes peer authorization.
 
-| Finding | Why it may close |
-| --- | --- |
-| RC-19, RC-20 | `ValidateUserToken` is deleted; token size and comments are rewritten |
-| BUS-34, DMN-33 | Static derivation fails closed with `invalid_peer_key`; the current code already fails closed on both paths |
-| DMN-37 | `deriveAndStoreRelayTokensForPeers` is already gone from the current code |
-| DMN-09, BUS-16 | The reconnect pool is replaced by exporter roots and the rules of 12.4; the current clients already register each stored token once |
-| TUI-15 | The `SessionData` `ecdh_pubkey` exchange is deleted; the TUI already drops `SessionData` frames |
-| BUS-01 | With RFC007: `PeerConstraint` on every pair rendezvous rejects the keys the bus gate rejects, before the verifier; `DialWithPeerKey` on dials with a known key. Whether the bus gate stays is open (section 22) |
+[association]: RFC011_broker-v2.md#112-listener-admission-and-shared-addresses
 
-## 21. Deferred
+For confirmed direct P2P use the pair's knock key on every dedicated
+path, including retries. No unkeyed fallback. Explicit direct first
+contact, public UDP and the shared broker listener have no pair knock
+key. Apply the full peer handshake in all cases.
 
-- **Rotation of static tokens.** Not in v1 (section 4.4). Rotation protected
-  only against the service operator linking one pair's registrations over
-  days, which source IP and timing already allow. It cost a clock
-  dependency: peers whose clocks differ by more than the overlap window fail
-  to meet near each rotation boundary, every day. It also needed overlap
-  listeners and match dedupe. A leaked token (relay logs) can be squatted at
-  that relay for denial of service until the relay key changes; G5 stops it
-  from being used for anything else. `n` in `info` is reserved, so rotation
-  or a manual re-key counter can return without a layout change, preferably
-  with the epoch taken from the authenticated relay rather than from local
-  clocks.
-- **Post-quantum pair secret.** Mixing a stored per-peer PSK (from a session
-  exporter) into `PRK_pair` would make static tokens post-quantum, but if one
-  side loses the PSK (reinstall, deleted peer) the two sides derive different
-  tokens with no way to notice. Deferred until a peer-state sync exists.
-- **Constant-time token lookup** on the relay: map lookup timing leaks bits
-  only to an attacker already probing that relay with guessed tokens.
-- **Merging reconnect and static tokens.** With secret, relay-bound static
-  tokens, the reconnect pool still adds per-session freshness and works for
-  random sessions that have no pair key. Both are kept.
-- **Listener confirmation of a pairing** (the last suggestion in RC-04). G5
-  and the silent-dialer re-arm cover the cases an attacker other than the
-  relay can reach.
+## 9. Reconnection
 
-## 22. Open Questions
+### 9.1 Three-token pool
 
-1. The bus already rejects a wrong key on its static relay and broker
-   listeners through an application-level gate (`peerGate`, `peerKeySet`,
-   `pinRelayListener`, `admittedBy`) that runs after the verifier. With
-   `PeerConstraint` the same keys are rejected before the verifier. Do the
-   bus commits delete the gate, or keep it as a second check?
-2. Bus `ConnectToServer` accepts a relay token together with a peer: it dials
-   the token and pins the peer through `pinPeer` (`relayDialToken`). This RFC
-   makes the daemon's `dial` reject `token` with `peer_pub_b64` as
-   `invalid_params`. Should the bus reject the combination too, or should
-   both clients accept it as `WithToken` plus `WithExpectedPeer`?
+Retain three indexed tokens per eligible session for relay routing.
+Derive a separate reconnect root from the current connection exporter.
+Use only after confirmed pairing, including a newly confirmed first
+pairing. Bind the local record to the logical ID, peer version, full peer
+identities, current pairing generation and connection owner. Never send
+the ID or root to the service. Never use either to authenticate a peer.
+
+Use the last local roles for the fast path only. The previous responder
+listens and the previous initiator dials. Bound both under §9.3. Begin
+at index 0. Indices 1 and 2 cover registrations still occupied after
+successive drops. A listener advances on a stale occupied slot. A
+dialer advances on missing or occupied tokens or a first-frame timeout.
+Use the first-frame deadline in section 9.3. Each relay attempt uses
+a fresh RFC009 leg.
+
+### 9.2 Synchronization and recovery
+
+**Already paired.** Commit the new root in the
+[RFC007 attachment transaction](RFC007_handshake-v2.md#local-attachment)
+after generation agreement. Replace the previous pool even when the
+session ID stays the same. Recheck ownership on replacement and deletion.
+Persist only the current eligible root alongside protected session state.
+Incognito clients use memory.
+A failed attempt cannot refresh the session or overwrite the last
+committed pool. A committed fallback still retires the old pool even
+if Confirm is lost. Never require proof of a previous connection secret.
+
+**First pairing or explicit recovery.** Pairing commit is a second
+opportunity to install a root. Use only the selected connection's
+exporter while that connection owns the live session. Atomically save
+the confirmed pairing, associate this session with its generation and
+install its first routing root. Check closure, eligibility, reservation
+and ownership again at commit. Never reset session creation or idle
+times. Other pre-pair chats can continue but gain no pairing association,
+reconnect root or continuation rights.
+
+If the selected session is already closed, detached, expired or replaced
+after mutual confirmation, save only the confirmed pairing. A failure
+of the local transaction leaves prior state intact and no partial
+association. If only one side committed, section 7.3 applies. Never
+recover this root from another session or from the pairing secret.
+
+### 9.3 Bounded rediscovery
+
+A lost Confirm can leave different roots and even two local listeners
+after a role reversal. Bound both sides independently of index progress.
+Start a single fast-path deadline when eligible reconnect begins, including
+listener wait, setup, backoff and retries. Start with 30 seconds for
+measurement. Neither a new index nor a transient failure extends it.
+
+On pool exhaustion, missing routing root or timeout, stop starting
+pool attempts. Cancel the attempt's unclaimed registrations and pending
+setup. Let an attempt already handed to RFC007 finish under its deadlines.
+Honor terminal outcomes and ownership. If still eligible and unattached,
+switch once to stable paired rendezvous.
+After restart skip the fast path if its remaining budget is unknown.
+Do not replenish an interrupted discovery budget on restart. If its
+remaining time is uncertain, report interruption.
+
+Use section 7.5 ordering regardless of earlier roles. The lower identity
+listens and the higher dials. Reuse an existing selected listener where
+possible. Use only an already enabled service and direction. Never turn
+on a service, reverse a disabled preference or issue an invitation.
+If unavailable, report interruption. Bound discovery from entry,
+including retries and backoff, initially at 120 seconds. Keep the listener
+reachable during this window. Apply the same in-progress handshake rule
+at expiry. Stop and report interruption on failure. Do not cycle back
+to the pool automatically. Keep pairing and history intact.
+
+**Deadline ownership.** The budgets limit discovery. Verification can
+extend the total wait. Use one monotonic deadline per phase. Until
+handoff the earliest applicable deadline wins, including service setup,
+match, path, first-frame and phase limits. At equality the deadline wins.
+Registration, match or path setup alone cannot extend a phase. Never
+start a peer exchange on a result arriving at or after expiry.
+
+- On a relay dial start the proposed 10-second first-frame watchdog
+  when the join's Registered is validated, including time to send
+  ClientHello. On a reusable relay listener the phase clock runs while
+  waiting for a dialer. Start the first-frame wait on local receipt of
+  the first forwarded peer Message, including queue time. The service's
+  silent-dialer grace remains independent. One-time invitations use
+  section 8.1 instead.
+- For broker rediscovery include channel setup, matching and UDP setup
+  in the phase. Start the first-frame wait on peer transport handoff.
+  Respect the earlier RFC007 waiting deadline where applicable.
+- Hand off exactly once when the first complete inbound peer hello
+  passes RFC007 framing and hello validation strictly before expiry.
+  For listeners this is ClientHello. For dialers it is ServerHello.
+  Partial input, service traffic and keepalives cannot trigger handoff.
+  Cancel that connection's watchdog. RFC007 owns the remaining
+  handshake and verification time. For an attempt already tied to
+  one ID, the phase timer cannot cancel a timely handoff or launch
+  another attempt for that ID while it runs.
+
+**Shared listener handoff.** A stable route can serve several chats for
+one pair. Keep the following state locally without changing either hello.
+
+1. At valid ClientHello record the monotonic handoff time on the
+   provisional connection and its listener revision. Keep discovery
+   clocks running independently. Reserve no ID. No other chat loses
+   its timer, registration or right to accept a different connection.
+2. At phase expiry stop initiating work for that attempt. Retain its
+   original start and deadline while eligible handshakes already in
+   progress at expiry remain unresolved. Bound these by RFC007 admission
+   and handshake limits. Do not reset clocks or start duplicate work.
+3. Only after verified InitiatorAuth, expectations and verifier approval
+   may the listener correlate the requested ID. Require the same pair,
+   route and revision, and a handoff at or after the attempt started
+   but strictly before its deadline. Apply RFC007 ownership and
+   session eligibility at decision time. Later phase expiry alone
+   cannot undo a timely handoff. An unrelated New request consumes no
+   reconnect attempt. Never reclassify a late reconnect as New.
+4. Resolve only the matching attempt. When no timely candidate remains
+   for an expired attempt, report interruption. A stale completion,
+   final refusal, cancellation or revocation cannot revive it. Retire
+   provisional state on resolution or handshake timeout.
+
+Serialize timer callbacks, handoff and outcome against the attempt owner.
+Never undo a terminal decision or a successful attachment. Cancellation,
+revocation, trust failure and final refusal always stop the loop. A
+watchdog expiry can advance a pool index only while that phase has time
+left. On transient failure after handoff consult the original phase
+deadline without resetting it. If expired, leave the pool for discovery
+or end discovery. Expiry never cancels a shared listener's unrelated work.
+
+**Eligibility.** Apply [RFC007 crash rules][crash] before using a pool
+or requesting fallback. Indeterminate eligibility stops both. For known
+expiry or a missing session with retained ownership, skip the pool.
+If fallback is permitted, stable discovery may carry a request for
+replacement under the prior ID. Never revive an expired routing root.
+
+[crash]: RFC007_handshake-v2.md#eligibility-after-a-crash
+
+Rediscovery changes only how the connection is found. Run a fresh hybrid
+handshake with all identity constraints and request the prior ID under
+[RFC007's session rules](RFC007_handshake-v2.md#session-decisions).
+Retain a continuation-only preference. If the ID is unavailable, stop
+automatic reconnection. Only RFC007 may permit a new ID after a missing
+or expired session with the same confirmed pair and mutual permission.
+Require the retained ownership evidence and current generation even if
+session data is missing. On fallback retire the old pool and follow
+[RFC007's replacement rule](RFC007_handshake-v2.md#fallback-and-a-lost-confirm).
+An uncertain replacement cannot create a second replacement. Report a
+new session separately. Never let a routing failure authorize fallback.
+
+| Result | Action |
+| ------ | ------ |
+| Active or pending session owner | Keep the owner. Retry with randomized backoff only if still needed. |
+| Other transient transport failure | Back off within the current deadline. Restart at index 0 only in the pool phase. |
+| Failed verification, trust, access, protocol or mandatory identity check | Stop the entire loop. Preserve pins. |
+| Explicit closure, revocation, identity change, cancellation or final refusal | Stop. Apply the corresponding RFC007 eligibility rules. |
+| Missing, suspended, unresolved or unreadable pairing state | Stop. Never infer approval from the remaining routing records. |
+
+Erase expired or superseded routing roots. Apply the 24-hour idle and
+seven-day absolute eligibility limits in RFC007 without interrupting a
+live connection. Expiry and closure leave confirmed pairing intact.
+Keep closure records separate from missing state. A new pairing cannot
+revive an old session.
+
+Return a distinct action to callers for stop, owner busy, next index,
+restart from zero or stable rediscovery. Respect the phase deadline
+before retrying. In stable discovery retry transient misses on the
+selected route only. Never treat a final failure as pool exhaustion.
+
+## 10. Application and storage boundaries
+
+- Keep raw tokens, roots, RIDs and knock keys internal. Expose invitation
+  creation, intentional link sharing, redemption, cancellation, status
+  and selected-contact operations. Remove bare hexadecimal token inputs,
+  generic reveal commands and token-bearing events. Use unrelated local
+  IDs for management and removal. A copied invitation contains a secret.
+- Redact links, tokens, token prefixes, deterministic token handles,
+  RIDs and private material in formatting, logs, diagnostics, errors,
+  default serialization and history exports. Only explicit sharing
+  releases the complete invitation. Apply this to the service too.
+- Store full verified pins separately from endpoint preferences, current
+  confirmed pair records and expiring session routes. Protect long-term
+  secrets and serialize state changes. Never persist pending approvals.
+  A fresh database must leave legacy files untouched.
+- Apply the same constraints to Bus, daemon and TUI. Update daemon
+  schemas and events together, regenerate Bus bindings and replace raw
+  token prompts with invitation import and sharing. Keep application
+  policy independent of the protocol's mandatory checks.
+
+## 11. Release checks
+
+### 11.1 Permanent pairing
+
+- Test both intents against every row of the [intent table](#pairing-payloads).
+  Include one-sided loss in both directions. Require approved Recovery
+  before replacement and preserve the roots when generations match.
+- Pair from either role without capability advertisements. Verify the
+  same generation and root at both endpoints. Check that a handshake,
+  pin, valid request or one approval alone enables no paired operation.
+- Reject either missing or invalid authorization signature from either
+  peer inside a valid frame. Reject a changed signer, operation, version,
+  identity, generation or connection and early or mismatched confirmation.
+- Interrupt each step, including the final confirmation and local write.
+  Check that no partial record survives, prior confirmed state remains
+  intact and one-sided persistence requires fresh pairing.
+- Confirm that reconnect leaves the generation unchanged. Check restart,
+  incognito exit, revocation, changed identities and stale callbacks.
+- Test generation length, zero and reuse. With two live chats install
+  the reconnect root only for the pairing winner. Repeat with a stale
+  owner, a closed session and a failed local write. Test restricted
+  recovery over direct TCP and a fresh invitation, including refusal.
+- Cross requests on one connection in both delivery orders. Check one
+  generation, one approval per side and one local commit per side.
+- Race a direct and a relayed connection with reversed dialer roles.
+  Exercise each winner and deliver busy before and after the proposal.
+  Verify that only the selected connection supplies the exporter and
+  authorizations. Both connections must still carry chat.
+- Reject a proposal from the higher identity. Cancel the selected
+  attempt during approval and during persistence. Start a fresh attempt
+  and deliver stale timeouts and completions. Verify that no pending
+  request is promoted and no confirmed record is silently replaced.
+- Delay the first request on chat Y until the selected attempt on X
+  aborts. Require a fresh handshake. Repeat across replacement. Race
+  cancellation before and after durable commit and verify the reported
+  result matches the store. Drop after mutual confirmation on one side
+  and allow pair-only storage without granting that chat eligibility.
+- Decline recovery with different verified generations. Check suspension
+  on both sides across restart. Repeat with only one record, then with
+  a generic rejection. Only verified disagreement changes existing state.
+- Record a verified disagreement with live registrations. Fail recovery,
+  restart and release delayed callbacks. Keep automatic routes disabled.
+  Resolve a stale disagreement only by an approved fresh New check with
+  equal generations. Also test replacement, revocation and storage errors.
+- Fail marker creation and verify no comparison proceeds. Fail the
+  suspension write, terminate and reopen with the old active record.
+  Block automatic use and a delayed registration callback. Test a
+  second restart, failed recheck and two concurrent markers. Contrast a
+  clean timeout with a crash before cleanup. Neither proves disagreement.
+- Revoke offline during multiple conversations. Preserve the independent
+  pin and unrelated routes. Reopen, verify the pin and require a fresh
+  pairing before using automatic routes.
+
+### 11.2 Invitation and service lifecycle
+
+- Check `relay.cutoff` in [components.json](testdata/v3/components.json).
+  A ten-minute relay offer caps a 24-hour WSS request. Check the displayed
+  expiry, binary payload and exact link after decoding and re-encoding.
+  Refuse issuance with no positive interval. A short renewable broker
+  lease alone must leave the invitation deadline unchanged.
+- Run `routing.invitation` and `routing.paired` through the routing code
+  and broker client. Compare the full paired token and both 32-byte RIDs
+  under section 7.4. Only the RID goes to the broker as a credential.
+- Use one copied link and its byte-identical QR code. Race two dialers
+  on each service. Observe exactly one commit, including when one reply
+  is lost. Exercise a silent dialer, failed verification, cancellation,
+  restart, stale refresh and withdrawal. A consumed link stays unusable.
+- Test zero, 24 hours, over 24 hours, shorter service policy, clock
+  changes, retries and equality at expiry. Finish the handshake after
+  expiry following timely notification. Reject invalid token lengths,
+  empty creation, zero tokens and inconsistent modes or deadlines.
+- Commit before the deadline and deliver the notification before, at
+  and after it. Race local cancellation. Permit delayed peer frames
+  after timely notification. Never accept a second match.
+- Verify no registration before role verification and key confirmation.
+  With one deployment pin, check distinct relay and broker service IDs,
+  directional tokens and locally derived RIDs. Reject role substitution.
+  Inspect service inputs and redacted diagnostics on success and failure.
+- Check exact relay echo, each refusal, unknown reasons and duplicate
+  records. Race the first forward with dialer replacement. Test both
+  use classes with an injected clock.
+- Check broker refresh without extending an invitation. Repeat a match
+  notification and preserve original admission expiry. Exercise two
+  contacts and an invitation sharing one IP. Retain each constraint.
+- Combine credentials with matching and conflicting expectations on
+  every path. Verify both roles reject an unexpected identity before
+  invoking the verifier. Ensure independent consent checks still run.
+
+### 11.3 Continuity and integration
+
+- Exercise all pool indices, displaced registrations and a late close.
+  Lose Confirm, leave the roots out of sync and recover through an
+  enabled paired route. Repeat with the route disabled. Check prior ID,
+  history, fresh keys and no implicit service activation.
+- Cover busy, missing, expired, closed, continuation-only, unreadable and
+  revoked state. Distinguish relay contention from session ownership.
+  Lose pairing on one side and explicitly re-pair. Old routes and
+  histories cannot silently reattach.
+- Run the [cross-RFC suite](RFC006_protocol-rework.md#9-test-plan-across-rfcs)
+  on real relay and broker paths, including RFC008 direct knock keys,
+  shared-socket admission and all client entry points.
+- Reverse roles, lose Confirm and leave both ends listening. Check expiry
+  of the fast path, including backoff and restart. Verify complementary
+  roles and bounded discovery on an enabled route. Repeat with a disabled
+  direction, an unavailable listener, an active owner and a final refusal.
+  Never enable a service, change history or restart the pool on expiry.
+- Complete registration, matching and first hello validation just before,
+  exactly at and after each phase deadline. Delay verification beyond
+  discovery expiry, then return success, transient failure or refusal.
+  Check that only one timer owner acts and no stale retry starts.
+- On the relay keep the first stream open while the same stable token
+  serves a second chat. Race old cleanup with a third waiting registration.
+  Neither chat may lose its owner or deadline. Repeat with an invitation
+  and require a single consumption without re-registration.
+- Reconnect two conversations for one pair on one listener. Reverse
+  flight 3 arrival order and interleave an unrelated New request. Expire
+  one phase after ClientHello but before InitiatorAuth. Only a verified
+  matching request can complete that handoff. Repeat at exact expiry.
+- Check known expiry with ownership and an enabled route. Skip the pool
+  and enforce both fallback preferences. Repeat with an uncertain clock
+  or missing ownership and stop before automatic discovery.
+
+## 12. Implementation order
+
+Follow [RFC006 §10.1](RFC006_protocol-rework.md#101-review-gates).
+Publish vectors with each implementation before integrating its callers.
+
+1. Implement the RFC007 pairing route, exporter, ownership checks and atomic
+   storage. Include pre-verifier expected-peer checks in both roles.
+2. Add internal rendezvous derivations and invitation parsing. Integrate
+   the direct knock key with RFC008. Update the relay protobuf and both
+   ends of RFC009 registration together. Coordinate authenticated broker
+   matching, expiry and path association with RFC011.
+3. Switch client sharing, admission and reconnect loops together. Remove
+   the legacy derivations, storage and raw token APIs. Update SPEC,
+   RELAY and application documentation with the tested wire contracts.
+   Verify the release checks before claiming implementation.
+
+## 13. Implementation and validation work
+
+- Validate the link and QR limits, clock handling, instance binding,
+  registration and refusal codes across both services.
+- Publish pairing, exporter, token, knock and RID vectors using the
+  shared registry. Test the two identity orders and crossed attempts.
+- Measure duplicate retention, resource bounds, restart behavior, crash
+  recovery and both rediscovery budgets under load.
+- Keep exact Go APIs, application interface details and storage layout
+  with their owners. No migration or classical fallback is planned.
