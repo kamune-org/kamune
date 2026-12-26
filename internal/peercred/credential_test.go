@@ -64,6 +64,8 @@ func TestBothKeysAndRolesRequired(t *testing.T) {
 	}{
 		{"responder", key.SignResponder, VerifyResponder, VerifyInitiator},
 		{"initiator", key.SignInitiator, VerifyInitiator, VerifyResponder},
+		{"pair-lo", key.SignPairLo, VerifyPairLo, VerifyPairHi},
+		{"pair-hi", key.SignPairHi, VerifyPairHi, VerifyPairLo},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
@@ -72,6 +74,13 @@ func TestBothKeysAndRolesRequired(t *testing.T) {
 			a.Len(sig, 3373)
 			a.NoError(tc.verify(id, hash, sig))
 			a.ErrorIs(tc.wrong(id, hash, sig), ErrProof)
+			if tc.name == "pair-lo" || tc.name == "pair-hi" {
+				a.ErrorIs(VerifyInitiator(id, hash, sig), ErrProof)
+				a.ErrorIs(VerifyResponder(id, hash, sig), ErrProof)
+			} else {
+				a.ErrorIs(VerifyPairLo(id, hash, sig), ErrProof)
+				a.ErrorIs(VerifyPairHi(id, hash, sig), ErrProof)
+			}
 			a.ErrorIs(tc.verify(id, sha512.Sum512(nil), sig), ErrProof)
 			for _, pin := range []attest.PublicIdentity{{}, changedEd, changedML} {
 				a.ErrorIs(tc.verify(pin, hash, sig), ErrProof)

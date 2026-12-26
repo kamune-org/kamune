@@ -1,5 +1,5 @@
-// Package peercred owns the signing keys for an RFC007 peer. Only the
-// handshake can establish that the supplied checkpoint covers the fresh
+// Package peercred owns the signing keys for an RFC007 peer. The peer
+// protocol must establish that each checkpoint covers the fresh
 // exchange, the complete signer identity and all required prior events.
 // A proof alone confers no trust, pairing or deployment authority.
 package peercred
@@ -23,7 +23,7 @@ const ProofSize = ed25519.SignatureSize + mldsa.MLDSA65SignatureSize
 var (
 	ErrSeeds  = errors.New("invalid peer signing seeds")
 	ErrClosed = errors.New("peer signing credential closed")
-	ErrProof  = errors.New("invalid peer handshake proof")
+	ErrProof  = errors.New("invalid peer hybrid proof")
 )
 
 // Key copies share a single lifetime. The zero value cannot sign.
@@ -112,6 +112,16 @@ func (k Key) SignInitiator(t [sha512.Size]byte) ([]byte, error) {
 	return k.sign(append(domain.PeerInitiatorSign.Prefix(), t[:]...))
 }
 
+// SignPairLo and SignPairHi require the RFC010 commitment after local
+// approval. Identity ordering is independent of the handshake roles.
+func (k Key) SignPairLo(c [sha512.Size]byte) ([]byte, error) {
+	return k.sign(append(domain.PairLoSign.Prefix(), c[:]...))
+}
+
+func (k Key) SignPairHi(c [sha512.Size]byte) ([]byte, error) {
+	return k.sign(append(domain.PairHiSign.Prefix(), c[:]...))
+}
+
 func (k Key) sign(message []byte) ([]byte, error) {
 	s := k.state
 	if s == nil {
@@ -139,6 +149,18 @@ func VerifyInitiator(
 	id attest.PublicIdentity, t [sha512.Size]byte, proof []byte,
 ) error {
 	return verify(id, append(domain.PeerInitiatorSign.Prefix(), t[:]...), proof)
+}
+
+func VerifyPairLo(
+	id attest.PublicIdentity, c [sha512.Size]byte, proof []byte,
+) error {
+	return verify(id, append(domain.PairLoSign.Prefix(), c[:]...), proof)
+}
+
+func VerifyPairHi(
+	id attest.PublicIdentity, c [sha512.Size]byte, proof []byte,
+) error {
+	return verify(id, append(domain.PairHiSign.Prefix(), c[:]...), proof)
 }
 
 func verify(id attest.PublicIdentity, message, proof []byte) error {

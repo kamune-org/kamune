@@ -59,6 +59,8 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME)
 	go test ./internal/peer -run '^$$' -fuzz '^FuzzExtension$$' \
 		-fuzztime $(FUZZ_TIME)
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzPairingPayload$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 
 .PHONY: bench
 bench:

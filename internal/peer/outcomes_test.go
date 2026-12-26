@@ -19,7 +19,7 @@ import (
 
 // RFC006 §9. Only an explicit invocation can create a new fixture.
 // Never overwrite a recorded exchange or inject keys into live code.
-var generate = flag.String("write-v3-vectors", "", "create missing RFC007 fixture by group")
+var generate = flag.String("write-v3-vectors", "", "create missing peer fixture by group")
 
 const (
 	vectorDir    = "../../docs/rfc/testdata/v3/"
@@ -134,6 +134,11 @@ func TestOutcomeVectors(t *testing.T) {
 
 func captureOutcome(t testing.TB, tc outcomeCase) recording {
 	t.Helper()
+	return captureOrdered(t, tc, 0)
+}
+
+func captureOrdered(t testing.TB, tc outcomeCase, initiator pairPosition) recording {
+	t.Helper()
 	a := require.New(t)
 	v := recording{ID: tc.id, Input: make(map[string]string)}
 	save := func(name string, raw []byte) { v.Input[name+"_hex"] = hex.EncodeToString(raw) }
@@ -142,6 +147,18 @@ func captureOutcome(t testing.TB, tc outcomeCase) recording {
 			var seed [32]byte
 			rand.Read(seed[:])
 			save(who+"_"+alg+"_seed", seed[:])
+		}
+	}
+	// Select roles before constructing any handshake bytes. Never
+	// rearrange identities in an existing transcript.
+	if initiator != 0 {
+		order, err := pairOrder(v.key(t, "initiator").Identity(), v.key(t, "responder").Identity())
+		a.NoError(err)
+		if order != initiator {
+			for _, suffix := range []string{"_ed25519_seed_hex", "_mldsa65_seed_hex"} {
+				l, r := "initiator"+suffix, "responder"+suffix
+				v.Input[l], v.Input[r] = v.Input[r], v.Input[l]
+			}
 		}
 	}
 	c, first, err := startHello()
