@@ -289,3 +289,26 @@ require both proofs, Finished and independent trust checks. Parsing
 a hello or completing HPKE grants no authority. The RFC008 path retains
 its degraded classification. Admission, live application integration
 and the independent pre-release review remain separate gates.
+
+### Peer fields and framing
+
+**Independent design review passed** before implementation of the fixed
+plaintext and authenticated frame handling. The §5.0 classification
+above assumes the transcript covers every field and both identities,
+and all version, role, signature and Finished checks are mandatory.
+
+The review read RFC007 Recovery as a restricted new conversation.
+Successful Recovery can carry the same optional text as other successes.
+A prior-ID request cannot originate or succeed with an absent generation.
+Preserve a received zero as evidence of absence for the later authorized
+comparison. Keep non-generic Busy and Stop generations for that comparison
+too. A generic rejection discloses no generation. A refusal reason alone
+cannot establish disagreement. Malformed frames require silence.
+
+The recorded X-Wing private key, public bytes, HPKE export, handshake
+secret and hello transcript matched in tests. Live hellos exercised a
+zero tag, freshness, single-use consumption and invalid inputs. Field
+tests cover all requests and outcomes, UTF-8 byte bounds, canonical IDs,
+zero padding, refusal metadata and generation agreement. A 15-second
+local parser fuzz run completed over two million executions. These
+checks establish no pin, suspension, recovery approval or ownership.
