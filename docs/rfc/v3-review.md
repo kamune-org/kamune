@@ -531,3 +531,74 @@ The tests need fixed contacts, a cancellable Message carrier, controlled
 deadline cases, per-stage capacity checks and measured hybrid workloads.
 Production sizing, unrestricted contact selection, RFC010 shared-route
 ownership and the durable attachment transaction remain open.
+
+### Admission measurements
+
+On the same Mac, 100 iterations with warmed streams completed all 100
+single and 800 concurrent exchanges per carrier. Each exchange used
+fresh keys. Tests bypassed rate limiting for this load and used immediate
+in-memory verification. These times include neither a user decision nor
+disk I/O. The Message path covers the relay codec only.
+
+| Carrier | Concurrent | Mean hello µs | Mean complete ms | Max ms |
+| --- | ---: | ---: | ---: | ---: |
+| TCP | 1 | 146 | 1.40 | 2.93 |
+| TCP | 8 | 260 | 1.87 | 4.81 |
+| KCP | 1 | 122 | 1.37 | 3.66 |
+| KCP | 8 | 1,099 | 5.41 | 35.09 |
+| Message | 1 | 84 | 1.19 | 2.23 |
+| Message | 8 | 272 | 2.28 | 4.54 |
+
+Hybrid signing averaged 395 µs and verification 167 µs in separate
+100-operation samples. With 256 connections held in each of the three
+stages, the next admission failed and all stages drained on cancellation.
+After GC, heap use increased by 4,472,440 bytes and stack use by
+8,060,928 bytes. Peak process RSS in bytes from `/usr/bin/time -l` was
+12,746,752 for an empty run, 36,929,536 with all stages held, 42,434,560
+for TCP, 53,133,312 for KCP and 49,479,680 for Message. These samples
+include the test peers and runtime. They do not set production limits.
+
+## RFC007 capability discovery
+
+**Independent design review passed for isolated implementation.**
+**Unaffected under §5.0** for confidentiality, authenticated routing,
+ordering and version selection with the verified identity, fresh hybrid
+exchange and full record checks above. **Degraded** for separate
+Ed25519 authorship evidence. Missing or incompatible advertisements
+can disable optional functionality. No permission, trust, recovery or
+pairing decision follows from negotiated support.
+
+Tests distinguish omission, an empty list and a rejected first attempt.
+They exercise exact namespaces, the 64 × 16 limit, sparse intersections,
+unknown features, per-type bounds, the published encoding and reset on
+continuation. Only a complete local write establishes support. An early
+eligible reply can wait on that write. An uncertain write or retirement
+wakes the reader without delivering the operation. Rejected inner
+messages consume the record and preserve the next chat. Application
+consent and individual feature handlers remain separate.
+
+## RFC010 selected pairing exchange
+
+**Independent design review passed for one isolated exchange.**
+**Unaffected under §5.0** for mutual approval and root secrecy in live
+and recorded traffic given independently verified complete identities,
+fresh hybrid handshakes, ML-DSA-65, ordered protected records, fresh
+randomness, current ownership and timely disposal. **Degraded** for
+separate Ed25519 evidence. Both signatures remain mandatory.
+
+Order the complete identities independently of dialer role. Require the
+selected live attachment, pin scope, active signer, revision, intent,
+generation and original deadline. Neither a request nor verification
+counts as pairing consent. Bind the exact two authorizations to the
+exporter and transcript of this connection. Require a fully written
+local confirmation and a verified remote one, in either order. An
+interruption before that point aborts. After it, only a pair-only save
+can survive loss of the session. No routing rights precede commit.
+
+Check both intents in both roles, including one-sided loss, stale work,
+wrong signer, invalid or incomplete proofs, early confirmation and
+interrupted writes. Isolate malformed inner messages from ordinary chat.
+The owner supplies a finite deadline and checks prior generations.
+RFC010 does not specify a timeout value or how long retired identifiers
+are retained. Coordination across connections, durable publication and
+integration need further review. Release review remains separate.
