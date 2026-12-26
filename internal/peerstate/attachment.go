@@ -1,5 +1,7 @@
 package peerstate
 
+import "math"
+
 // Prior is local evidence obtained under an exact reservation. Never
 // synthesize an ownership record from the peer's requested ID.
 type Prior struct {
@@ -123,6 +125,39 @@ func (d *Decision) replace(
 	return w, nil
 }
 
+// Prepare checks the exact successful listener decision before writing
+// Confirm. Only fallback publishes state here. Test a clearance on a
+// private copy so it cannot lift suspension until attachment.
+func (d *Decision) Prepare(a Attachment) (Replacement, error) {
+	if a.Role != Listener || !a.ID.Valid() {
+		return Replacement{}, ErrSession
+	}
+	if a.Mode == Fresh || a.Mode == Recovery {
+		r, err := d.ledger.relationship(a.Before)
+		if err != nil {
+			return Replacement{}, err
+		}
+		private := *r
+		defer clear(private.Root[:])
+		_, err = d.prepareFresh(a, &private)
+		return Replacement{}, err
+	}
+	if a.Result == NewSession {
+		return d.ReserveFallback(a)
+	}
+	if a.Result != Continued || a.ID != a.Requested ||
+		a.Received != a.Before.Generation || a.ApprovedRecovery ||
+		a.Clearance.lease != nil || a.Pending.private != nil ||
+		a.Owner == math.MaxUint64 {
+		return Replacement{}, ErrEligibility
+	}
+	s, x, err := d.prior(a.Prior)
+	if err != nil {
+		return Replacement{}, err
+	}
+	return Replacement{}, s.Recheck(x, Listener, a.Mode, Continued, d.now)
+}
+
 // Attach is only for a full Confirm write or a verified successful
 // reply. Hold the same reservations through publication. Release the
 // replacement witness on any failure, including an outer storage error.
@@ -201,37 +236,14 @@ func (d *Decision) fallback(
 }
 
 func (d *Decision) fresh(a Attachment, lend Lend) (Attached, error) {
-	if a.Requested != "" || a.Owner != 0 || a.Pending.private != nil {
-		return Attached{}, ErrSession
-	}
 	l := d.ledger
 	r, err := l.relationship(a.Before)
 	if err != nil {
 		return Attached{}, err
 	}
-	if err := l.available(a.ID); err != nil {
+	gen, err := d.prepareFresh(a, r)
+	if err != nil {
 		return Attached{}, err
-	}
-	gen := r.Generation
-	if a.Mode == Recovery {
-		if a.Result != RecoverySession || !a.ApprovedRecovery ||
-			a.Received == gen || a.Clearance.lease != nil ||
-			gen != (Generation{}) && !r.Suspended {
-			return Attached{}, ErrEligibility
-		}
-		gen = Generation{}
-	} else {
-		if a.Result != NewSession || a.ApprovedRecovery || a.Received != gen {
-			return Attached{}, ErrEligibility
-		}
-		if a.Clearance.lease != nil {
-			if err := r.Clear(a.Clearance); err != nil {
-				return Attached{}, err
-			}
-		}
-		if r.Blocked() {
-			return Attached{}, ErrEligibility
-		}
 	}
 	b := Binding{Local: r.Local, Remote: r.Remote, Version: r.Version,
 		ID: a.ID, Generation: gen}
@@ -250,4 +262,36 @@ func (d *Decision) fresh(a Attachment, lend Lend) (Attached, error) {
 	l.Peers[r.Remote] = r
 	l.Sessions[a.ID] = e
 	return Attached{Handle: h}, nil
+}
+
+func (d *Decision) prepareFresh(
+	a Attachment, r *Relationship,
+) (Generation, error) {
+	if a.Requested != "" || a.Owner != 0 || a.Pending.private != nil {
+		return Generation{}, ErrSession
+	}
+	if err := d.ledger.available(a.ID); err != nil {
+		return Generation{}, err
+	}
+	gen := r.Generation
+	if a.Mode == Recovery {
+		if a.Result != RecoverySession || !a.ApprovedRecovery ||
+			a.Received == gen || a.Clearance.lease != nil ||
+			gen != (Generation{}) && !r.Suspended {
+			return Generation{}, ErrEligibility
+		}
+		return Generation{}, nil
+	}
+	if a.Result != NewSession || a.ApprovedRecovery || a.Received != gen {
+		return Generation{}, ErrEligibility
+	}
+	if a.Clearance.lease != nil {
+		if err := r.Clear(a.Clearance); err != nil {
+			return Generation{}, err
+		}
+	}
+	if r.Blocked() {
+		return Generation{}, ErrEligibility
+	}
+	return gen, nil
 }

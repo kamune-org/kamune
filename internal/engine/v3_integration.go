@@ -16,7 +16,8 @@ import (
 var ErrV3TestOnly = errors.New("v3 integration requires a test binary")
 
 type V3TestOwner struct {
-	Pins peerpin.Owner
+	Ledger V3TestLedger
+	Pins   peerpin.Owner
 	io.Closer
 	Key peercred.Key
 }
@@ -48,6 +49,7 @@ func v3TestOwner(s *v3Store, err error) (V3TestOwner, error) {
 		return V3TestOwner{}, err
 	}
 	return V3TestOwner{
-		Key: s.key, Pins: s.pinsFor(peerpin.Contact{1}), Closer: s,
+		Ledger: V3TestLedger{&testLedgerOwner{store: s.v3Context}},
+		Key:    s.key, Pins: s.pinsFor(peerpin.Contact{1}), Closer: s,
 	}, nil
 }

@@ -86,6 +86,14 @@ func (l *rootLoan) borrow(stage func([]byte) error) error {
 // Called before publishing a new connection or under the pair owner
 // and record locks. No caller can retain access to the exporter.
 func (r records) withRoot(gen generation, tx func(rootBorrow) error) error {
+	return r.lendRoot(gen, false, tx)
+}
+
+// Only confirmation can discover a pair-only outcome during staging.
+// An expired selected chat must not even derive its routing root.
+func (r records) lendRoot(
+	gen generation, conditional bool, tx func(rootBorrow) error,
+) error {
 	if gen == (generation{}) {
 		return tx(nil)
 	}
@@ -93,8 +101,9 @@ func (r records) withRoot(gen generation, tx func(rootBorrow) error) error {
 	err := tx(l.borrow)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unused := l.source.recordState != nil
 	l.source = records{}
-	if err == nil && (!l.staged || l.rejected) {
+	if err == nil && (l.rejected || !l.staged && (!conditional || !unused)) {
 		return ErrReconnectRoot
 	}
 	return err

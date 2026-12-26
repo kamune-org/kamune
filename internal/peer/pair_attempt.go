@@ -286,7 +286,7 @@ func (p *pairAttempt) commit() error {
 	if intent.associate {
 		gen = intent.generation
 	}
-	err = l.conn.withRoot(gen, func(borrow rootBorrow) error {
+	err = l.conn.lendRoot(gen, true, func(borrow rootBorrow) error {
 		return l.book.owner.publish(intent, borrow)
 	})
 	p.end(err)

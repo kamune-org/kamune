@@ -17,7 +17,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func v3Owners(t *testing.T, persistent bool) func() engine.V3TestOwner {
+func v3Owners(t testing.TB, persistent bool) func() engine.V3TestOwner {
 	t.Helper()
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "store")

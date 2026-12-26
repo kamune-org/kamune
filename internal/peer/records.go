@@ -41,17 +41,23 @@ const (
 // A checkpoint must still belong to this exact open connection. Stop
 // scheduling it on done, even when cleanup has yet to acquire the owner.
 type recordLifetime struct {
+	record     *recordState
 	done       <-chan struct{}
 	invalidate func() func()
 }
 
-// Only tests implement this contract. The owner must hold the matching
-// reservation and recheck the pin, ownership, pair generation, eligibility
+// Hold the matching reservation. Recheck the pin, ownership,
+// pair generation, eligibility
 // and cancellation atomically with commit. On revocation, invalidate
 // under owner serialization and run the returned cleanup after unlocking.
 // A failed commit must neither retain nor call invalidate.
 type recordOwner interface {
+	retirement
+	abandon() error
 	attach(context.Context, attachment, recordLifetime, rootBorrow) error
+}
+
+type retirement interface {
 	detach(attachment, ending, time.Time)
 }
 
@@ -60,8 +66,9 @@ type records struct{ *recordState }
 
 type recordState struct {
 	wire            carrier
-	owner           recordOwner
+	owner           retirement
 	done            chan struct{}
+	released        func()
 	pongs           chan [8]byte
 	probe           *challenge
 	pair            *pairLink
@@ -87,6 +94,9 @@ func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
 	committed := false
 	defer func() {
 		if !committed {
+			if o != nil {
+				err = errors.Join(err, o.abandon())
+			}
 			err = errors.Join(err, w.Close())
 		}
 	}()
@@ -135,7 +145,8 @@ func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
 		gen = intent.req.generation
 	}
 	err = r.withRoot(gen, func(borrow rootBorrow) error {
-		life := recordLifetime{done: r.done, invalidate: r.invalidate}
+		life := recordLifetime{record: r.recordState,
+			done: r.done, invalidate: r.invalidate}
 		return o.attach(v.ctx, intent, life, borrow)
 	})
 	if err != nil {
@@ -174,8 +185,13 @@ func (r records) retireLocked(why ending) func() {
 	r.probe = nil
 	r.discovery = discovery{}
 	o, intent := r.owner, r.attached
+	released := r.released
+	r.released = nil
 	r.owner, r.attached = nil, attachment{}
 	return func() {
+		if released != nil {
+			defer released()
+		}
 		r.pair.retired()
 		o.detach(intent, why, end)
 		_ = r.wire.Close()
@@ -225,6 +241,14 @@ func (r records) sealLocked(
 }
 
 func (r records) write(msg outbound) error {
+	if msg.route == closeChat && len(msg.data) == 0 {
+		r.mu.Lock()
+		owner, ok := r.owner.(*localOwner)
+		r.mu.Unlock()
+		if ok {
+			return owner.disconnect(r)
+		}
+	}
 	var cleanup func()
 	r.writeMu.Lock()
 	defer func() {

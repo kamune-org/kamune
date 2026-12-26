@@ -40,6 +40,8 @@ func reserve(t testing.TB, v *verified) *reservation {
 	}}
 }
 
+func (o *reservation) abandon() error { return nil }
+
 func (o *reservation) attach(ctx context.Context, got attachment, life recordLifetime, borrow rootBorrow) error {
 	o.Lock()
 	defer o.Unlock()
