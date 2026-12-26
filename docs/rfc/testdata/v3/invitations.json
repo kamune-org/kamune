@@ -1,0 +1,107 @@
+{
+  "format": "kamune-vectors/1",
+  "cases": [
+    {
+      "id": "invite.tcp",
+      "input": {
+        "endpoint": "tcp://192.0.2.1:1?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "8ca3217e9aa0f7186b42b31c5811db3c",
+        "token_hex": "7a8af920630336d7652431d0e5ca4ee94f9d9abd1e4696b01149b154acefc0a3",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800003600",
+        "offer_cutoff_s": "1800000600"
+      },
+      "expected": {
+        "effective_expiry_s": "1800000600",
+        "payload_hex": "010301004c7463703a2f2f3139322e302e322e313a313f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f736172618ca3217e9aa0f7186b42b31c5811db3c7a8af920630336d7652431d0e5ca4ee94f9d9abd1e4696b01149b154acefc0a36ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b49d458",
+        "link": "kamune://invite/AQMBAEx0Y3A6Ly8xOTIuMC4yLjE6MT9kcD1kMS1wNTJoY2drZXNwb29odG96eWxpcnR5cG5wdWJudTRucjJtdjY2YzYzYTN0a3pwdm9zYXJhjKMhfpqg9xhrQrMcWBHbPHqK-SBjAzbXZSQx0OXKTulPnZq9HkaWsBFJsVSs78Cjb_jDZcgjmmuttDBEY_9Oz4Ge_tV48emI-mH21k7yG5MAAAAAa0nSAAAAAABrSdRY"
+      }
+    },
+    {
+      "id": "invite.tls",
+      "input": {
+        "endpoint": "tls://[2001:db8::1]:65535?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "a059727142a1ae8cd2e18ce404189502",
+        "token_hex": "e5ac9b8602803cc73adc9d73fa0aa4ead3381f0f3a35350edc3feeac57e6c9bb",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800086400",
+        "offer_cutoff_s": "1800086400"
+      },
+      "expected": {
+        "effective_expiry_s": "1800086400",
+        "payload_hex": "0103020054746c733a2f2f5b323030313a6462383a3a315d3a36353533353f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f73617261a059727142a1ae8cd2e18ce404189502e5ac9b8602803cc73adc9d73fa0aa4ead3381f0f3a35350edc3feeac57e6c9bb6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b4b2380",
+        "link": "kamune://invite/AQMCAFR0bHM6Ly9bMjAwMTpkYjg6OjFdOjY1NTM1P2RwPWQxLXA1MmhjZ2tlc3Bvb2h0b3p5bGlydHlwbnB1Ym51NG5yMm12NjZjNjNhM3RrenB2b3NhcmGgWXJxQqGujNLhjOQEGJUC5aybhgKAPMc63J1z-gqk6tM4Hw86NTUO3D_urFfmybtv-MNlyCOaa620MERj_07PgZ7-1Xjx6Yj6YfbWTvIbkwAAAABrSdIAAAAAAGtLI4A"
+      }
+    },
+    {
+      "id": "invite.ws",
+      "input": {
+        "endpoint": "ws://xn--bcher-kva.example:80/Room%20A/2?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "d854d80fa85b4d12743e11eae5676f12",
+        "token_hex": "4c2bde83a20289c45e422242ee83b5a15dd937ffa4a7d5b6f19900f9f44c47d3",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800000120",
+        "offer_cutoff_s": "1800000600"
+      },
+      "expected": {
+        "effective_expiry_s": "1800000120",
+        "payload_hex": "010303006377733a2f2f786e2d2d62636865722d6b76612e6578616d706c653a38302f526f6f6d253230412f323f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f73617261d854d80fa85b4d12743e11eae5676f124c2bde83a20289c45e422242ee83b5a15dd937ffa4a7d5b6f19900f9f44c47d36ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b49d278",
+        "link": "kamune://invite/AQMDAGN3czovL3huLS1iY2hlci1rdmEuZXhhbXBsZTo4MC9Sb29tJTIwQS8yP2RwPWQxLXA1MmhjZ2tlc3Bvb2h0b3p5bGlydHlwbnB1Ym51NG5yMm12NjZjNjNhM3RrenB2b3NhcmHYVNgPqFtNEnQ-EerlZ28STCveg6ICicReQiJC7oO1oV3ZN_-kp9W28ZkA-fRMR9Nv-MNlyCOaa620MERj_07PgZ7-1Xjx6Yj6YfbWTvIbkwAAAABrSdIAAAAAAGtJ0ng"
+      }
+    },
+    {
+      "id": "invite.wss",
+      "input": {
+        "endpoint": "wss://relay.example:443?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "ade9b37f3c88cb8bbd7c5091d14f42f7",
+        "token_hex": "ffbdd5d1c86a6b66fe5122cb80592afddcdb7c6d8f24be11ee25eb5c6cce417a",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800086400",
+        "offer_cutoff_s": "1800000600"
+      },
+      "expected": {
+        "effective_expiry_s": "1800000600",
+        "payload_hex": "01030400527773733a2f2f72656c61792e6578616d706c653a3434333f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f73617261ade9b37f3c88cb8bbd7c5091d14f42f7ffbdd5d1c86a6b66fe5122cb80592afddcdb7c6d8f24be11ee25eb5c6cce417a6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b49d458",
+        "link": "kamune://invite/AQMEAFJ3c3M6Ly9yZWxheS5leGFtcGxlOjQ0Mz9kcD1kMS1wNTJoY2drZXNwb29odG96eWxpcnR5cG5wdWJudTRucjJtdjY2YzYzYTN0a3pwdm9zYXJhremzfzyIy4u9fFCR0U9C9_-91dHIamtm_lEiy4BZKv3c23xtjyS-Ee4l61xszkF6b_jDZcgjmmuttDBEY_9Oz4Ge_tV48emI-mH21k7yG5MAAAAAa0nSAAAAAABrSdRY"
+      }
+    },
+    {
+      "id": "invite.udp",
+      "input": {
+        "endpoint": "udp://broker.example:2555?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "1b0bf655c9188daeb89d0cc9361122cc",
+        "token_hex": "e822a5ab697d6f76abb330da1b16a310b2bd44f66193d283040a714603333101",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800086400",
+        "channel_cutoff_s": "1800003600"
+      },
+      "expected": {
+        "effective_expiry_s": "1800003600",
+        "payload_hex": "01030500547564703a2f2f62726f6b65722e6578616d706c653a323535353f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f736172611b0bf655c9188daeb89d0cc9361122cce822a5ab697d6f76abb330da1b16a310b2bd44f66193d283040a7146033331016ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b49e010",
+        "link": "kamune://invite/AQMFAFR1ZHA6Ly9icm9rZXIuZXhhbXBsZToyNTU1P2RwPWQxLXA1MmhjZ2tlc3Bvb2h0b3p5bGlydHlwbnB1Ym51NG5yMm12NjZjNjNhM3RrenB2b3NhcmEbC_ZVyRiNrridDMk2ESLM6CKlq2l9b3arszDaGxajELK9RPZhk9KDBApxRgMzMQFv-MNlyCOaa620MERj_07PgZ7-1Xjx6Yj6YfbWTvIbkwAAAABrSdIAAAAAAGtJ4BA"
+      }
+    },
+    {
+      "id": "invite.maximum",
+      "input": {
+        "endpoint": "wss://relay.example:443/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?dp=d1-p52hcgkespoohtozylirtypnpubnu4nr2mv66c63a3tkzpvosara",
+        "instance_hex": "8c5395dd874967f97aa2a9891fa6d5ab",
+        "token_hex": "a30b3f3feb8521fd53e246d3af3184bb3c806f8ce892fc643eaabe2f03f371a1",
+        "inviter_hex": "6ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93",
+        "created_s": "1800000000",
+        "requested_expiry_s": "1800001800",
+        "offer_cutoff_s": "1800000600"
+      },
+      "expected": {
+        "effective_expiry_s": "1800000600",
+        "payload_hex": "01030402007773733a2f2f72656c61792e6578616d706c653a3434332f6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613f64703d64312d7035326863676b6573706f6f68746f7a796c69727479706e7075626e75346e72326d7636366336336133746b7a70766f736172618c5395dd874967f97aa2a9891fa6d5aba30b3f3feb8521fd53e246d3af3184bb3c806f8ce892fc643eaabe2f03f371a16ff8c365c8239a6badb4304463ff4ecf819efed578f1e988fa61f6d64ef21b93000000006b49d200000000006b49d458",
+        "link": "kamune://invite/AQMEAgB3c3M6Ly9yZWxheS5leGFtcGxlOjQ0My9hYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE_ZHA9ZDEtcDUyaGNna2VzcG9vaHRvenlsaXJ0eXBucHVibnU0bnIybXY2NmM2M2EzdGt6cHZvc2FyYYxTld2HSWf5eqKpiR-m1aujCz8_64Uh_VPiRtOvMYS7PIBvjOiS_GQ-qr4vA_NxoW_4w2XII5prrbQwRGP_Ts-Bnv7VePHpiPph9tZO8huTAAAAAGtJ0gAAAAAAa0nUWA"
+      }
+    }
+  ]
+}
