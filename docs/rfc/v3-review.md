@@ -702,3 +702,92 @@ atomically with attachment. Retire an old pool with the listener's
 pre-send fallback decision even if Confirm fails. The dialer retires it
 only with attachment. Replacement retires old dependencies even for a
 pair-only save. These transaction rules require separate storage review.
+
+### Reconnect evidence
+
+The [eight examples](testdata/v3/peer-reconnect.json) refer to four
+complete pairing exchanges and four continuation or fallback outcomes.
+Go tests replay the inputs and derive R independently at each endpoint.
+A separate Python and OpenSSL calculation checked the identity ordering,
+exporter, 4,005-byte prefix, ASCII ID and resulting 64-byte root.
+Live cases cover matching New, same-ID role reversal, pair-only commits,
+failure before and during staging, and expired or duplicate borrows.
+
+## RFC007 session lifetime and recovery
+
+**Independent design review passed for isolated state transitions.**
+**Unaffected under §5.0** for continuity, ownership, closure and
+fallback given fresh hybrid authentication, independent full pins,
+current pairing, protected serialized state, reliable time and exact
+attempt ownership. **Degraded** for UDP path availability and separate
+Ed25519 evidence. Neither supplies authority to reconnect.
+
+- Check ownership, closure, replacement and suspension before granting
+  rights. Check time uncertainty before allowing fallback for trusted
+  body loss. Missing history or a missing pool is independent.
+- Compare monotonic elapsed time and reliable UTC against each cutoff.
+  A split decision is indeterminate. Keep in-run anchors and persist a
+  store-wide high-water mark separately from session activity. Reject
+  rollback and contradictory evidence. After a crash never use startup
+  as a transport end. A stale checkpoint cannot prove idle expiry.
+- Keep a volatile witness only for the original pending replacement
+  and its first attachment. On failure, detachment or restart, a retry
+  of the replaced ID stops permanently. Check both IDs for collisions.
+  A reserved destination alone grants no history or continuation.
+- Capture retirement and stop accepting checkpoints before carrier
+  close can block. A clock fault cannot prevent termination, closure
+  or revocation. Check the owner counter and reject exhaustion.
+
+The later storage owner must bound retained and reserved slots,
+persist timing decisions and uncertainty before publishing results,
+protect live and retryable ownership evidence and retire pools
+atomically. Production retention, clock recovery policy and integration
+remain open. No check can detect unobserved clock changes across runs
+without an independent reliable time source.
+
+### Session transition evidence
+
+Five race runs exercised the private state transitions with 99.2%
+statement coverage. Cases cover both clocks at either side of each
+cutoff and at equality, repeated crashes, missing body or checkpoint,
+role reversal, stale owners, both fallback policies, and retries after
+lost Confirm, detachment or subsequent continuation of the destination.
+Three tagged peer race runs, vet and lint passed. A blocked carrier
+close does not move the recorded end. These tests exercise the
+decisions separately from durable publication.
+
+## RFC010 confirmed relationships and unresolved checks
+
+**Independent design review passed for isolated state transitions
+with the following conditions.** **Unaffected under §5.0** for pairing
+authority, root confidentiality and continuity given fresh hybrid
+authentication, verified full pins, secure randomness, protected
+endpoints and serialized transactions. Separate Ed25519 evidence and
+UDP path protection remain **degraded**.
+
+- Bind the confirmed generation and root to both identities and version.
+  Serialize only confirmed records and unresolved generation checks.
+  Reject collisions against available generations. Discarded selections
+  leave no history. Keep the pairing coordinator's separate start order
+  and advance it even on a selected abort.
+- Each pending check has a unique attempt number within a pair revision.
+  Require the same volatile owner witness even to cancel a stale check.
+  Retire that witness on a failed resolution. On uncertain writes block
+  reuse until a validated reopen. Never discard verified disagreement
+  because of cancellation, Busy, Stop or a declined Recovery.
+- Invalidate pending authorizations on every new blocking event.
+  Preserve the independent pin, confirmed record and live chats.
+  Only the approved Recovery that recorded suspension can adopt the
+  new revision. An approved matching New can clear earlier uncertainty
+  only with successful attachment. Refuse clearance during another
+  live check. A newer orphan or disagreement invalidates the approval.
+- Measure up to 16 unresolved checks per pair. At capacity fail setup
+  before comparison. Repeated crashes can leave only offline revocation
+  available. Reserve terminal counter capacity for suspension and
+  revocation, including when no further setup is possible.
+
+Review storage separately before enabling transactions. The owner and
+adapter must check actual consent, handshake start order, route and
+attachment invalidation, pin changes, isolation across opens, and
+atomic session and root publication. This is a prototype limit and
+does not establish production availability policy.
