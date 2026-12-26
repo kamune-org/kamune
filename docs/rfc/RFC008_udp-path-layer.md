@@ -1,8 +1,8 @@
 # RFC: UDP Path Layer: Return Routability and Packet Authentication for KCP
 
-**Status:** Draft. Section 8.2 limits capacity eviction to pending paths.
-The current Go implementation still permits eviction of ACCEPTED paths
-at the global limit.
+**Status:** Draft. The Go path layer implements the pending-only
+capacity rule in section 8.2. See [review evidence](v3-review.md)
+for the remaining integration gates.
 
 **Target:** Kamune Protocol Specification before v1.0 (not scheduled)
 
@@ -1862,11 +1862,10 @@ implementation before client integration. Group 4b gates broker P2P
 integration only. Direct sessions can install RFC010 reconnect roots
 as soon as their RFC007 attachment transaction is implemented.
 
-**Pending change to group 2.** Apply the pending-path selection rule
-at both caps in `internal/udppath/server.go` and `victim.go`. Update
-the limit comments, path tests and the root capacity test in sections
-14.1 and 14.3. The existing implementation still selects from all path
-states at the total cap. This change requires no wire or API changes.
+**Group 2 capacity update.** Commit 77e12d4 applies pending-only
+selection at both caps in `internal/udppath/server.go` and `victim.go`,
+including the limit comments and tests in sections 14.1 and 14.3.
+It changes neither the packet layout nor the public API.
 
 Commits follow AGENTS.md (`kamune:`, `bus:`, `daemon:`, `docs:`), each
 small, in the order below. Groups 1 and 2 have landed, after RFC007's

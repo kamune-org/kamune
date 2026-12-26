@@ -1069,3 +1069,90 @@ and registration ownership separately.
 - Check `relay.cutoff`, every carrier, malformed encodings, exact
   boundaries, clock skew and QR byte recovery at the maximum. Leave
   physical scanning on target clients for integration.
+
+### Invitation evidence
+
+An independent Python and OpenSSL calculation matched the original
+`relay.cutoff` payload and link and all six approved
+[invitation cases](testdata/v3/invitations.json). Three race runs
+passed with 100% endpoint and 96.2% invitation statement coverage.
+Each of the endpoint, payload and link fuzz targets ran for 45 s.
+On macOS arm64 three runs measured 816–826 ns and 1,750 allocated
+bytes for a relay link and 1.88–1.94 µs and 5,334 bytes for the longest
+link, with 16 allocations each.
+
+Both the Bus frontend test and a separate PNG check recovered all
+seven links at all four error correction levels, with four modules
+of margin and four or eight pixels per module. **Integration gate:**
+at level M with the current two-module margin the simulated Bus
+rendering of the 834-byte link failed to decode at 220, 440 and 512
+pixels and succeeded at 256 and 320. Use an integer scale and test
+physical scanning before enabling these links in clients.
+
+## RFC008 pending path capacity
+
+**Independent design review passed for §§8.2, 14.1 and 14.3.**
+Under §5.0 local admission accounting and protection of ACCEPTED paths
+from capacity eviction are **unaffected**. UDP delivery, integrity,
+replay protection, CLOSE and header privacy remain **degraded**.
+Peer guarantees require independent RFC007 hybrid enforcement. This
+gate covers no wire change, broker claims or release approval.
+
+- At either cap, count only pending paths plus the incoming network.
+  Prefer the oldest HALF_OPEN by creation order in a randomly selected
+  largest network of size at least two. Otherwise use its first QUEUED
+  entry by first valid DATA, including ties in the clock.
+- Select and replace at most one under the same lock as Accept. Refuse
+  silently without changing the queue if no path qualifies. Send both
+  CLOSE packets after unlocking. Race acceptance with replacement and
+  test queue order opposite to creation order.
+- Replay the frozen cookie and reserved-field cases. Exercise a live
+  chat and a second authenticated handshake blocked in verification.
+  Wait for a refusal, cancel and drain the probe, check chat and the
+  verifier timeout, then prove that a new dial can use the slot.
+
+### Capacity evidence
+
+Five focused race runs passed for queue ordering, refusal, replacement,
+acceptance races and the chat with a blocked verifier. The original
+`path.cookie` and `path.reserved` cases passed, including reader-level
+rejection. Three full path race runs covered 93.0% of statements. Server
+and client fuzz runs passed at 60 s and 45 s respectively.
+
+On macOS arm64, three runs of selection alone with 4,096 paths measured
+1.73–1.76 ns with zero allocations when all were accepted. With 256
+queued paths in 128 tied networks selection took 21.4–22.2 µs and
+17,672 allocated bytes. This excludes handshake, removal and writes.
+
+## RFC008 live dedicated admission
+
+**Independent design review passed with the conditions below.** Under
+§5.0 local policy, counters and the symmetric knock are **unaffected**
+given a current hybrid-derived pair credential. Packet integrity,
+replay protection, authenticated closure, KCP header privacy and
+availability remain **degraded**. A correct knock proves neither
+identity nor freshness. The scope is private path admission only.
+
+- Require the peer IP on any port and preserve the additional source
+  filter. Check MAC before either filter. First contact is explicit.
+  A confirmed policy needs a nonzero 32-byte generation and a nonzero
+  32-byte derived key per RFC010 §7.4. Reject conflicting static keys.
+- Bind each revision to a fresh local handle. Pause before commit.
+  Remove pending paths under the table lock. Keep the socket, cookie
+  secret, limiter and ACCEPTED paths. Close removed paths outside the
+  lock. At default limits this sends at most 512 32-byte CLOSE packets.
+- Only an authorized pre-commit abort may restore an unchanged policy.
+  Separate suspension from replacement. A matching installation attempt
+  disables rollback even on failure. Require a different generation and
+  key for replacement. Resume after clearance only for the same pair.
+  Reject foreign or stale revisions without side effects.
+- Recheck queued work, path insertion, replies, duplicate INITs and
+  Accept. A retained path from an earlier revision cannot provide a
+  cached ACCEPT. Authorize dispatch under the lock, then write outside
+  it. At most one worker reply already authorized can be in flight.
+  A delayed packet received anew after same-key resumption still faces
+  the normal checks. There is no new wire epoch.
+- Before integration serialize peer publication with the owner and
+  original admission revision through KCP. Verify durable eligibility,
+  pending dial cancellation, revocation of affected live sessions and
+  the explicit recovery path. A listener close alone preserves chats.
