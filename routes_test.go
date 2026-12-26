@@ -100,3 +100,14 @@ func TestBytesHelper(t *testing.T) {
 
 	a.Nil(Bytes(nil).GetValue())
 }
+
+// The shared protobuf package knows the new values, but the active v2
+// route mapping must continue to reject both of them.
+func TestRouteV2RejectsV3Controls(t *testing.T) {
+	a := require.New(t)
+	for _, route := range []pb.Route{pb.Route_ROUTE_CAPABILITIES, pb.Route_ROUTE_PAIRING} {
+		a.False(Route(route).IsValid())
+		a.Equal(RouteInvalid, RouteFromProto(route))
+		a.Equal(pb.Route_ROUTE_INVALID, Route(route).ToProto())
+	}
+}
