@@ -113,8 +113,9 @@ A missing primitive or failed check makes writable access unavailable.
 
 1. Open the existing file read-only. Under Bolt's shared lock, validate
    the schema, passphrase and both keys. Retain the store ID, public
-   identity and SHA-512/256 of all file bytes. The prototype bounds the
-   identity and pin store at 1 MiB. Future history needs a separate bound.
+   identity and SHA-512/256 of all file bytes. The identity and pin
+   prototype used a 1 MiB bound. The peer layout below uses 4 MiB.
+   Future history needs a separate bound.
 2. While the shared lock and original handle are live, acquire a second
    handle by the platform mechanism below. Never request creation,
    truncation or mode changes. Refuse existing extra hard links.
@@ -220,10 +221,12 @@ Darwin, Linux and Windows. The [native workflow][ci] runs the engine
 storage tests with the race detector on Ubuntu, Windows and macOS.
 Linux must promote the original descriptor even after a rename and
 then reject the stale path. Windows must deny competing writes and
-renames during the handoff and while Bolt owns the handle. Native
-Linux and Windows results and filesystem coverage remain pending.
+renames during the handoff and while Bolt owns the handle. All three
+[native jobs][native-results] passed at `8e70816` with the pin layout.
+Other filesystems and subsequent revisions need separate validation.
 
 [ci]: ../../.github/workflows/v3-storage.yml
+[native-results]: https://github.com/kamune-org/kamune/actions/runs/51939852113
 
 Keep the production guard in one merge unit under §10.4. Include the
 root default, explicit paths, `KAMUNE_DB_PATH`, injected backends,
@@ -791,3 +794,128 @@ adapter must check actual consent, handshake start order, route and
 attachment invalidation, pin changes, isolation across opens, and
 atomic session and root publication. This is a prototype limit and
 does not establish production availability policy.
+
+### Relationship transition evidence
+
+Five race runs on the private state package passed with 99.5% statement
+coverage. Tests include stale cancellation after a failed suspension
+write, an unrelated live check during clearance, a new orphan during
+recheck, successive crashes, repeated disagreement, full marker sets,
+counter exhaustion and revocation. The comparison receives only a
+verified generation. Tests of the adapter must separately establish
+which handshake results supply one.
+
+## Protected peer state layout
+
+**Independent design review passed for the private physical store
+with the following conditions.** Under §5.0 stored state integrity,
+identity binding and root confidentiality are **unaffected** given a
+protected endpoint and storage, independently verified identities,
+secure randomness, the symmetric protection already reviewed and
+same-file exclusion. Path availability and separate message evidence
+remain **degraded**. No additional wire fields or service rights.
+
+Use prototype format `03 01 01 03` with a required ninth leaf
+`peers`. Bind its ciphertext to the store, purpose, format, complete
+local identity, table version 1 and exact sealed pins. Reseal it in
+the pin enrollment transaction too. Require every remote identity
+to have an independent pin. Multiple contacts can share a peer.
+Compare all nine leaf values to the last committed image in this
+open context. Validate the original rows before restart conversion.
+Never replace live ownership, check witnesses or monotonic anchors
+with freshly decoded data during an open lifetime.
+
+The sealed plaintext uses fixed widths, big-endian integers and no
+trailing data. Zero denotes absent optional fields. The counts and
+rows are bounded before allocation. Length reveals table sizes.
+
+| Part | Bytes | Fields in order |
+| --- | ---: | --- |
+| Header | 12 | UTC floor (8), time uncertainty (1), relationship count (1), session count (2) |
+| Relationship | 2,236 | Remote identity (1,986), peer version (1), revision, authority and last check number (8 each), generation (32), root (64), suspension (1), 16 check numbers (8 each) |
+| Session | 188 | ID (24), relationship index (1), generation (32), owner (8), role, state and flags (1 each), creation, attachment, checkpoint and end UTC nanoseconds (8 each), replacement ID (24), routing root (64) |
+
+Sort relationships by full remote encoding and sessions by exact ASCII
+ID. Use zero-based indices. Pack strictly increasing marker numbers
+before zero padding. Session flags in low-bit order denote known body
+loss, fallback refusal and invalidation. Reject unknown bits. Keep
+old generation ownership only when invalidated and rootless.
+Check replacement chains for repeated destinations, cycles and
+inconsistent ownership or time. A missing terminal destination after
+lost Confirm still occupies space. Measure at 32 pins and 256 distinct
+session IDs including reserved destinations. Fail closed at capacity.
+Check terminal updates under load as well as full-table writes.
+
+Never lower the UTC floor or discard uncertainty on ordinary updates.
+Clock uncertainty must still permit offline revocation and termination.
+Require atomic publication and discard losing staged copies. Fence all
+aliases on an uncertain commit. Bolt free pages and runtime copies
+preclude guaranteed physical erasure. The layout cannot detect a
+previous valid snapshot restored between opens, including an older
+peer table with unchanged pins. A rollback observation lost before
+durable commit is likewise unavailable on restart.
+
+### Physical store evidence
+
+The decoder passed 2,563,802 fuzz executions in 30 seconds. The root
+race suite, vet, changed-code lint and workflow lint passed locally.
+Subprocess exits before and after staged pin enrollment and peer
+updates preserved both tables or neither change. Across two reopens
+with an intervening pin update, every committed marker without a live
+witness remained blocking. An interrupted attachment had no end time.
+Both outcomes of an uncertain suspension commit fenced the old owner.
+
+With 32 peers, 512 unresolved checks and 256 session rows the plaintext
+was 119,692 bytes. On darwin/arm64, 4, 16 and 64 KiB Bolt pages each
+reached a 1 MiB file. Reopen and offline revocation succeeded while
+full. The prototype now limits creation, snapshots and writable growth
+to 4 MiB to leave room for contiguous allocations. Native page tests
+inserted each session separately and rewrote the full table 64 times.
+Other page sizes used batches of eight sessions and eight rewrites.
+
+On an Apple M4 Pro, 100 alternating arm and cancel updates per case
+in `BenchmarkV3PeerUpdate` gave the following costs per update.
+These include validation and publication. The full-table cost of
+serialized writes needs further measurement before integration.
+
+| Peers | Sessions | Incognito | Sealed | Sealed bytes allocated |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 8 | 3.23 µs | 7.95 ms | 79,488 |
+| 32 | 256 | 112.83 µs | 9.80 ms | 1,703,354 |
+
+## Atomic session and pair transitions
+
+**Independent design review passed for isolated ledger transitions
+with conditions.** Under §5.0 identity binding, pairing authority,
+continuity, closure and root confidentiality are **unaffected** given
+complete verified pins, fresh hybrid authentication, both pairing
+proofs, reliable time, serialized ownership and protected state.
+Independent Ed25519 evidence and UDP path protection remain
+**degraded** and cannot authorize an operation.
+
+- Make the final eligibility decision inside the serialized transaction.
+  Check a current witness before using a callback. Record time evidence,
+  proven expiry and conservative termination even when declining an
+  operation. Stage business effects separately. If a late error aborts
+  necessary maintenance, record it under the lock or fence the owner.
+- Bind the result to the current full revision, exact request, side,
+  old owner and reserved IDs. A published listener replacement needs
+  the original volatile witness to attach the destination. Release it
+  on any failure including a failed outer commit. Do not consume an
+  additional slot for a destination already counted at capacity.
+- Decide association before requesting a root. At seven days or upon
+  loss of the exact selected connection after mutual confirmation,
+  save only the pair. Missing key material, wrong handles, uncertainty
+  and failed loans cannot justify a partial save. The adapter must
+  request the pairing loan lazily and account for retirement before
+  the detach callback, replacing the earlier mandatory loan contract.
+- Suspended, expired and superseded generations grant no new rights.
+  Permit the live owner to checkpoint and detach during suspension
+  or re-pairing. Preserve the original generation on those old chats.
+  Revocation must end all of them, including unpaired conversations.
+
+The later owner must check actual approvals and path, compare every
+verified current generation, adopt only its own Recovery revision,
+invalidate on new uncertainty and hold reservations through commit.
+Do not publish provisional handles. Review cancellation, locking,
+carrier I/O and delivery before connecting the private adapter.
