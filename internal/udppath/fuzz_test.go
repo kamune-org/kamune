@@ -300,7 +300,7 @@ func (h *fuzzServer) answer(src netip.AddrPort, pkt []byte) {
 		h.armed = true
 		h.mu.Unlock()
 	}
-	h.s.handshake(src, pkt)
+	h.s.handshake(src, pkt, nil)
 	if arm {
 		h.mu.Lock()
 		h.armed = false

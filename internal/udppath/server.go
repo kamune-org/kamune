@@ -35,6 +35,7 @@ const secretLen = 32
 // and do not change after that.
 type serverEntry struct {
 	srv       *Server
+	stamp     *stamp
 	createdAt time.Time
 	queuedAt  time.Time
 	source    string
@@ -68,8 +69,9 @@ type initKey struct {
 // hsPacket is a HELLO or INIT that waits for the handshake worker. Both are
 // HelloSize bytes, so one pooled buffer holds either.
 type hsPacket struct {
-	buf *[HelloSize]byte
-	src netip.AddrPort
+	buf   *[HelloSize]byte
+	stamp *stamp
+	src   netip.AddrPort
 }
 
 // hsPool holds the buffers of hsPacket.
@@ -84,7 +86,7 @@ type Server struct {
 	// initRate limits the INITs of one source. It has its own lock.
 	initRate *admit.Limiter
 	rd       *reader
-	knock    []byte
+	knock    []byte // owned copy, guarded by mu with policy
 	secret   []byte
 	hsQueue  chan hsPacket
 	// acceptNotify wakes one Accept call. It holds at most one signal.
@@ -106,6 +108,7 @@ type Server struct {
 	paths []*Path
 	// acceptList holds the QUEUED paths, oldest first.
 	acceptList []*Path
+	policy     policy
 	lim        resolvedLimits
 	stats      counters
 	// pending counts the HALF_OPEN and QUEUED paths.
@@ -122,6 +125,10 @@ type Server struct {
 // clears pc's read deadline and starts the socket reader, one handshake
 // worker and the one-second sweep. On error pc stays the caller's.
 func NewServer(pc net.PacketConn, cfg Config) (*Server, error) {
+	return newServer(pc, cfg, policy{})
+}
+
+func newServer(pc net.PacketConn, cfg Config, pol policy) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -141,7 +148,8 @@ func NewServer(pc net.PacketConn, cfg Config) (*Server, error) {
 		clk:          clk,
 		allow:        cfg.Allow,
 		initRate:     admit.NewLimiter(lim.initRate, initSlots, clk),
-		knock:        cfg.KnockKey,
+		knock:        slices.Clone(cfg.KnockKey),
+		policy:       pol,
 		secret:       make([]byte, secretLen),
 		hsQueue:      make(chan hsPacket, HandshakeQueue),
 		acceptNotify: make(chan struct{}, 1),
@@ -170,7 +178,12 @@ func (s *Server) Accept() (*Path, error) {
 	for {
 		s.sweep(s.clk.Now())
 		s.mu.Lock()
-		p := s.popLocked()
+		p, stale := s.popLocked()
+		if stale {
+			s.mu.Unlock()
+			p.close(reasonPolicy)
+			continue
+		}
 		if p != nil {
 			if len(s.acceptList) > 0 {
 				s.signalAccept()
@@ -201,15 +214,8 @@ func (s *Server) Close() error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.closing = true
-	close(s.done)
-	var open []*Path
-	for _, p := range slices.Clone(s.paths) {
-		if p.entry.state != stateAccepted {
-			s.removeLocked(p)
-			open = append(open, p)
-		}
-	}
+	s.stopLocked()
+	open := s.detachPendingLocked()
 	noneLeft := s.accepted == 0
 	s.mu.Unlock()
 	for _, p := range open {
@@ -246,13 +252,17 @@ func (s *Server) handle(src netip.AddrPort, pkt []byte) {
 // enqueue copies a HELLO or INIT into a pooled buffer and queues it for the
 // worker. A full queue drops it, and the dialer retransmits.
 func (s *Server) enqueue(src netip.AddrPort, pkt []byte) {
-	if s.isClosing() {
+	s.mu.Lock()
+	rev := s.policy.stamp
+	active := s.admitsLocked(rev)
+	s.mu.Unlock()
+	if !active {
 		return
 	}
 	buf := hsPool.Get().(*[HelloSize]byte)
 	copy(buf[:], pkt)
 	select {
-	case s.hsQueue <- hsPacket{buf: buf, src: src}:
+	case s.hsQueue <- hsPacket{buf: buf, src: src, stamp: rev}:
 	default:
 		hsPool.Put(buf)
 		s.stats.HandshakeDropped.Add(1)
@@ -303,8 +313,7 @@ func (s *Server) socketClosed() {
 		s.removeLocked(p)
 	}
 	if !s.closing {
-		s.closing = true
-		close(s.done)
+		s.stopLocked()
 	}
 	s.mu.Unlock()
 	for _, p := range all {
@@ -321,9 +330,7 @@ func (s *Server) work() {
 		case <-s.done:
 			return
 		case h := <-s.hsQueue:
-			if !s.isClosing() {
-				s.handshake(h.src, h.buf[:])
-			}
+			s.handshake(h.src, h.buf[:], h.stamp)
 			hsPool.Put(h.buf)
 		}
 	}
@@ -331,22 +338,37 @@ func (s *Server) work() {
 
 // handshake answers one HELLO or INIT from src. pkt is valid only during the
 // call.
-func (s *Server) handshake(src netip.AddrPort, pkt []byte) {
-	if pkt[0] == typeHello {
-		s.answerHello(src, pkt)
+func (s *Server) handshake(src netip.AddrPort, pkt []byte, rev *stamp) {
+	s.mu.Lock()
+	if !s.admitsLocked(rev) {
+		s.mu.Unlock()
 		return
 	}
-	s.answerInit(src, pkt)
+	var key [knockKeyLen]byte
+	var knock []byte
+	if s.knock != nil {
+		copy(key[:], s.knock)
+		knock = key[:]
+		defer clear(knock)
+	}
+	s.mu.Unlock()
+	if pkt[0] == typeHello {
+		s.answerHello(src, pkt, knock, rev)
+		return
+	}
+	s.answerInit(src, pkt, knock, rev)
 }
 
 // answerHello sends a COOKIE to the source of a HELLO. It keeps no state.
-func (s *Server) answerHello(src netip.AddrPort, pkt []byte) {
+func (s *Server) answerHello(
+	src netip.AddrPort, pkt, knock []byte, rev *stamp,
+) {
 	m, err := parseHello(pkt)
 	if err != nil {
 		s.stats.Malformed.Add(1)
 		return
 	}
-	if !checkKnock(s.knock, m.mac1, pkt[:helloMAC1]) {
+	if !checkKnock(knock, m.mac1, pkt[:helloMAC1]) {
 		s.stats.KnockFail.Add(1)
 		return
 	}
@@ -354,9 +376,8 @@ func (s *Server) answerHello(src netip.AddrPort, pkt []byte) {
 		s.stats.Filtered.Add(1)
 		return
 	}
-	s.stats.Hello.Add(1)
 	c := makeCookie(s.secret, s.clk.Now(), m.cid, src)
-	if s.send(src, encodeCookie(m.cid, c)) {
+	if s.reply(src, encodeCookie(m.cid, c), rev, nil) {
 		s.stats.CookieSent.Add(1)
 	}
 }
@@ -364,13 +385,15 @@ func (s *Server) answerHello(src netip.AddrPort, pkt []byte) {
 // answerInit answers an INIT with a valid cookie. A retransmit gets the
 // ACCEPT it already has, without a token or a second X25519. Any other INIT
 // must pass the rate limit and the caps, and then it makes a new path.
-func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
+func (s *Server) answerInit(
+	src netip.AddrPort, pkt, knock []byte, rev *stamp,
+) {
 	m, err := parseInit(pkt)
 	if err != nil {
 		s.stats.Malformed.Add(1)
 		return
 	}
-	if !checkKnock(s.knock, m.mac1, pkt[:initMAC1]) {
+	if !checkKnock(knock, m.mac1, pkt[:initMAC1]) {
 		s.stats.KnockFail.Add(1)
 		return
 	}
@@ -388,18 +411,18 @@ func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
 	nk := admit.NetworkKeyAddrPort(src)
 
 	s.mu.Lock()
-	if s.closing {
+	if !s.admitsLocked(rev) {
 		s.mu.Unlock()
 		return
 	}
 	if old := s.byInit[initKey{src: src, cid: m.cid}]; old != nil {
 		var resend []byte
-		if old.entry.cEph == m.cEph && !old.entry.removed {
+		if old.entry.cEph == m.cEph && old.entry.stamp == rev {
 			resend = old.entry.acceptPkt
 		}
 		s.mu.Unlock()
 		if resend != nil {
-			s.send(src, resend)
+			s.reply(src, resend, rev, old)
 		}
 		return
 	}
@@ -424,6 +447,7 @@ func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
 	p := newPath(roleServer, s.pc, &s.stats, src, m.cid, sid, out.keys)
 	p.entry = &serverEntry{
 		srv:       s,
+		stamp:     rev,
 		source:    sk,
 		network:   nk,
 		acceptPkt: out.pkt,
@@ -432,7 +456,7 @@ func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
 	}
 
 	s.mu.Lock()
-	if s.closing {
+	if !s.admitsLocked(rev) {
 		s.mu.Unlock()
 		return
 	}
@@ -453,7 +477,7 @@ func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
 		s.stats.Evicted.Add(1)
 		victim.close(reasonEvicted)
 	}
-	s.send(src, out.pkt)
+	s.reply(src, out.pkt, rev, p)
 }
 
 // overSourceCapLocked reports whether a per-source or per-network cap refuses
@@ -495,38 +519,59 @@ func (s *Server) insertLocked(p *Path, now time.Time) {
 	s.paths = append(s.paths, p)
 }
 
-// removeLocked takes p out of every table and count. It reports whether p was
-// accepted. A path is removed once, so a second call does nothing. The caller
-// holds mu.
+// detachPendingLocked removes all pending paths in one pass. Both a
+// policy pause and listener close keep every accepted path in order.
+func (s *Server) detachPendingLocked() []*Path {
+	if s.pending == 0 {
+		return nil
+	}
+	pending := make([]*Path, 0, s.pending)
+	kept := s.paths[:0]
+	for _, p := range s.paths {
+		if p.entry.state == stateAccepted {
+			kept = append(kept, p)
+			continue
+		}
+		s.unindexLocked(p)
+		pending = append(pending, p)
+	}
+	clear(s.paths[len(kept):])
+	s.paths = kept
+	clear(s.acceptList)
+	s.acceptList = s.acceptList[:0]
+	return pending
+}
+
+// removeLocked takes p out of every table and count. It reports whether
+// an accepted path left. A second call does nothing. The caller holds mu.
 func (s *Server) removeLocked(p *Path) bool {
-	e := p.entry
-	if e.removed {
+	if p.entry.removed {
 		return false
 	}
-	e.removed = true
-	if s.byID[p.sid] == p {
-		delete(s.byID, p.sid)
-	}
-	key := initKey{src: p.raddr, cid: p.cid}
-	if s.byInit[key] == p {
-		delete(s.byInit, key)
-	}
 	s.paths = slices.DeleteFunc(s.paths, func(q *Path) bool { return q == p })
-	decCount(s.sources, e.source)
-	decCount(s.networks, e.network)
-	switch e.state {
-	case stateHalfOpen:
-		s.dropPendingLocked(e)
-	case stateQueued:
+	if p.entry.state == stateQueued {
 		s.acceptList = slices.DeleteFunc(
 			s.acceptList, func(q *Path) bool { return q == p },
 		)
-		s.dropPendingLocked(e)
-	case stateAccepted:
-		s.accepted--
-		return true
 	}
-	return false
+	s.unindexLocked(p)
+	return p.entry.state == stateAccepted
+}
+
+// unindexLocked drops a live path from the maps and counts. Its caller
+// removes it from the ordered lists in the same critical section.
+func (s *Server) unindexLocked(p *Path) {
+	e := p.entry
+	e.removed = true
+	delete(s.byID, p.sid)
+	delete(s.byInit, initKey{src: p.raddr, cid: p.cid})
+	decCount(s.sources, e.source)
+	decCount(s.networks, e.network)
+	if e.state == stateAccepted {
+		s.accepted--
+	} else {
+		s.dropPendingLocked(e)
+	}
 }
 
 // dropPendingLocked counts a path that stops being pending. The caller holds
@@ -536,22 +581,26 @@ func (s *Server) dropPendingLocked(e *serverEntry) {
 	decCount(s.pendingFrom, e.source)
 }
 
-// popLocked takes the oldest QUEUED path and marks it accepted. It returns
-// nil when there is none. The caller holds mu.
-func (s *Server) popLocked() *Path {
+// popLocked accepts the first queued path at the current revision. A
+// stale path must instead be closed after unlocking. The caller holds mu.
+func (s *Server) popLocked() (p *Path, stale bool) {
 	for len(s.acceptList) > 0 {
-		p := s.acceptList[0]
+		p = s.acceptList[0]
 		s.acceptList = slices.Delete(s.acceptList, 0, 1)
 		e := p.entry
 		if e.removed || e.state != stateQueued {
 			continue
 		}
+		if !s.admitsLocked(e.stamp) || !s.liveLocked(p, e.stamp) {
+			s.removeLocked(p)
+			return p, true
+		}
 		e.state = stateAccepted
 		s.dropPendingLocked(e)
 		s.accepted++
-		return p
+		return p, false
 	}
-	return nil
+	return nil, false
 }
 
 // sweep closes the HALF_OPEN and QUEUED paths that are past their timeouts at
@@ -620,15 +669,29 @@ func (s *Server) signalAccept() {
 	}
 }
 
-// isClosing reports whether the server is closing. It is true exactly when
-// done is closed, and it takes no lock.
-func (s *Server) isClosing() bool {
+func (s *Server) stopLocked() {
+	s.closing = true
+	clear(s.knock)
+	s.knock = nil
+	s.policy = policy{}
+	close(s.done)
+}
+
+func (s *Server) admitsLocked(rev *stamp) bool {
+	return !s.closing && s.policy.phase == admitting && s.policy.stamp == rev
+}
+
+// A path closing outside the lock signals done before it sends CLOSE
+// and removes itself from the indexes.
+func (s *Server) liveLocked(p *Path, rev *stamp) bool {
 	select {
-	case <-s.done:
-		return true
-	default:
+	case <-p.done:
 		return false
+	default:
 	}
+	key := initKey{src: p.raddr, cid: p.cid}
+	return p.entry.stamp == rev && !p.entry.removed &&
+		s.byID[p.sid] == p && s.byInit[key] == p
 }
 
 // allowed reports whether Config.Allow admits src. Nil admits every source.
@@ -636,9 +699,23 @@ func (s *Server) allowed(src netip.AddrPort) bool {
 	return s.allow == nil || s.allow(src)
 }
 
-// send writes pkt to to from the server's socket. It reports whether the
-// write went through.
-func (s *Server) send(to netip.AddrPort, pkt []byte) bool {
+// reply authorizes dispatch of a COOKIE or an ACCEPT. Recheck even the
+// first ACCEPT, as sending an evicted path's CLOSEs can take time. One
+// authorized worker write can be in flight at a policy change.
+func (s *Server) reply(
+	to netip.AddrPort, pkt []byte, rev *stamp, p *Path,
+) bool {
+	s.mu.Lock()
+	ok := s.admitsLocked(rev)
+	if p != nil {
+		ok = ok && p.raddr == to && s.liveLocked(p, rev)
+	} else if ok {
+		s.stats.Hello.Add(1)
+	}
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
 	_, err := s.pc.WriteTo(pkt, net.UDPAddrFromAddrPort(to))
 	return err == nil
 }

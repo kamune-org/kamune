@@ -248,11 +248,11 @@ func (c *rawClient) data(rp rawPath, ctr uint64, payload []byte) {
 	c.send(sealPacket(nil, rp.keys.c2s, typeData, rp.sid, ctr, payload))
 }
 
-// recv waits up to d for the next DATA of rp from the server and returns its
+// recv waits up to a second for the next DATA of rp from the server and returns its
 // payload.
-func (c *rawClient) recv(rp rawPath, d time.Duration) ([]byte, bool) {
+func (c *rawClient) recv(rp rawPath) ([]byte, bool) {
 	var payload []byte
-	_, ok := c.await(d, func(p []byte) bool {
+	_, ok := c.await(time.Second, func(p []byte) bool {
 		m, err := parseSealed(p)
 		if err != nil || m.typ != typeData || m.rid != rp.cid {
 			return false
@@ -835,7 +835,7 @@ func TestServerPendingReplacementAtEitherCap(t *testing.T) {
 				a.Equal(cid, p.Conv())
 			}
 			write(t, live, []byte("still live"))
-			got, ok := client.recv(oldest, time.Second)
+			got, ok := client.recv(oldest)
 			a.True(ok)
 			a.Equal([]byte("still live"), got)
 		})
@@ -1060,10 +1060,10 @@ func TestServerTwoPathsOneAddress(t *testing.T) {
 
 	write(t, sa, []byte("to a"))
 	write(t, sb, []byte("to b"))
-	got, ok := c.recv(pa, time.Second)
+	got, ok := c.recv(pa)
 	a.True(ok)
 	a.Equal([]byte("to a"), got)
-	got, ok = c.recv(pb, time.Second)
+	got, ok = c.recv(pb)
 	a.True(ok)
 	a.Equal([]byte("to b"), got)
 
@@ -1193,7 +1193,7 @@ func TestServerCloseKeepsAcceptedPath(t *testing.T) {
 
 	a.NoError(s.Close())
 	write(t, sp, []byte("still"))
-	got, ok := c.recv(rp, time.Second)
+	got, ok := c.recv(rp)
 	a.True(ok)
 	a.Equal([]byte("still"), got)
 	c.data(rp, 2, []byte("in"))

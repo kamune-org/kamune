@@ -34,6 +34,8 @@ const (
 	reasonEvicted
 	// reasonShutdown is Server.Close, for a path Accept has not returned.
 	reasonShutdown
+	// reasonPolicy is a dedicated admission pause before handoff.
+	reasonPolicy
 )
 
 var (
