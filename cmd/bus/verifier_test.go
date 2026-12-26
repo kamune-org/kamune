@@ -107,6 +107,28 @@ func (l *eventLog) named(name string) [][]any {
 	return out
 }
 
+// beginVerification publishes the request before askUser looks up
+// name collisions and emits the prompt. Wait for this exact event.
+func (l *eventLog) waitPrompt(t *testing.T, id int64) map[string]any {
+	t.Helper()
+	a := require.New(t)
+	var data map[string]any
+	a.Eventually(func() bool {
+		for _, args := range l.named("verify-peer") {
+			if len(args) != 1 {
+				continue
+			}
+			prompt, ok := args[0].(map[string]any)
+			if ok && prompt["requestID"] == id {
+				data = prompt
+				return true
+			}
+		}
+		return false
+	}, testWait, time.Millisecond)
+	return data
+}
+
 // promptIDs returns the request IDs of the verify-peer events, in order.
 func (l *eventLog) promptIDs() []int64 {
 	var ids []int64
@@ -257,9 +279,9 @@ func TestPromptsQueueUpToCap(t *testing.T) {
 	first := newTestPeer(t, "Alice")
 	errCh := runVerifier(app, rv, first)
 	ids := waitPending(t, app, 1)
+	data := events.waitPrompt(t, ids[0])
 	a.Equal(ids, events.promptIDs())
-	a.Equal("Alice",
-		events.named("verify-peer")[0][0].(map[string]any)["peerName"])
+	a.Equal("Alice", data["peerName"])
 
 	extra := newTestPeer(t, "Alice")
 	a.ErrorIs(waitVerdict(t, runVerifier(app, rv, extra)), errVerifierBusy)
@@ -903,7 +925,7 @@ func TestVerifierPolicyTable(t *testing.T) {
 			}
 			ids := waitPending(t, app, 1)
 			if checkEvent {
-				data := events.named("verify-peer")[0][0].(map[string]any)
+				data := events.waitPrompt(t, ids[0])
 				if tt.wantStoredName != "" {
 					a.Equal(tt.wantStoredName, data["storedName"])
 					a.Equal(true, data["known"])
@@ -936,7 +958,7 @@ func TestVerifyPeerEvent_PromptFields(t *testing.T) {
 			app.lifeCtx(), VerificationModeQuick, false,
 		), req)
 		ids := waitPending(t, app, 1)
-		data := events.named("verify-peer")[0][0].(map[string]any)
+		data := events.waitPrompt(t, ids[0])
 		a.Equal(fingerprint.Pseudonym(req.Peer.PublicKey), data["nickname"])
 		a.Equal("", data["peerName"])
 		a.Equal(true, data["known"])
@@ -960,7 +982,7 @@ func TestVerifyPeerEvent_PromptFields(t *testing.T) {
 			app.lifeCtx(), VerificationModeStrict, true,
 		), req)
 		ids := waitPending(t, app, 1)
-		data := events.named("verify-peer")[0][0].(map[string]any)
+		data := events.waitPrompt(t, ids[0])
 		a.Equal(fingerprint.Pseudonym(req.Peer.PublicKey), data["nickname"])
 		a.Equal("Mallory", data["peerName"])
 		app.VerifyResponse(ids[0], false)
@@ -982,9 +1004,8 @@ func TestStrictResponderPromptCarriesTwoCodes(t *testing.T) {
 		app.lifeCtx(), VerificationModeStrict, true,
 	), req)
 	ids := waitPending(t, app, 1)
-	prompts := events.named("verify-peer")
-	a.Len(prompts, 1)
-	data := prompts[0][0].(map[string]any)
+	data := events.waitPrompt(t, ids[0])
+	a.Len(events.named("verify-peer"), 1)
 	a.Equal("responder", data["role"])
 	a.Equal(req.Peer.Name, data["peerName"])
 	a.Equal(true, data["resumed"])
@@ -1063,6 +1084,7 @@ func TestSeventhPromptInAMinuteIsRejected(t *testing.T) {
 		app.lifeCtx(), VerificationModeQuick, false,
 	), known)
 	ids := waitPending(t, app, 1)
+	events.waitPrompt(t, ids[0])
 	a.Len(events.named("verify-peer"), 7)
 	app.VerifyResponse(ids[0], false)
 	a.Error(waitVerdict(t, errCh))
@@ -1085,7 +1107,7 @@ func TestNameCollisionFlagsUnknownKey(t *testing.T) {
 		app.lifeCtx(), VerificationModeQuick, true,
 	), req)
 	ids := waitPending(t, app, 1)
-	data := events.named("verify-peer")[0][0].(map[string]any)
+	data := events.waitPrompt(t, ids[0])
 	a.Equal(true, data["nameCollision"])
 	a.Equal("Bob", data["storedName"])
 	a.Equal(fingerprint.Numeric(storedKey), data["storedCode"])
@@ -1105,7 +1127,7 @@ func TestInitiatorPromptHasEmptyPeerName(t *testing.T) {
 
 	errCh := runVerifierReq(app, app.getVerifier(), req)
 	ids := waitPending(t, app, 1)
-	data := events.named("verify-peer")[0][0].(map[string]any)
+	data := events.waitPrompt(t, ids[0])
 	a.Equal("initiator", data["role"])
 	a.Equal("", data["peerName"])
 	app.VerifyResponse(ids[0], false)
