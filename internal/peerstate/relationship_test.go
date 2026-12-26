@@ -1,7 +1,9 @@
 package peerstate
 
 import (
+	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 	"math"
 	"testing"
 
@@ -82,6 +84,10 @@ func TestRootDiagnostics(t *testing.T) {
 	}
 	a.Contains(fmt.Sprintf("%+v", r), "Root:[redacted]")
 	a.Contains(fmt.Sprintf("%#v", r), "Root:[redacted]")
+	wire, err := json.Marshal(r.Root)
+	a.NoError(err)
+	a.Equal(`"[redacted]"`, string(wire))
+	a.Equal("[redacted]", slog.AnyValue(r.Root).Resolve().String())
 }
 
 func TestReplacementAfterDisagreement(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"crypto/sha512"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 
 	"github.com/kamune-org/kamune/pkg/attest"
@@ -24,6 +25,10 @@ type Root [sha512.Size]byte
 func (Root) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("[redacted]"))
 }
+
+func (Root) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
+
+func (Root) LogValue() slog.Value { return slog.StringValue("[redacted]") }
 
 func ParseRoot(raw []byte) (Root, error) {
 	if len(raw) != sha512.Size || Root(raw) == (Root{}) {

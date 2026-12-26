@@ -1,0 +1,312 @@
+{
+  "format": "kamune-vectors/1",
+  "cases": [
+    {
+      "id": "routing.one-time",
+      "input": {
+        "deployment_source": "core.identity",
+        "invitation_token_hex": "a7fefac863a0d229d6fafdb484296ab9290488172e046d01261f3117aefae4ea"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "invitation_rid_hex": "96295454e94b965f3bcf5c4da37c2e9689ac2adbccfe92be9ae424c42f1ba61b"
+      }
+    },
+    {
+      "id": "routing.pair.establish-lo",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "pair.establish-lo"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "00dd4be8b0720031967094ac1f8abf0c7080da9bc94bcc844be13de98148c158b78c2d90536ff7d864235c56dd02aba986ef59dc32de8cb780db157c1678d28a",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "6887e373dc3dba52f1a00590c08bde14cf0420d155ed3ecf9ccb66b8309d78a0"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "91e287b2eb19ed9df70968b44127ad67ff5abc3d9a4359fdffbdec5fa0d8827e"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "8ef428fac098c65aa844541475bde05502b7d31f322d7b9d184f1cfd4490b58b"
+            }
+          ],
+          "paired": {
+            "prk_pair_hex": "c2770be53f2a583fe3541926bc2465feeb780e38198965199e0f6d40cf56af3d33a3da8225fe0a7d91600ae016ed6609582a10265bf17518d0c2f49531db1d7d",
+            "listeners": [
+              {
+                "direction_hex": "01",
+                "relay_token_hex": "219692e4b71552638c686ea12d60de9cee15a78bde421fa2f0b5db59e6c2f286",
+                "broker_token_hex": "42484a09ee4ebe473809bbc3b3a71e13a40ae9f5d876de025b84e3ac794792e2",
+                "rid_hex": "a9d436879ab8953d555ffb150a7403dce4752f7c24743f583c6e1a99d86784a4"
+              },
+              {
+                "direction_hex": "02",
+                "relay_token_hex": "49551203f3929a5fd89de03c896cba43cfa755600d80aa29410e4c4e722066e7",
+                "broker_token_hex": "c568b7be73392221f37d07a6530039deee6ce50c6937b02453b7fc6566a1ac49",
+                "rid_hex": "dae74656a25802838dc7e8667a0b17cb1e15993e08ec788603f2d598ea11bef9"
+              }
+            ],
+            "direct_knock_key_hex": "4cc6265a4b04e635b887a9f10a0f02a42d20baaf3c6ecea8d233f622997b02ab"
+          }
+        }
+      }
+    },
+    {
+      "id": "routing.pair.establish-hi",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "pair.establish-hi"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "925ac04165a9dacf5be2895729f0aa21479692a0533d0f3335c215d4ae91d6b9e4a9a1f11ea1723ba149e02110ee11218443d124cce17711435a2b860772ba19",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "64ce660c067a49763f248c12c764c1e005d3127e08bc9ac3382ac89de2d650b2"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "4cec6847e14bd620c4199d920767eb6a6428d3940447e8150c506a623f824ded"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "2b3f5161d3be03b1557d943abb207e84e26c8fb7acf1bca36d3bebc8f313c450"
+            }
+          ],
+          "paired": {
+            "prk_pair_hex": "a411edef83d4799cf38428c90431d833f3668fe79f63bce54f213f7024ce85a50c2085dcdeaaf271cca430fec22d9bba7593bb88ae04c21ce31733bb58f1b4f6",
+            "listeners": [
+              {
+                "direction_hex": "01",
+                "relay_token_hex": "6fc463680906d992d247cf676460a071363d81620208198a523aca8d07cedd14",
+                "broker_token_hex": "5113d54d034d8c83b3df6b0a3ca1ba6ad6353155187d521c9276018802b38ab7",
+                "rid_hex": "97bed628f63ac59ae9d9aea400e830fe2ecb064145f93f29beee1d6087464a27"
+              },
+              {
+                "direction_hex": "02",
+                "relay_token_hex": "41ef4a9e057576b8e0d9235d233e7be88fb254326818f77f349d46c74221879d",
+                "broker_token_hex": "88950e121c8c6e72716084e919751c8932feca2ae4bbd9f80e4d6b69508103c1",
+                "rid_hex": "a6eed755039e7e2619ba09d03f21a5e99cf38898c2db032696e5f76238f35ddb"
+              }
+            ],
+            "direct_knock_key_hex": "596fc5e33f2e81dea8ecd49a1f6d967b7b74815560f47e1b2998ed29fa0a4074"
+          }
+        }
+      }
+    },
+    {
+      "id": "routing.pair.replace-lo",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "pair.replace-lo"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "a03d307cc40dfda7ee3f12ddee0cb9df7328e97d880a2d21ee83c63ef7f27d3baf376786a24383879373de696aa7ef9954bfcbcb5a4a7d8fd2406ff32b23d75b",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "5ec929bab0d84f27875e1863e7ea3a4cc10ed30d847bf5387b1c7026eb1aa7fc"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "987d2a2989ca46278bf88786a243dc6fae9bc5831f7125a9dc738a291dd04c23"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "471b06f19b31e8418d5b3bbd84493b220fa9c218a5c9ca357d36c277f45633c1"
+            }
+          ],
+          "paired": {
+            "prk_pair_hex": "7d97f258b5cfb079fd94c3695dd82a8bab28899a0eb8ed3d7979ab5624c167c783df0961c541e73f7cf8361985044322fdd4572dc2e891d501130f084c77d43c",
+            "listeners": [
+              {
+                "direction_hex": "01",
+                "relay_token_hex": "7e03b9e99ffeba229f229eb919fd137824b5913c692bf0aa86bfffbc1bdbb8b4",
+                "broker_token_hex": "26bb4746cc25700419f658809c20f38248410c12267a285be9617aa37868e565",
+                "rid_hex": "ef53105dcf528bed8f9548e48c6796428332d8442134bc9baca25ec378fb3d07"
+              },
+              {
+                "direction_hex": "02",
+                "relay_token_hex": "bdf0c4d317d2004610abafe15328ac470b402ee0fb16a92d04d7fc464a89a4b6",
+                "broker_token_hex": "d5e45660b091151c553dab8870d90faa1265c5b26eea2b3526d5bd6e6089eac7",
+                "rid_hex": "2bbf8b3a69a5b1c8484e630077b101945f2458ee63a22c46cfacbb3c01683e52"
+              }
+            ],
+            "direct_knock_key_hex": "a4cb18743736335cef1988c6399f68a2cfe0d9e3f5c46e573bb2b84674192d50"
+          }
+        }
+      }
+    },
+    {
+      "id": "routing.pair.replace-hi",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "pair.replace-hi"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "9394f2241c328db7cacbf25bf4274c9fc435b6f46006a3052671a0e8de5edf071dc39141ec8ab57c8f96d750cf29cdd943f367faa36545eb66cc37a9a529cad7",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "7a343334bd63345aeaea97b5c4d5416d08992fc43f6107ccc74d4b689f6170fe"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "8e347d3071405de55cfdbd32c7be84f1a501111f262ee4974c1952cd6efed3b6"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "0288999f55b5988a1e7c1dded007fd97b7df116d504927c332c088819e2dc397"
+            }
+          ],
+          "paired": {
+            "prk_pair_hex": "8b1ba35161ce2245ed8a8f2441b0220a8615f4894dfcb2c00b603be57daa0ad8974ce7d14c4114f37f6a908d4bc4a9cb94b13bc05359ea317a040e52fdcba0d4",
+            "listeners": [
+              {
+                "direction_hex": "01",
+                "relay_token_hex": "a72f6b86cc2ac123f9276998af356b6b21485aba261e68513a4c2cf33edc139e",
+                "broker_token_hex": "b6108fba3c4f6c68b1005fd5df5c058cf23eb200af8ee985d4b998cb8fc05a70",
+                "rid_hex": "f91e429e47c041d305adfd5e833fcf5a4125433fd71e872ac95bc19d07e01aaa"
+              },
+              {
+                "direction_hex": "02",
+                "relay_token_hex": "d7fc6bf98cb8c0a27631a5560a793989296d93e595aff6a44e225bfb2d7c2461",
+                "broker_token_hex": "6d96295a7fc4e0a8cf9c3f9458f1c89152fc2b6dd024a6bdc2fd8ac51481fd59",
+                "rid_hex": "60b87922e5a5bc87d965b1cb3880de5ad37aa320182397c783776b99bc3d8ba5"
+              }
+            ],
+            "direct_knock_key_hex": "b81fc04bd5e813369b899767ca3fb2bac48f551c8eb6f5e81f1734b14f127543"
+          }
+        }
+      }
+    },
+    {
+      "id": "routing.peer.continue",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "peer.continue"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "1ecd6cb4edf4ce22c91aeb231edd75f581e30572aa19521dc50743c94f954a1ea6a17c2214429bdd2a368f5d809e991de89e9899118a667a93f543ad3b5945de",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "92b3924e9d0a9db259026998ea6905dbd70cffc811f0f3155c40e214ff32688b"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "f6cad4495cdec53697b6886780c54dd9d8367c63cbd6f341f629673cf47d2d92"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "18c22583364b0fa607bc89610f8a9f2e4805d145af2a3b681686bcb84e79ed82"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "routing.peer.continue-only",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "peer.continue-only"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "7c4f09efd748045c2c286118b4f1beb5a9fafc788d8d2d8ba4516b83c961a9b8f094ea1b4d7260dfcb0c7162d73f6acce773b94b8a03811831468309444281b2",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "3f06bca96f3fa52162fa6efd557e50d5ae96cb8c011b883516ce06e6b4e7236d"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "6fa1066b3a2b91f6e060ac3fa0930788a636329bcd79992325bc717d2c46fdca"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "39c963177e1b0976886ed3508ad93a038005990a1f612a4437d4eed565438f14"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "routing.peer.fallback-listener",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "peer.fallback-listener"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "903e01780c76c2fbab47e9e8fe155b46abae21c2762f75acc95a41447a77dd808022bf0abdfe144d08783844c4fdf9e5a1f4a1acbf935130970660aae5e0ffc9",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "b46d2c50b04277414a020978db780d2f751e87bcf91a1af2f81311718d923183"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "827b406f4bcb11787805033ee4476c559ba050fa6cc8acbbd65db11956d29a8e"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "d50d7884d6a2a7fa668ad6dd1445cb71fd9ba64a4053552e5dfc81ccda7b3c6c"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "routing.peer.fallback-dialer",
+      "input": {
+        "deployment_source": "core.identity",
+        "source": "peer.fallback-dialer"
+      },
+      "expected": {
+        "broker_id_hex": "8a0944178239103728d663731380750cf106da678bea410cca5d372db6141584",
+        "relay_id_hex": "b8bec15e08e598d2bcb610159dcd65e62b8e2c6a2999f7faab8ab25199fc7be8",
+        "routes": {
+          "reconnect_root_hex": "fb17d33b4c71027700c8b3dae30e5420a4b4a043edfe3765b22d54dc406898f09160b3ab4471bc26bc49b94ed8e7f2cc6e36bc2c82053150dfc84557a29e0cd0",
+          "pool": [
+            {
+              "index_hex": "00",
+              "relay_token_hex": "61b3fbdb0ec7c03ee022793de854c08a98349cef26e170d9e15458d62d75b165"
+            },
+            {
+              "index_hex": "01",
+              "relay_token_hex": "07266caae906315cde15025a08991db22a085396e475aabc0bca157c7d6dec15"
+            },
+            {
+              "index_hex": "02",
+              "relay_token_hex": "996f3948881a61a56e4f3fd915460f347e7a7f1acabaaa432e56a9f4d1619af8"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -165,7 +165,7 @@ func checkPayload(t testing.TB, encoded string, want pairPayload) []byte {
 	return wire
 }
 
-func (v *pairingVector) check(t testing.TB, tc pairingCase) (*connectionKeys, [2]peercred.Key, generation) {
+func (v *pairingVector) check(t testing.TB, tc pairingCase) rootExample {
 	t.Helper()
 	a := require.New(t)
 	in, out := v.Input, v.Expected
@@ -214,7 +214,7 @@ func (v *pairingVector) check(t testing.TB, tc pairingCase) (*connectionKeys, [2
 	}
 	c, err := b.derive(keys.exporter, auth)
 	a.NoError(err)
-	defer c.discard()
+	t.Cleanup(c.discard)
 	a.Equal(fromHex(t, out.A), c.a[:])
 	a.Equal(fromHex(t, out.Root), c.root)
 	for i, signer := range signers {
@@ -232,7 +232,7 @@ func (v *pairingVector) check(t testing.TB, tc pairingCase) (*connectionKeys, [2
 		a.NoError(err)
 		a.NoError(c.check(&b, pos, inbound))
 	}
-	return keys, roles, gen
+	return rootExample{source: tc.id, keys: keys, roles: roles, gen: gen, pair: c.root}
 }
 
 func TestPairingVectors(t *testing.T) {

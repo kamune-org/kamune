@@ -28,6 +28,7 @@ type rootExample struct {
 	keys   *connectionKeys
 	roles  [2]peercred.Key
 	gen    generation
+	pair   []byte
 }
 
 // A source ID selects a complete recording in peer-pairing.json or
@@ -42,8 +43,7 @@ func rootExamples(t testing.TB) []rootExample {
 	pairs := pairingCases()
 	a.Len(paired, len(pairs))
 	for i, tc := range pairs {
-		keys, roles, g := paired[i].check(t, tc)
-		result = append(result, rootExample{tc.id, keys, roles, g})
+		result = append(result, paired[i].check(t, tc))
 	}
 	recordings := readVectors[recording](t, "outcomes", nil)
 	outcomes := outcomeCases()
@@ -64,7 +64,7 @@ func rootExamples(t testing.TB) []rootExample {
 		a.NoError(err)
 		t.Cleanup(keys.discard)
 		roles := [2]peercred.Key{v.key(t, "initiator"), v.key(t, "responder")}
-		result = append(result, rootExample{tc.id, keys, roles, g})
+		result = append(result, rootExample{source: tc.id, keys: keys, roles: roles, gen: g})
 	}
 	a.Len(result, 8)
 	return result
