@@ -242,3 +242,50 @@ admission limits still need measurement. Run from the repository root.
 go test -bench BenchmarkPublicIdentity -benchmem -run '^$' ./pkg/attest
 go test -count=3 -bench '^BenchmarkV3' -benchmem -run '^$' ./internal/engine
 ```
+
+## Peer signing and storage lifetime
+
+**Independent design review passed** before implementation for the
+isolated RFC007 peer credential and its engine lifetime. The reviewer
+required a shared lifetime for all copies, no key in the read candidate,
+and release of a signing handle only after all writer checks succeed.
+
+**Unaffected under §5.0** for consistency of both stored keys and proof
+of possession given an independently verified complete pin, a fresh
+and correctly constructed checkpoint, and a protected endpoint.
+ML-DSA-65 must verify even if Ed25519 provides no protection. Both
+signatures cover the same role prefix and 64-byte checkpoint, once,
+with empty algorithm contexts. A digest on its own cannot establish
+what it covers. The handshake must bind the actual events and signer,
+check Finished and enforce every expectation and verifier decision.
+
+The private engine owner keeps only the credential from the final Bolt
+validation. Closing the store first waits for signing and disables all
+copies. Clearing owned buffers cannot guarantee erasure of copies in
+the Go runtime and cryptographic libraries. The credential exposes no
+private key export, arbitrary signing, service or pairing operation.
+
+Tests use the frozen peer proofs and independently verify fresh output.
+They cover both roles, either changed key, altered or truncated proofs,
+wrong transcripts, concurrent close, final validation failure and
+stale handles across restart. On the same Mac one sample of
+`BenchmarkPeerProof` took 322 µs to sign and 112 µs to verify. These
+measurements omit transcript construction, approval and admission.
+
+## Peer hello and key schedule design
+
+**Independent design review passed** before implementation for isolated
+RFC007 framing, X-Wing and the peer transcript schedule. The reviewer
+required one-use ephemeral state, owned event bytes, exact checkpoints,
+both Finished checks on the auth frames and a Finished check on every
+Confirm. Keep a prepared ID tentative pending the attachment rules.
+Busy, Stop and an uncertain Confirm write cannot grant application keys.
+
+**Unaffected under §5.0** for recorded confidentiality, separation of
+connection keys and forward secrecy assuming fresh X-Wing, ML-KEM,
+secure randomness and symmetric primitives, timely disposal and a
+protected endpoint. Active authentication and metadata release still
+require both proofs, Finished and independent trust checks. Parsing
+a hello or completing HPKE grants no authority. The RFC008 path retains
+its degraded classification. Admission, live application integration
+and the independent pre-release review remain separate gates.
