@@ -9,12 +9,13 @@ import (
 
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 var (
 	ErrV3Closed    = errors.New("v3 identity context is closed")
-	ErrV3Uncertain = errors.New("uncertain v3 pin commit, reopen required")
+	ErrV3Uncertain = errors.New("uncertain v3 commit, reopen required")
 )
 
 // Only the validated writer uses this interface. Never accept an injected
@@ -39,6 +40,9 @@ type v3Context struct {
 }
 
 func newV3Store(db *bolt.DB, secrets v3Secrets) *v3Store {
+	// Preserve the authenticated source image separately. Any active
+	// row is unclean in this run. A later update persists that fact.
+	secrets.ledger.Restart()
 	return &v3Store{&v3Context{
 		db: db, scope: peerpin.NewScope(secrets.key), v3Secrets: secrets,
 	}}
@@ -52,7 +56,9 @@ func newV3Memory() (*v3Store, error) {
 		return nil, err
 	}
 	return &v3Store{&v3Context{
-		scope: peerpin.NewScope(key), v3Secrets: v3Secrets{key: key},
+		scope: peerpin.NewScope(key), v3Secrets: v3Secrets{
+			key: key, ledger: peerstate.NewLedger(key.Identity()),
+		},
 	}}, nil
 }
 
@@ -67,9 +73,8 @@ func (s *v3Context) closeLocked() error {
 		return nil
 	}
 	s.closed = true
-	s.key.Close()
+	s.discard()
 	s.scope = nil
-	s.pins = v3PinCipher{}
 	clear(s.memory)
 	s.memory = nil
 	if s.db != nil {
@@ -113,7 +118,19 @@ func (s *v3Context) load(tx *bolt.Tx) (*bolt.Bucket, v3PinTable, error) {
 		return nil, nil, err
 	}
 	table, err := s.pins.load(b, s.key.Identity())
-	return b, table, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// Never overwrite the live ledger from this verification copy.
+	l, err := s.pins.loadPeers(b, s.key.Identity(), table)
+	if err != nil {
+		return nil, nil, err
+	}
+	l.Discard()
+	if v3Image(b) != s.image {
+		return nil, nil, ErrV3Changed
+	}
+	return b, table, nil
 }
 
 func (p v3Contact) snapshotLocked(
@@ -183,43 +200,5 @@ func (p v3Contact) Commit(
 }
 
 func (p v3Contact) enrollLocked(ctx context.Context, pin v3Pin) error {
-	s := p.store
-	if s.db == nil {
-		next, err := s.memory.insert(pin)
-		if err != nil {
-			return err
-		}
-		if err := p.check(ctx); err != nil {
-			return err
-		}
-		s.memory = next
-		return nil
-	}
-	// Re-read every entry inside the write transaction. Absence must
-	// still hold, even if a concurrent approver selected the same key.
-	committing := false
-	err := s.db.Update(func(tx *bolt.Tx) error {
-		b, table, err := s.load(tx)
-		if err != nil {
-			return err
-		}
-		next, err := table.insert(pin)
-		if err != nil {
-			return err
-		}
-		if err := s.pins.save(b, next); err != nil {
-			return err
-		}
-		if err := p.check(ctx); err != nil {
-			return err
-		}
-		committing = true
-		return nil
-	})
-	if err != nil && committing {
-		// Bolt attempted commit. Never return a pin, sign, retry a write
-		// or read through any alias until a fresh validated open.
-		return errors.Join(ErrV3Uncertain, err, s.closeLocked())
-	}
-	return err
+	return p.store.updateLocked(ctx, v3Change{enroll: &pin})
 }

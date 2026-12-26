@@ -39,14 +39,7 @@ func (s *Session) Evaluate(a Access, now Stamp) (Availability, error) {
 	if err := s.Validate(now.wall); err != nil {
 		return 0, err
 	}
-	latest := s.Ended
-	if s.State == Unclean {
-		latest = s.Checkpoint
-		if latest == (Stamp{}) {
-			latest = s.Attached
-		}
-	}
-	if !now.validNow() || !now.follows(latest) {
+	if !now.validNow() || !now.follows(s.lastEvent()) {
 		return 0, ErrTime
 	}
 	expired, err := now.reached(s.Created, AgeLimit)

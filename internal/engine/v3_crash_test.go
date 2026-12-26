@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
 // Exit without running any cleanup, with the relevant handles still live.
@@ -140,6 +141,88 @@ func TestV3EnrollmentProcessExit(t *testing.T) {
 				} else {
 					a.Equal(id, got.Identity)
 					a.EqualValues(1, got.Number)
+				}
+				a.NoError(s.Close())
+			}
+		})
+	}
+}
+
+func TestV3PeerProcessExit(t *testing.T) {
+	const stopped = 44
+	pass := []byte("test")
+	a := require.New(t)
+	if args := flag.Args(); len(args) == 3 && args[0] == "v3-peer-exit" {
+		s, err := reopenV3(args[2], pass)
+		a.NoError(err)
+		defer runtime.KeepAlive(s)
+		pin := enrollV3Test(t, s, 5)
+		if args[1] == "before" {
+			s.db = pinTransaction{v3Database: s.db, after: func() { os.Exit(stopped) }}
+		}
+		c, err := peerstate.NewClock(v3TestStart, 0)
+		a.NoError(err)
+		now, err := c.Observe(v3TestStart)
+		a.NoError(err)
+		a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			r, err := v3TestPair(l, pin)
+			if err != nil {
+				return err
+			}
+			if _, err = r.Arm(r.PairRevision); err != nil {
+				return err
+			}
+			_, err = v3TestSession(l, r, 7, now)
+			return err
+		}))
+		a.Equal("after", args[1])
+		os.Exit(stopped)
+	}
+	exe, err := os.Executable()
+	a.NoError(err)
+	for _, stage := range []string{"before", "after"} {
+		t.Run(stage, func(t *testing.T) {
+			a := require.New(t)
+			path := filepath.Join(t.TempDir(), "peer")
+			id, err := createV3Store(path, pass)
+			a.NoError(err)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestV3PeerProcessExit$",
+				"--", "v3-peer-exit", stage, path)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			a.ErrorAs(err, &exit, "%s", out)
+			a.Equal(stopped, exit.ExitCode(), "%s", out)
+			for i := range 2 {
+				s, err := reopenV3(path, pass)
+				a.NoError(err)
+				a.Equal(id, s.key.Identity())
+				pin := pinSnapshot(t, s.pinsFor(peerpin.Contact{5}))
+				a.Equal(syntheticV3Peer(t, 5), pin.Identity)
+				if stage == "before" {
+					a.Empty(s.ledger.Sessions)
+					a.Empty(s.ledger.Peers)
+					a.Zero(s.ledger.Floor)
+				} else {
+					a.Equal(v3TestStart.UnixNano(), s.ledger.Floor)
+					r := s.ledger.Peers[pin.Identity]
+					a.NotNil(r)
+					a.True(r.Blocked())
+					a.False(r.Suspended)
+					a.Equal(uint64(1), r.Markers[0])
+					a.True(r.Root != (peerstate.Root{}))
+					e := s.ledger.Sessions[v3TestID(7)]
+					a.NotNil(e)
+					a.Equal(peerstate.Unclean, e.State)
+					a.Equal(r.Generation, e.Generation)
+					a.Equal(s.ledger.Floor, e.Checkpoint.UTC())
+					a.Zero(e.Ended)
+					a.True(e.Pool != (peerstate.Root{}))
+				}
+				if i == 0 {
+					// A pin-only commit must preserve crash evidence.
+					enrollV3Test(t, s, 6)
 				}
 				a.NoError(s.Close())
 			}

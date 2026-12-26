@@ -12,8 +12,10 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// This bound applies only to the identity and pin prototype.
-const v3BootstrapLimit = 1 << 20
+// Full-ledger rewrites reached 1 MiB with 4, 16 and 64 KiB pages.
+// Allow room for Bolt's contiguous allocations and terminal updates.
+// Keep the same power-of-two limit on snapshots and writable growth.
+const v3BootstrapLimit = 4 << 20
 
 var (
 	ErrV3Changed = errors.New("v3 store changed during reopen")
@@ -27,7 +29,7 @@ type v3State struct {
 
 func inspectV3(db *bolt.DB, pass []byte) (v3State, error) {
 	state, secrets, err := unlockV3(db, pass)
-	secrets.key.Close()
+	secrets.discard()
 	return state, err
 }
 
@@ -45,7 +47,7 @@ func unlockV3(db *bolt.DB, pass []byte) (v3State, v3Secrets, error) {
 		return nil
 	})
 	if err != nil {
-		secrets.key.Close()
+		secrets.discard()
 		return v3State{}, v3Secrets{}, err
 	}
 	return state, secrets, nil
@@ -204,11 +206,11 @@ func (c *v3Candidate) openWriter(
 	}
 	got, secrets, err := unlockV3(db, pass)
 	if err != nil || got != c.state {
-		secrets.key.Close()
+		secrets.discard()
 		return nil, errors.Join(ErrV3Changed, err, db.Close())
 	}
 	if err := c.loc.check(c.info); err != nil {
-		secrets.key.Close()
+		secrets.discard()
 		return nil, errors.Join(err, db.Close())
 	}
 	return newV3Store(db, secrets), nil

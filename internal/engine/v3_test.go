@@ -228,7 +228,7 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins"} {
+	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins", "peers"} {
 		key := []byte(name)
 		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
 			return b.Delete(key)
@@ -241,11 +241,32 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		return b.Put([]byte("format"), []byte{4, 1, 1})
 	})
 	mutate("previous seven-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("peers")); err != nil {
+			return err
+		}
 		if err := b.Delete([]byte("pins")); err != nil {
 			return err
 		}
 		return b.Put([]byte("format"), []byte{3, 1, 1})
 	})
+	mutate("previous eight-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("peers")); err != nil {
+			return err
+		}
+		return b.Put([]byte("format"), []byte{3, 1, 1, 2})
+	})
+	mutate("nested peer bucket", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("peers")); err != nil {
+			return err
+		}
+		_, err := b.CreateBucket([]byte("peers"))
+		return err
+	})
+	for _, n := range []int{53, 52 + 2236, 52 + 257*188} {
+		mutate("invalid peer table size", ErrV3Format, func(b *bolt.Bucket) error {
+			return b.Put([]byte("peers"), make([]byte, n))
+		})
+	}
 	mutate("old marker with table", ErrV3Format, func(b *bolt.Bucket) error {
 		return b.Put([]byte("format"), []byte{3, 1, 1})
 	})
