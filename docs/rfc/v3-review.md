@@ -1207,3 +1207,96 @@ Ed25519 loses independent assurance but both proofs remain mandatory.
   hellos, Finished, atomic deployment enrollment and restart, pin
   association, proof of the selected role and complete caller tests
   before integration.
+
+### Deployment proof evidence
+
+The two approved [proof cases](testdata/v3/deployment-proofs.json)
+use `core.identity` and the same artificial checkpoint. OpenSSL
+independently derived both public keys and verified all four signatures
+against the exact role inputs. Ten focused race runs, five credential
+race runs and the tagged peer integration suite passed. The tests
+cover method separation, Go conversions, unauthorized combinations
+of otherwise valid signature halves and shutdown of concurrent aliases.
+
+Three macOS arm64 runs measured 318–332 µs and 7,120 allocated bytes
+to sign, 110–114 µs and 2,176 bytes to verify. The proof operations
+exclude transcript assembly and trust decisions.
+
+## RFC009 access and two hellos
+
+**Independent design review passed for the isolated exchange.**
+Under §5.0 the role binding, private access check, recorded key
+confidentiality and connection forward secrecy are **unaffected**
+assuming the post-quantum and symmetric primitives, fresh randomness,
+protected endpoints and disposal of temporary state. Classical and
+outer TLS assurance are **degraded**. The deployment, role, mode,
+sizes and timing remain visible. No client identity, routing token
+or registration belongs in either hello.
+
+- Require explicit access. Reject alternate spelling, nonzero unused
+  bits and legacy keys. Do not use the permissive legacy key parser.
+  Match the binder before public key parsing, encapsulation, signing
+  or response. Compute the private mix over the exact sent bytes.
+- Consume an attempt before parsing the response, including failures
+  across copied handles. Check both proofs and Finished before
+  returning any candidate. Retain only the role, candidate, final
+  transcript and two directional keys and bases as disposable state.
+- Each operation performs one bounded exchange with exactly 1,286 and
+  6,581 bytes before carrier framing. Test malformed keys, crossed
+  roles, changed checkpoints with otherwise valid authentication,
+  repeated requests, redaction and both access modes. Measure both
+  paths. Require new independent identity approval for trust.
+- Before live use require bounded carrier reads and admission, separate
+  trust and endpoint checks and the 30 s setup deadline through
+  authenticated registration. Only a validated first client record
+  can confirm the client and permit a registration effect. No caller,
+  access-key command or service switches in this step.
+
+### Relay hello evidence
+
+Both approved [hello exchanges](testdata/v3/relay-hellos.json) use a
+synthetic deployment. A separate Python and OpenSSL calculation matched
+all 23 recorded outputs per exchange, starting at the client private
+input. It reproduced both key components, decapsulation, the HPKE
+export, private binder and mix, transcript checkpoints, both signature
+verifications, Finished, traffic secret, keys and nonce bases. Go
+replayed each recorded ServerHello and answered each ClientHello
+again with fresh randomness.
+
+Five focused race runs and three full relayleg race runs passed.
+Three macOS arm64 runs measured 687–706 µs and about 108 KB allocated
+per two-sided public exchange, 689–708 µs and about 112 KB private.
+These include ephemeral generation, signing, verification and schedule
+derivation. Carrier setup, admission, pin checks and registration are
+separate. The access parser passed 7,307,338 fuzz executions in 60 s.
+The two-role hello fuzzer passed 1,718,115 in another 60 s.
+
+## RFC009 record protection and carrier framing
+
+**Independent design review passed with the following boundaries.**
+Under §5.0 record confidentiality, integrity, ordering and replay
+checks are **unaffected** with fresh hybrid keys, authenticated
+transcript binding and temporary key disposal. Additional TLS assurance
+can be **degraded**. Releasing a token based on a self-consistent
+candidate alone would **defeat** service authentication.
+
+- Keep the driver from candidate or pending registration to record I/O
+  in tests. Claim keys at most once across aliases. A valid tag
+  authenticates bytes only. No promotion on an open, sequence number
+  or caller-provided check.
+- Cap client and service record zero at 96 and 95 encrypted bytes
+  respectively, including the tag. These are protobuf encoding bounds,
+  independent of invitation time policy. Cap later encrypted records at
+  65,535 bytes or the lower carrier bound. Check TCP lengths before
+  payload allocation. Require one bounded binary message on WebSockets
+  including across fragments.
+- Serialize opens and writes in each direction. Reserve before sealing.
+  A pre-seal local size error leaves the counter intact. Retire both
+  directions on fatal errors, including uncertain writes. Check close
+  races without waiting on a lock held over blocking I/O. Measure
+  the provisional limits of 2^30 records and 2^40 plaintext bytes per
+  direction, counting registration and keepalives.
+- Before dispatch require the strict protobuf schema, both ends of
+  registration, all applicable trust and pin commits, timing, refusal
+  and handoff checks together. The first record must be correct.
+  A successful registration continues the same directional counters.
