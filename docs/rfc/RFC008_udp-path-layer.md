@@ -1,6 +1,8 @@
 # RFC: UDP Path Layer: Return Routability and Packet Authentication for KCP
 
-**Status:** Draft
+**Status:** Draft. Section 8.2 limits capacity eviction to pending paths.
+The current Go implementation still permits eviction of ACCEPTED paths
+at the global limit.
 
 **Target:** Kamune Protocol Specification before v1.0 (not scheduled)
 
@@ -26,6 +28,11 @@ out of the picture. Every KCP packet is sealed with ChaCha20-Poly1305 under
 a per-path key and checked against a replay window, and either side can end
 a path with an authenticated CLOSE.
 
+Keep the observed IP and port fixed for the lifetime of a path. After
+a mapping change, reconnect over a fresh path and run the full peer
+handshake. The logical session can continue under
+[section 8.7](#87-address-changes-and-reconnection).
+
 The server also gains a three-level handshake rate limit (source, network,
 global) in front of the kamune handshake for every transport, and counts a
 connection's source address against its per-source cap only when the
@@ -33,14 +40,12 @@ connection proves return routability.
 
 This RFC is one part of the pre-v1.0 protocol rework described in RFC006.
 Groups 1 to 3 and group 4a have landed. Group 4a is plain UDP and direct
-P2P in bus and daemon. Broker P2P (group 4b) waits for RFC011, the knock
-key waits for RFC010, and the docs (group 5) are still to do. RFC007's
-handshake v2 landed first, so this RFC now builds on the switched
-`server.go`. The change is a wire-incompatible hard cut, as RFC004 is, and
-no backward compatibility is kept: the UDP wire format, the `ServeWithUDP`
-and `DialWithUDP` signatures, the server's source accounting and the
-hole-punch helpers in `cmd/bus` and `cmd/daemon` all change. A peer
-running today's KCP code cannot talk to a peer running this layer.
+P2P in bus and daemon. Broker P2P (group 4b) waits for RFC011. The path
+layer supports knock keys. Mandatory use for paired direct P2P in both
+clients awaits RFC010's pairing integration. Group 5 covers docs.
+The current library runs peer protocol v2 over the UDP path. The
+redesign keeps the path format and requires the RFC007 v3 handshake
+on every peer connection, including reconnects.
 
 It closes KAM-11 and the rest of KAM-05 (section 3). The work lives in the
 root module, with follow-up changes in `cmd/bus` and `cmd/daemon`.
@@ -114,23 +119,21 @@ Findings from `docs/RED_TEAM_REVIEW.md` that this RFC closes:
 | Finding | Status | What closes it |
 | ------- | ------ | -------------- |
 | KAM-11 | Closed | No kcp-go `Listener` (no address-keyed sessions, no in-band reset); a path handshake before any kcp-go state exists; AEAD and a replay window on every KCP packet; socket read errors never reach kcp-go (section 8.1); `UDPWithSourceFilter` and `UDPWithKnockKey` for P2P listeners; every call site moves off `kcp.Listen`, `kcp.Dial`, `kcp.ServeConn` and raw `kcp.NewConn4`. The FEC claim was already removed from SPEC §9.2 (2a6df97); FEC stays off (section 15). Closed for the root. Group 4a moved the clients' plain UDP and direct P2P call sites. Broker P2P still uses `kcp.ServeConn` and raw `kcp.NewConn4` until group 4b. Those sessions are wrapped by `NewConn` and so count as forgeable, which keeps the spoofing gap closed at the server (see the "Raw kcp-go inside kamune" decision in section 15). |
-| KAM-05 | Closed | Already on main: accept backoff (d26e196), the waiting cap and per-source cap (a860952), `io.ErrClosedPipe` read as shutdown. This RFC closes the rest: (1) UDP sources are verified before a `Conn` exists, so forged sources no longer reach the waiting cap; (2) per-source accounting trusts an address only from a conn that proves return routability (`ReturnRoutable`), so a third-party `Listener` cannot reopen the spoofing gap; (3) `ServeWithHandshakeRate`: per-source, per-network and global token buckets in `admit`, before the first KEM operation, with constant memory and no fail-open branch; (4) the path layer has per-source, per-network and eviction-based total caps, so it adds no global lockout that TCP lacks. |
+| KAM-05 | Closed | Validate return routability before charging per-source admission at accept. Bound handshake work with source, network and global rate limits. Cap paths per source, per network and in total. Only pending paths can be evicted under section 8.2. |
 
-Neither is only partly closed. KAM-05 keeps one residual, which SPEC §10.1
-documents: an attacker with real addresses in many networks can still use up
-the global handshake rate. That turns CPU exhaustion into refused
-handshakes, which costs the server less and gives dialers the same outcome.
-It is the same residual as for TCP.
+The global handshake rate can still limit new connections on any
+transport. UDP also refuses new paths when no eligible pending path
+can make room at capacity. See section 11.
 
 Related findings, not claimed by this RFC:
 
 | Finding | Relation |
 | ------- | -------- |
-| REL-01 | Fixed on main in the relay's broker loop (`TestRun_SurvivesPacketReadErrors`). RFC011's broker server keeps that fix (its loop survives read errors, with the v1 backoff); whether the loop's 2,048-byte buffer grows to 65,536 bytes is RFC011's open question 2. RFC011's Endpoint follows the read rule of section 8.1 (RFC011 §10.4). This RFC applies that rule (65,536-byte buffer, every non-close read error transient) to every socket the path layer reads, where kcp-go today has the same weakness (section 2), and requires it of RFC011's Endpoint (section 13). |
+| REL-01 | Fixed on main in the broker loop (`TestRun_SurvivesPacketReadErrors`). RFC011 §10.4 keeps the 65,536-byte server buffer and transient read-error backoff. The endpoint follows the same socket requirements as section 8.1. |
 | RC-05, REL-12 | Closed by RFC011 (authenticated matches). This RFC bounds what a dialer sends to an address that never answers (section 11). |
 | BUS-17 | Fixed on main in the bus (`punchFilter` passes only the direct peer's IP). The daemon's direct-P2P listener already filtered by peer IP through `punchFilter.direct`. Group 4a moved both clients' filter into the path layer (`UDPWithSourceFilter(isPeerIP)`). The knock key waits for RFC010's `PunchKey` (section 12). |
 | DMN-20 | Fixed on main on the current KCP code. This RFC replaces that code: `HolePunch` blocks on `DialUDP` within its timeout, and HELLO retransmissions replace the dialer's kick burst (sections 8.3, 12). |
-| BUS-06, DMN-21 | Fixed on main on the current KCP code; RFC011 closes the broker part in v2 (its endpoint consumes broker packets, the listener reads MATCHED and kicks). This RFC's share: the dialer's kick and timeout handling (as DMN-20) and the first-byte rule that keeps any broker datagram out of KCP. Accepting KCP only from hosts a match named is open question 1 (section 20). |
+| BUS-06, DMN-21 | RFC011's endpoint consumes broker datagrams. The listener uses authenticated matches to admit new paths under section 12.4. RFC008 also covers NAT kicks, dial timeouts and separation of path and broker packets. |
 | DOC-05 | Fixed on main (2a6df97). SPEC §9.2 is rewritten again here and keeps the statement that FEC is off. |
 
 For BUS-17, DMN-20, BUS-06 and DMN-21 the implementer checks, once this RFC
@@ -144,9 +147,9 @@ is implemented, that each fix still holds, and records the result.
 | `cid` | Client id: random, non-zero, 32 bits, picked by the dialer per handshake attempt. Also the KCP `conv` of the path's session. |
 | `sid` | Server id: random, non-zero, 32 bits, unique among the server's live paths. |
 | `rid` | Receiver's id in DATA and CLOSE: `sid` from client to server, `cid` from server to client. |
-| Path address | The source address and port of the INIT that created the path, with any IPv4-in-IPv6 mapping removed. |
+| Path address | The fixed remote IP and port, with IPv4-in-IPv6 mapping removed. The listener uses the validated INIT source and the dialer uses its dial target. |
 | Cookie | `t \|\| mac` (20 bytes) from COOKIE, proof that the dialer receives packets at its source address. |
-| Knock key | Optional 32-byte key `k_knock` that both peers hold; with it, a listener ignores HELLO and INIT from anyone else. |
+| Knock key | A 32-byte secret shared by a confirmed pair. Required for dedicated direct P2P paths between those peers (section 7.4). |
 | Return routable | A conn whose remote address has shown that it receives packets: TCP, Unix sockets and path conns. |
 | Source key, network key | `SourceKey`: an IPv4 address or IPv6 /64. `NetworkKey`: an IPv4 /24 or IPv6 /48. |
 | HALF_OPEN, QUEUED, ACCEPTED | Server path states (section 8.2). |
@@ -166,8 +169,9 @@ CLOSE   {sid, ctr, tag}                  <------>  CLOSE {cid, ctr, tag}
 
 - HELLO and COOKIE form a stateless return-routability check, as in DTLS 1.2
   HelloVerifyRequest (RFC 6347 4.2.1), QUIC Retry tokens (RFC 9000 8.1) and
-  the WireGuard cookie reply. The cookie is an HMAC under a per-listener
-  secret over the source address and port, a client id and a timestamp.
+  the WireGuard cookie reply. The cookie covers the source address and
+  port, client ID and timestamp. Section 7.1 scopes its local secret to
+  the listener or, for broker paths, to one admitted match.
 - INIT and ACCEPT form an unauthenticated ephemeral X25519 exchange (Noise
   `NN` shape), run only after the cookie proves the address. Keys come from a
   TLS 1.3 style `HKDF-Expand-Label` over a transcript hash, one key per
@@ -177,8 +181,8 @@ CLOSE   {sid, ctr, tag}                  <------>  CLOSE {cid, ctr, tag}
   sliding replay window (WireGuard, RFC 6479).
 - CLOSE is an authenticated, replay-protected end-of-path message, so a peer
   learns at once that the other side dropped, evicted or expired the path.
-- An optional knock key (the WireGuard `mac1` pattern) lets a P2P listener
-  ignore HELLO and INIT from anyone who does not hold the pair's punch key.
+- A dedicated listener for a paired direct peer checks the pair's knock
+  MAC on every HELLO and INIT before replying or allocating path state.
 - Every reply to an unverified source is smaller than the request that
   caused it (HELLO 1200 B, COOKIE 28 B). Every other reply goes to an address
   that has proven it receives packets.
@@ -206,7 +210,7 @@ written into SPEC §9.2 and RELAY.md:
 | ---------- | ----- | ----------------- |
 | `0x00` | NAT kicks (1-byte datagrams) | drop, count `Kick` |
 | `0x01`-`0x0F` | this layer | validate as below |
-| `0x10`-`0xFF` | others (broker v2 `"KBRK"` = `0x4B`) | drop, count `Foreign` |
+| `0x10`-`0xFF` | others (broker v3 `"KBRK"` = `0x4B`) | drop, count `Foreign` |
 
 Broker datagrams never reach the path layer: RFC011's endpoint sits closest
 to the socket and consumes them (section 13). Anything else outside the
@@ -308,12 +312,18 @@ Primitives already in the dependency set: `crypto/ecdh` X25519,
 ### 7.1 Cookie
 
 ```
-secret  = 32 random bytes, drawn once in NewServer, never persisted
+secret  = 32 random bytes per listener or broker match, never persisted
 addr    = As16(src_ip.Unmap()) (16 bytes) || uint16be(src_port)
 mac     = HMAC-SHA256(secret,
             "kamune udp cookie v1" || uint32be(t) || cid || addr)[:16]
 ```
 
+- Plain UDP and dedicated direct listeners draw the secret once in
+  `NewServer`. For broker admission draw a separate fresh local secret
+  when installing each match. Keep it only with that live admission
+  entry, including while claimed. Discard it on retirement. Never copy
+  it to the path snapshot, application or broker. HELLO allocates no
+  per-packet state. The cookie format and dialer echo remain unchanged.
 - The input has a fixed length after a fixed label; the label carries the
   version.
 - A cookie is valid if and only if the MAC matches (`hmac.Equal`) and
@@ -322,11 +332,11 @@ mac     = HMAC-SHA256(secret,
   gives the return-routability property. A leaked secret lets an attacker
   create HALF_OPEN paths for forged sources but not finish them (ACCEPT goes
   to the forged address), and a memory disclosure that leaks the secret also
-  leaks the Ed25519 identity. A restart draws a new secret; clients repeat
-  HELLO.
+  leaks the Ed25519 identity. A restart requires a fresh secret. Broker
+  paths also require a new match.
 - Binding `cid` ties INIT to the HELLO attempt; binding address and port is
   the return-routability proof. The listener's own address is not bound,
-  because the secret is per listener.
+  because no two listeners share a secret.
 
 ### 7.2 Path keys
 
@@ -381,23 +391,77 @@ the reason: ACCEPT goes only to a cookie-verified address.
   which hides it from passive observers and stops on-path tampering. No
   claim is made about content confidentiality (section 7.2).
 
-### 7.4 Knock MAC (optional)
+### 7.4 Direct P2P knock policy
+
+**Decision.** Both endpoints must use the current pair's knock key on
+every dedicated direct P2P path between confirmed contacts. Select the
+mode locally before listening or dialing. Never infer it from an
+incoming packet, a timeout or the peer's IP address.
+
+| Connection | Knock policy |
+| ---------- | ------------ |
+| Explicit direct first contact before pairing | No knock key. Complete peer verification and pairing separately. |
+| Direct P2P for a confirmed pair | Required for every new path, including retries, continued sessions and fresh sessions after session expiry. |
+| Public UDP or shared broker P2P listener | No pair knock key. Broker listeners apply [section 12.4](#124-broker-p2p-admission). |
+
+RFC010 derives a separate 32-byte `k_knock` from the confirmed pairing
+secret for the current generation under
+[RFC006 §5.5](RFC006_protocol-rework.md#55-pairing-and-reconnects).
+Keep it separate from rendezvous tokens, session secrets and path keys.
+An identity card, a pin or a successful handshake alone is insufficient.
+Use `UDPWithKnockKey` for initial configuration. A live listener uses
+the admission controller below. Supply only the derived key.
 
 ```
 mac1    = HMAC-SHA256(k_knock, "kamune udp knock v1" || covered)[:16]
 covered = bytes 0-7 of HELLO, or bytes 0-59 of INIT
 ```
 
-`k_knock` is a 32-byte key that both peers hold, set with
-`UDPWithKnockKey`. For P2P it comes from RFC010's per-pair punch key
-(section 13). A sender with a key fills `mac1`; a sender without one sends
-zeros. A receiver with a key checks `mac1` first (`hmac.Equal`) and drops on
-mismatch before any other work; a receiver without a key ignores the field.
-This is WireGuard's `mac1`: the responder ignores packets from parties that
-do not know a pre-shared value. It stops scanners and hosts that share the
-peer's IP (CGNAT) from getting a COOKIE. It does not stop an on-path
-observer, who can replay a HELLO from its own address; that observer gains
-nothing beyond what section 11 grants it.
+The dialer fills the existing 16-byte `mac1` field on HELLO and INIT,
+including retransmissions. The keyed listener checks it with `hmac.Equal`
+after parsing, before the source filter and cookie processing. Silently
+drop a missing or invalid MAC. In unkeyed modes the sender fills the
+field with zeros and the receiver ignores it. Packet sizes and round
+trips stay unchanged.
+
+The knock controls admission only. Keep source filtering, cookies,
+rate limits and the full
+[RFC007 handshake](RFC007_handshake-v2.md#connection-establishment).
+Check the expected identity against the complete pin on both sides.
+The knock alone proves neither peer identity nor freshness.
+
+**Lifecycle.** Once pairing is confirmed, stop admitting new direct
+paths for that contact through the first-contact listener. Apply the
+key to subsequent paths without changing the existing connection.
+Session expiry leaves the pairing and its knock key intact.
+
+**Live transition.** A dedicated listener owns a replaceable admission
+policy and a local revision. Pause admission before publishing a pairing
+commit. Atomically install the new key and generation, advance the
+revision and invalidate older HALF_OPEN and QUEUED paths. Resume only
+with the current key. Keep the socket, source filter and ACCEPTED paths.
+A failed key installation blocks new paths. Never reopen unkeyed
+admission after confirmation. A failed pairing transaction before any
+commit may restore the prior still-authorized policy.
+
+Tag dedicated listener work with this local revision. Recheck it before
+sending a cookie, inserting a path, resending ACCEPT and handing off a
+queued path. A handed-off connection still awaiting peer verification
+must satisfy current pairing policy. Suspension disables new admission
+and cancels pending dials. Re-enable only for a cleared or newly
+confirmed generation. Public UDP and broker listeners use no such key.
+
+Never retry a failed paired attempt without a key. If the pairing or
+key is unavailable, stop paired setup. A timeout alone cannot revoke
+the pairing. On revocation or identity replacement, stop the affected
+listener and pending dials, discard the old key and invalidate pending
+admissions for that generation. Loss of pairing requires explicit
+pairing again. A new generation gets a new key. When only one peer
+retains the old pairing, use [explicit recovery][recovery] over direct
+TCP or a fresh service invitation. Never switch a paired UDP listener
+to first-contact mode or silently disable its knock requirement.
+
+[recovery]: RFC010_rendezvous-tokens.md#73-lost-state-and-re-pairing
 
 ## 8. State Machines
 
@@ -411,7 +475,7 @@ buf = make([]byte, 65536)          // one per socket
 loop:
     n, from, err = pc.ReadFrom(buf)
     if err != nil:
-        if layer closing: return
+        if reader halted for socket shutdown: return
         if errors.Is(err, net.ErrClosed):   // socket closed under us
             close every path (reason ErrPathClosed); return
         stats.ReadErrors++; consecutive++
@@ -449,8 +513,9 @@ paths; others only remove them. `Stats` fields are `atomic.Uint64`, and
 
 ```
 HELLO, INIT:
-    if closing: drop
-    copy into a pooled 1200-byte buffer; push to hsQueue (cap 256);
+    if closing or admission paused: drop
+    copy into a pooled 1200-byte buffer with the admission revision
+    push to hsQueue (cap 256)
     if full: HandshakeDropped++ (the client retransmits)
 DATA, CLOSE:
     p = byID[rid] (under lock); if p == nil or p.addr != src: NoPath++; drop
@@ -467,40 +532,65 @@ COOKIE, ACCEPT: Unexpected++; drop
 oldest first. Appending never blocks, and a path that leaves QUEUED for any
 reason leaves the list.
 
+Listener close stops admission. Halt the reader only at socket shutdown.
+A transient read error with a handed-off path still uses section 8.1.
+
 **Handshake worker.**
 
 ```
 HELLO:
     if knock key and mac1 bad: KnockFail++; drop
     if Allow != nil and !Allow(src): Filtered++; drop
-    send COOKIE(cid, now, mac(src, cid, now)) to src   // stateless
+    if closing or admission paused or revision changed: drop
+    if broker: select unique available match for IP or drop
+    send COOKIE under selected secret to src   // stateless per HELLO
 INIT:
     if knock key and mac1 bad: KnockFail++; drop
     if Allow != nil and !Allow(src): Filtered++; drop
-    if !validCookie(cookie, src, cid): BadCookie++; drop
+    if broker: select candidate per 12.4 without claiming or drop
+    if !validCookie(cookie, src, cid, secret): BadCookie++; drop
     sweep(now)                                         // expire first
     lock
+    if closing or admission paused or revision changed: unlock; drop
     if p = byInit[(src, cid)]:
-        if p.cEph == c_eph and not p.closed: resend p.acceptBytes to src
-        unlock; drop
+        if broker and no live claim for this HALF_OPEN path: unlock; drop
+        if p.cEph != c_eph or p.closed: unlock; drop
+        copy p.acceptBytes; unlock; resend to src; return
+    if broker and retired INIT for (src, cid): unlock; drop
+    if broker and candidate no longer uniquely available: unlock; drop
     if !initRate.Allow(SourceKey(src)): RateLimited++; unlock; drop
     if pendingFrom(SourceKey(src)) >= MaxPendingPerSource
        or pathsFrom(SourceKey(src)) >= MaxPathsPerSource
        or pathsFrom(NetworkKey(src)) >= MaxPathsPerNetwork:
         PathsFull++; unlock; drop
+    sid = freeSIDLocked()             // worker is the only inserter
     unlock
-    generate s_eph, sid; X25519 (error -> drop); derive keys; build ACCEPT
+    generate s_eph; X25519 (error -> drop); derive keys; build ACCEPT
     lock
-    if closing: unlock; drop
-    if pending >= MaxPending: v1 = victim(pending scope, src)
-    if paths - (v1 ? 1 : 0) >= MaxPaths: v2 = victim(all scope, src, not v1)
-        (if a needed victim is nil: PathsFull++; unlock; drop)
-    close v1, v2 (Evicted)
-    ensure sid unique in byID (draw again on collision)
-    insert p{state HALF_OPEN, addr src, cid, sid, cEph, keys, acceptBytes,
-             createdAt now} into byID, byInit, counts, pending list
+    if closing or admission paused or revision changed: unlock; drop
+    v = nil
+    if pending >= MaxPending or paths >= MaxPaths:
+        v = pendingVictim(src)
+        if v == nil: PathsFull++; unlock; drop
+    stage p with the current policy revision
+    if broker: claim same unique match for p or unlock and drop
+    if v != nil: remove v (Evicted)
+    insert HALF_OPEN path p into byID, byInit, counts and pending list
+    retain src, cid, sid, cEph, match, keys, acceptBytes and creation time
     unlock; send ACCEPT
 ```
+
+For broker paths the final claim, victim removal and insertion are one
+serialized operation. Stage the new path before claiming. Recheck the
+same match after key preparation. Refusal consumes no match and evicts
+nothing. Retire the claim on first valid DATA or path removal, whichever
+comes first, unless already retired under RFC011 §11.2.
+
+Keep a bounded record of a removed broker path's source and CID until
+cookies issued before removal can no longer pass validation. Never let
+a duplicate of that INIT consume a successor match. Reserve space when
+claiming. Refuse new claims if the bound would be exceeded. A fresh
+path uses a fresh CID. This record grants no admission or peer rights.
 
 Admission checks run before anything is removed, and an INIT that a cap
 refuses removes nothing. A retransmitted INIT is answered from `byInit`
@@ -510,18 +600,26 @@ restarted): each is its own kcp-go session and they never mix, because DATA
 is routed by `rid` and each kcp-go session writes only to its own `*Path`.
 There is no takeover rule between paths of one address.
 
-**Victim selection.** A layer-local rule of about 30 lines;
-`Server.dropCandidateLocked` in `server.go` is not touched. Count paths per
-`NetworkKey` within the scope, with the new INIT counted in its network and
-a victim already chosen for this INIT left out; take the highest count. If
-it is below 2, every network in scope holds at most one path, the new INIT
-included, and `victim` returns nil: the INIT is refused, and a network's
-only path is never evicted, not even for a dialer from another network.
-Otherwise pick one of the networks with that count at random. Pending
-scope: drop that network's oldest HALF_OPEN path, else its oldest QUEUED
-path. All scope: drop its oldest path in any state. A pick of the new
-INIT's network always has an existing path to drop, because its count is at
-least 2.
+**Capacity eviction.** Only HALF_OPEN and QUEUED paths are eligible.
+Use the same rule at `MaxPending` and `MaxPaths`. An ACCEPTED path
+counts toward the total, source and network limits but can never be
+evicted to admit another path. Source and network limits still refuse
+new paths without eviction.
+
+1. Count pending paths by `NetworkKey`, including the incoming INIT in
+   its network's count. If the highest count is below two, refuse the
+   INIT. This includes a table filled entirely by ACCEPTED paths.
+2. Choose randomly among networks tied for the highest count. Select
+   that network's oldest HALF_OPEN path, or its oldest QUEUED path if
+   it has no HALF_OPEN paths.
+3. Under the same lock as `Accept`, select and remove the pending path
+   and insert the replacement. Removing one pending path makes room
+   under both limits. Never evict two paths for one INIT. Send any
+   CLOSE packets after releasing the lock.
+
+If no eligible path can be removed, increment `PathsFull` and drop the
+INIT silently. Leave existing paths and the accept queue unchanged.
+No new handshake state or peer identity signal is needed from RFC007.
 
 **Sweep.** Runs on the 1 s ticker, at the start of INIT handling, and in
 `Accept`: close HALF_OPEN paths older than 5 s and QUEUED paths older than
@@ -534,6 +632,7 @@ loop:
     sweep(now)                       // expired QUEUED paths leave acceptQ
     lock
     if p = pop oldest from acceptQ:
+        if stale or paused direct policy: discard p; unlock; continue
         p.state = ACCEPTED; if acceptQ not empty: wake Accept
         unlock; return p
     if closing: unlock; return nil, ErrListenerClosed (wraps net.ErrClosed)
@@ -560,13 +659,16 @@ Path states:
 
 | State | Entered on | Leaves on | Counts against |
 | ----- | ---------- | --------- | -------------- |
-| HALF_OPEN | valid INIT | first valid DATA (to QUEUED); 5 s; evicted; CLOSE; Close | pending, per-source pending, all caps |
-| QUEUED | first valid DATA | `Accept` (to ACCEPTED); 10 s; evicted; CLOSE; Close | pending, per-source pending, all caps |
-| ACCEPTED | `Accept` returned it | kcp-go session closed (`Path.Close`); CLOSE from the peer; evicted at `MaxPaths` | `MaxPaths`, per-source, per-network |
+| HALF_OPEN | valid INIT | first valid DATA (to QUEUED); 5 s; evicted; policy change; CLOSE; Close | pending, per-source pending, all caps |
+| QUEUED | first valid DATA | `Accept` (to ACCEPTED); 10 s; evicted; policy change; CLOSE; Close | pending, per-source pending, all caps |
+| ACCEPTED | `Accept` marks it under the path table lock | Local close, valid path CLOSE or underlying socket failure | `MaxPaths`, per-source, per-network |
 
-An ACCEPTED path has no idle timeout; an idle kamune session must survive.
-Its end is driven by kamune (`Conn.Close`), by the peer's CLOSE, or by
-eviction at the memory backstop.
+Capacity protection starts at the transition to ACCEPTED, before the
+peer handshake. The path layer sets no idle timeout on ACCEPTED paths.
+[RFC007 admission](RFC007_handshake-v2.md#handshake-admission) still
+applies independently. The server can close a connection if its peer
+handshake is refused, fails or times out. A path close alone cannot
+signal a graceful peer close or end logical session eligibility.
 
 ### 8.3 Client (dialer)
 
@@ -586,6 +688,7 @@ INIT_SENT:
     ACCEPT with bad tag -> drop (stay)
     COOKIE -> drop
     timer -> if tries == 3 or now - cookieAt > 8 s:
+                 if broker: end this punch with path setup failure
                  new cid, send HELLO, HELLO_SENT (helloBudget counts this send)
              else resend the same INIT bytes, tries++
 any state: ctx done ->
@@ -593,6 +696,23 @@ any state: ctx done ->
     otherwise:        return fmt.Errorf("udp path handshake: %w", err)
 ESTABLISHED: start the reader (8.1) for pc; return the *Path
 ```
+
+**Broker dial.** Select broker mode explicitly for a matched dial.
+Use one CID per match. After the first accepted COOKIE retain the exact
+INIT, including its cookie and ephemeral public key. Retransmit those
+bytes only, within the three-send limit and the earlier of the punch
+and discovery deadlines. Accept a valid reply until the final wait
+expires. Never restart HELLO with a new CID under the same match.
+
+Report exhausted attempts as a path setup failure even when the
+listener's outcome is unknown. A new attempt needs a fresh broker
+match and CID. Recheck policy before retrying a reusable route. A
+spent invitation needs a new link. Plain UDP and direct P2P retain
+their existing HELLO restart behavior.
+
+For a reusable route, RFC010 §9.3 may authorize a fresh outbound
+registration inside the original discovery budget. Follow RFC011 §8.3.
+This starts a new match and CID, never a second punch on the old match.
 
 Timers: HELLO at 0, 0.5, 1.5, 3.5 and 7.5 s (500 ms doubling, no ceiling),
 so at most 5 HELLOs (6,000 bytes) go to an address that has not answered
@@ -657,10 +777,12 @@ send queue. `UDPSession.Close` flushes once and stops retransmitting.
 `kcpPath.Close` therefore waits `clamp(3 * sess.GetSRTT(), 50 ms, 1 s)`
 before `sess.Close()`, unless a read or write on the session already failed.
 kcp-go v5.6.72 does not export the send queue length on `UDPSession`, so
-SRTT is the only signal. The close frame over UDP stays best effort: if it
-is lost, the peer still gets CLOSE (sent twice) and reports `ErrConnClosed`;
-if both are lost, the peer's read deadline (5 min by default, set in
-`newConn` in `conn.go`) ends the session.
+SRTT is the only signal. Delivery of the peer close is best effort.
+If only a path CLOSE arrives, report `ErrConnClosed`. If neither close
+arrives, the client may detect the interruption through keepalives or
+I/O failures. A read timeout before any bytes arrive can be retried.
+Only a verified, in-sequence `RouteCloseTransport` signals a graceful
+peer close. Local explicit closure still ends local eligibility.
 
 ### 8.6 Dial target check
 
@@ -670,6 +792,39 @@ targets are allowed, because tests and LAN P2P use them. Refusing peer
 addresses that should not come from a broker match is the job of RFC011's
 match address filter, since only a broker match can come from an untrusted
 party.
+
+### 8.7 Address changes and reconnection
+
+**Decision.** Defer live connection migration, including port-only NAT
+rebinding. Apply the same rule on plain UDP, dedicated direct P2P and
+broker-assisted P2P.
+
+1. Both endpoints drop DATA and CLOSE from any other IP or port. Do
+   not reply, update the path address, advance replay state or detach
+   the current owner because of an unexpected source. A changed mapping
+   during setup requires a cookie for the new source IP and port.
+2. If the original connection fails, treat the interruption as a
+   transport drop. Keep pairing and any eligible logical session.
+   When retrying, obtain a reachable address through the selected
+   transport. Never learn a replacement address from a stray packet.
+3. Start a new UDP path handshake with fresh path state. Reapply
+   source filters, cookies, limits and any required
+   [direct knock](#74-direct-p2p-knock-policy). A changed direct peer
+   IP requires an updated dial target or listener filter as applicable.
+   A [broker listener](#124-broker-p2p-admission) requires a current
+   match for the new source IP. An expired match cannot admit a retry.
+4. Start a new KCP session and perform the full hybrid peer handshake
+   with the same expected identity. Never transfer KCP queues, path
+   keys, traffic keys, exporter state or counters to the new connection.
+   Apply [RFC007 session decisions](RFC007_handshake-v2.md#session-decisions)
+   before attaching it. Retain the ID only on confirmed continuation.
+
+The old path may still appear live to the other endpoint. Respect
+[RFC007 ownership](RFC007_handshake-v2.md#concurrent-reconnects).
+On busy, back off and retry if still needed. Never displace a live
+owner or create a fresh session to bypass contention. A mapping change
+alone provides no fallback permission or guarantee of delivery for
+messages in flight.
 
 ## 9. Go API
 
@@ -698,7 +853,7 @@ const (
 )
 
 type Limits struct { // zero field = default; negative = no limit (per-* only)
-    MaxPaths            int // default 4096, eviction (section 8.2)
+    MaxPaths            int // default 4096, evict pending paths only
     MaxPathsPerSource   int // default 32
     MaxPathsPerNetwork  int // default 128
     MaxPending          int // default 256, eviction (section 8.2)
@@ -857,6 +1012,29 @@ do the setup of section 8.5 and return `newConn` of that `*kcpPath`.
 (`p.RemoteUDPAddr()`). The kamune `conn` from `newConn` reports
 `RemoteAddr` and `ReturnRoutable` from that wrapped conn.
 
+**Required additions for the next protocol.** The option list above
+describes the initial configuration. Add these controls.
+
+- Dedicated direct listeners expose a local admission controller for
+  [section 7.4](#74-direct-p2p-knock-policy). Accept a change only for
+  the current revision. Support pause and atomic policy replacement on
+  the existing socket. Never return the key to callers.
+- Broker dialers must select the [single-attempt behavior](#83-client-dialer)
+  on `DialUDP` for each authenticated match. Pass the original deadline.
+  Surface exhausted INIT retries separately from peer verification failure.
+- A broker listener requires a typed admission interface in addition
+  to the boolean source filter. Provide cookie scope, conditional claim,
+  retry validation and retirement under [section 12.4][handoff].
+  Carry an immutable reference from the path through KCP to the returned
+  `Conn`. Preserve `ReturnRoutable` and every expected-peer constraint.
+  A broker path without the reference cannot enter peer verification.
+
+Keep operations bounded and local. Serialize path changes and match
+claims in one lock order. Never run application callbacks or perform
+I/O inside that transaction. Finalize Go names with the owning packages.
+
+[handoff]: #124-broker-p2p-admission
+
 A path conn satisfies the connection contract of SPEC §9.4: kcp-go still
 delivers frames reliably, in order and without duplicates, and the KCP MTU
 of 1200 only changes how a frame of up to `maxFrameSize` (65,471 bytes,
@@ -907,10 +1085,11 @@ drain a real host's bucket through a forgeable listener. Over any limit,
 names the level. `RateLimit{}` disables a level; a negative value is an
 error. Memory is about 1.3 MiB, allocated on the first `admit`.
 
-The global default is sized from RFC007's cost of one X-Wing encapsulation
-and one Ed25519 signature per ClientHello (KAM-05 measured 615 µs per server
-handshake on the current protocol): 512/s per core keeps handshake work at
-about a third of the machine.
+Use these rates as measurement baselines. The earlier cost estimate
+covered Ed25519 alone for signing. Recheck CPU, memory and queueing
+with RFC007's X-Wing exchange, both Ed25519 and ML-DSA-65 proofs and
+the larger handshake flights. Include concurrent reconnects after
+network changes.
 
 ## 10. Limits and Timeouts
 
@@ -923,19 +1102,19 @@ about a third of the machine.
 | Read buffer | 65,536 B per socket | section 8.1 |
 | Read error backoff | after 64 in a row, 5 ms doubling to 1 s | section 8.1 |
 | Cookie validity | `now-10 s <= t <= now+1 s` | server |
-| Cookie secret | one per listener, no rotation | server |
+| Cookie secret | One per plain or direct listener, one per live broker match. No rotation within a scope. | server |
 | HALF_OPEN timeout | 5 s | server |
 | QUEUED timeout | 10 s | server |
 | Handshake queue | 256 packets, drop when full | server |
 | Path inbound queue | 128 packets, drop when full | both |
-| Max paths (all states) | 4096, evict from the network with most | server |
+| Max paths (all states) | 4,096, evict only eligible pending paths under section 8.2 or refuse the INIT | server |
 | Max paths per source / per network | 32 / 128 | server |
-| Max pending (HALF_OPEN + QUEUED) | 256, evict from the network with most | server |
+| Max pending (HALF_OPEN + QUEUED) | 256, same eviction rule as the total cap | server |
 | Max pending per source | 4 | server |
 | INIT rate per source | 4/s, burst 8 | server |
 | Handshake rate: source / network / global | 8/s b16 / 32/s b64 / 512*GOMAXPROCS/s b2x | `Server` |
 | HELLO schedule | 0, 0.5, 1.5, 3.5, 7.5 s; at most 5 before a COOKIE | client |
-| INIT retransmit | 250 ms doubling to 2 s; 3 tries or cookie older than 8 s | client |
+| INIT retransmit | 250 ms doubling to 2 s. Three tries or cookie older than 8 s ends a broker attempt. On other paths restart HELLO. | client |
 | Replay window | 2048 packets | both |
 | Close linger | `clamp(3 * SRTT, 50 ms, 1 s)` | root |
 | CLOSE copies | 2 | both |
@@ -945,13 +1124,23 @@ The existing `Server` limits stay: the waiting cap of 256 with network
 eviction, 16 per source, the 10 s introduction timeout, and the accept
 backoff of 5 ms to 1 s.
 
-State an attacker can cause: a kcp-go session exists only for an ACCEPTED
-path, and a path needs a real, reachable address. Pending paths are capped
-at 256 and live at most 15 s; all paths are capped per source, per network
-and in total, and the total cap evicts from the largest network instead of
-refusing new dialers.
+Only ACCEPTED paths have KCP sessions. Bound pending paths separately
+and count all paths against source, network and total limits. When all
+slots are ACCEPTED, new paths must wait for capacity to become available.
+The server does not queue refused INITs.
 
 ## 11. Security Considerations
+
+The path guarantees below assume the classical path exchange and packet
+keys remain secure. Under [RFC006 §5.0][failure] assume loss of path
+integrity, replay protection, authenticated path close and KCP header
+privacy. Availability may degrade. RFC007 must still protect accepted
+peer records independently. The encrypted listener proof is visible to
+an active dialer before it proves its own identity, as described in
+[RFC006 §12.1](RFC006_protocol-rework.md#121-peer-information).
+
+[failure]:
+  RFC006_protocol-rework.md#50-review-every-guarantee-after-classical-failure
 
 **Off-path attacker who can forge source addresses** (the KAM-11 and KAM-05
 attacker).
@@ -978,23 +1167,17 @@ attacker).
   counts: a path conn exists only after a completed path handshake, and any
   other conn without `ReturnRoutable` is counted as forgeable.
 
-**Attacker with many real addresses** (botnet, IPv6 prefixes). Per-source
-and per-network caps bound what each address and each /24 or /48 holds. At
-`MaxPaths` the layer evicts from the network that holds the most paths, so a
-dialer from a quiet network still gets in. The handshake rate limits KEM
-work per /64, per /48 and in total; an attacker who uses up the global rate
-causes refused handshakes instead of CPU exhaustion (the residual of
-section 3).
+**Availability at capacity.** Per-source and per-network limits bound
+the share of paths a source or network can hold. Pending paths compete
+under section 8.2. Once all slots are ACCEPTED, even a dialer from a new
+network must retry later. This trade-off protects ongoing conversations
+and also protects paths awaiting peer verification. Keep handshake rate
+limits, stage limits and deadlines independent of the path table.
 
-**Attacker who aims a dialer at a victim** (a forged or replayed broker
-match, RC-05, REL-12). The dialer sends at most 5 HELLOs (6,000 bytes) to an
-address that never answers. Today's dialer (bus and daemon `HolePunch`,
-`directP2PDial`) sends a 5-byte kick burst and then returns a kcp-go
-session, on which the kamune handshake at once writes its first frame, the
-1,216-byte MLKEM768-X25519 HPKE public key (SPEC §6.1, KAM-05). kcp-go
-retransmits that segment to the unanswering address until the 30 s
-handshake timeout ends, several kilobytes in all. RFC011 authenticates
-matches, which removes the forged-match trigger.
+**Unanswered addresses.** A dial attempt sends at most five HELLOs
+(6,000 bytes) to an address that never answers. This bound also applies
+on reconnect. Start KCP and the RFC007 handshake only after path setup.
+For broker P2P, require an authenticated match under RFC011.
 
 **On-path attacker that reads traffic and sends with the peer's exact
 address.** What it can still do:
@@ -1002,23 +1185,22 @@ address.** What it can still do:
 - Drop, delay or reorder packets (DoS, as with TCP).
 - Race the dialer's path setup: read the COOKIE and send its own INIT with
   the same `cid` first. The server drops the real INIT (`cid` matches,
-  `c_eph` differs); the dialer restarts with a new `cid` after 3 tries. DoS
-  only; the attacker's path carries only its own kamune handshake.
+  `c_eph` differs). After three tries broker dials need another match.
+  Other dials restart with a fresh `cid`. Only availability is affected.
 - Act as a path-layer MITM from the start (separate path handshakes with
   each end). It can read and alter KCP headers and drop or reorder kamune
   frames, which stay authenticated and encrypted end to end. DoS only.
-- Replay a HELLO from its own address to get past a knock key. It gains a
-  COOKIE for its own address, nothing more.
+- A previously valid HELLO may still pass the knock check. Keep all
+  source, cookie, INIT and peer authentication checks independent.
 
 What it can no longer do: inject or reset KCP on a path it did not set up,
 replay DATA or CLOSE (window), or end a path it did not set up.
 
-**Not covered.** NAT rebinding: a path is bound to one address and port; a
-dialer whose mapping changes loses the path and resumes the kamune session
-on a new one. HELLO and INIT are fixed-size and easy to fingerprint; stealth
-is not a goal of the direct UDP transport. A server restart is learned only
-by the peer's read deadline or its next write timing out (no stateless
-reset, section 15).
+**Address changes and restarts.** Follow
+[section 8.7](#87-address-changes-and-reconnection)
+when a NAT mapping changes or a server restart loses path state. The
+peer may need time to detect the interruption. HELLO and INIT remain
+recognizable by their fixed sizes. Direct UDP offers no stealth guarantee.
 
 **Scope of the path keys.** See section 7.2: classical, no confidentiality
 claim, and no other layer may rely on them.
@@ -1039,6 +1221,14 @@ daemon until 4b. Broker P2P keeps working, because both of its ends are
 still raw kcp-go. Its sessions are wrapped by `NewConn`, so they count
 as forgeable.
 
+**Required follow-up for both clients.** Implement
+[section 7.4](#74-direct-p2p-knock-policy) on dedicated direct paths.
+For a confirmed pair, pass `UDPWithKnockKey` to both `ListenUDP` and
+`DialUDP`, including when rebuilding a path after a drop. Resolve the
+current pairing generation on each attempt. Transition a live listener
+under section 7.4 on first pairing or replacement. Keep its source
+filter. Never reuse the unkeyed first-contact configuration for retries.
+
 ### 12.1 bus (`cmd/bus`)
 
 - `directp2p.go` (landed in 4a). `newDirectP2PListener` serves
@@ -1049,9 +1239,9 @@ as forgeable.
   ```
 
   `isPeerIP` admits the peer's unmapped IP on any port. The dialer binds
-  port 0, so its source port is never known in advance. There is no knock
-  key yet: RFC010's `PunchKey` does not exist, so `UDPWithKnockKey` is
-  left out until that commit. The kick loop (`kickFor`) stays; it writes
+  port 0, so its source port is never known in advance. The example
+  shows the current unkeyed configuration. Paired paths require the
+  additional option above. The kick loop (`kickFor`) stays and writes
   1-byte `0x00` kicks with `conn.WriteTo`. `Accept` returns the path
   listener's `kamune.Conn`. `Close` stops the kicks and closes the path
   listener, not the socket. The path layer closes the socket with the
@@ -1077,8 +1267,8 @@ as forgeable.
   closes the endpoint's `PacketConn` and with it the endpoint once the
   last path ends. No knock key here: one listener socket serves every
   contact registered on it, and `UDPWithKnockKey` takes one key per
-  listener. Whether the listener keeps a source filter fed from RFC011's
-  `Match.Peer` is open question 1 (section 20).
+  listener. Pass the [broker source filter](#124-broker-p2p-admission)
+  to `kamune.ListenUDP`.
 - `broker.go` `HolePunch` (waiting for 4b). Today it takes no timeout and
   returns at once. It becomes a call that returns `(kamune.Conn, error)`
   from `kamune.DialUDP(ctx, ep.PacketConn(), peer, ...)` and takes a
@@ -1113,7 +1303,7 @@ as forgeable.
   `newDirectP2PListener` already filtered by the peer's IP, through
   `punchFilter.direct`. 4a kept that filter and moved it into the path
   layer (`UDPWithSourceFilter(isPeerIP)`). It did not gain a filter it
-  lacked. `natKickLoop` stays. The knock key is left out until RFC010.
+  lacked. `natKickLoop` stays. Add the paired option as in Bus.
   `directP2PDial` takes a context and calls `kamune.DialUDP` under
   `directP2PDialTimeout` (10 s). Every error it returns wraps
   `ErrHolePunchFailed`. `Close` stops the kicks and closes the path
@@ -1121,10 +1311,9 @@ as forgeable.
   last accepted path, and `stopServer` closes the sessions itself.
 - `punchFilter` (landed in 4a). It lost its `direct` field. Only the
   broker P2P listener uses it now.
-- `p2plistener.go` (waiting for 4b). As the bus.
-  `kcp.ServeConn(nil, 0, 0, &punchConn{...})` becomes
-  `kamune.ListenUDP(ep.PacketConn())`; `punchConn` goes (RFC011 removes
-  its broker half, this RFC its KCP half). Close order as the bus.
+- `p2plistener.go` (waiting for 4b). Replace the raw KCP listener and
+  `punchFilter` with `kamune.ListenUDP` on `ep.PacketConn()`. Use the same
+  [broker source filter](#124-broker-p2p-admission) and close order as Bus.
 - `broker.go` `HolePunch` (waiting for 4b). It already honours its
   timeout; the timeout will bound `DialUDP`, and
   `DefaultHolePunchTimeout` rises from 5 s to 10 s. It stays at 5 s until
@@ -1158,37 +1347,100 @@ TUI: no change (TCP and relay only). Relay: no change; RFC011 keeps the
 first byte of every broker datagram at `0x10` or above (`"KBRK"` already
 is).
 
+### 12.4 Broker P2P admission
+
+**Decision.** Require a recent authenticated broker match to open a
+path on a broker-assisted listener. Apply this rule in both Bus and the
+daemon when they adopt RFC011's shared socket. Plain UDP and direct
+P2P retain their own admission policies.
+
+1. Keep a bounded set of matches per listener. Install an entry only
+   after RFC011 authenticates the notification, validates `Match.Peer`
+   and associates it with a local registration. Expire entries
+   automatically. A new match gets a separate lifetime. Follow the
+   [RFC011 ownership rules][lifetime] for retirement and supersession.
+2. Pass `UDPWithSourceFilter` to `ListenUDP`. On every HELLO and INIT,
+   including retries, require at least one live admission entry for the
+   normalized source IP. Allow any source port at this check. Silently
+   drop an unmatched packet. A COOKIE alone cannot authorize an INIT
+   once the match expires.
+3. Keep the cookie bound to the actual source IP and port. Apply all
+   path limits and bind each admitted path to its validated address
+   and port. A change of port during setup requires a new cookie.
+4. Process DATA and CLOSE using the existing path checks alone. Match
+   expiry or removal never tears down a path or changes its deadlines.
+   An open path cannot authorize another path from the same address.
+
+**Match capacity.** Use the provisional window and IP limit in
+[section 16](#16-proposed-defaults). Remove expired matches first.
+If a new IP still needs a slot, remove the oldest remaining match
+by local receipt time. Repeat only until a slot is free. A shared IP
+occupies one slot while any of its matches remain. Ordinary packets
+never refresh a match or affect removal order. Removing a match has
+no effect on existing paths.
+
+A match only permits path setup. Keep the expected identity and expiry
+of each match independent, including when contacts share an IP. If an
+attempt cannot be associated with the required identity constraints,
+stop it. Never remove a pin requirement because another match has no
+pin. RFC011 owns the bounded match table and registration association
+with RFC010. Preserve these rules across both clients.
+
+**Cookie scope.** For HELLO select the unique available entry only if
+it is the sole live entry for that IP. For INIT select the original
+claim for an existing source and CID, otherwise the sole live entry,
+which must be available. Look up this candidate without mutation.
+Check the cookie under that entry's secret only. Recheck the same entry
+after validation and at claim or resend. Never try another match on
+failure. Even a first INIT delayed until after rematching carries the
+old cookie and cannot claim the successor. No extra packet field or
+per-HELLO record is required.
+
+**Local handoff.** The boolean IP check is only the initial filter.
+For a new broker INIT after cookie validation require exactly one live
+entry for the normalized IP and require it to be available. Never select
+by port. Capture the immutable registration instance, match ID, role and
+identity constraints. Atomically claim the same entry at path insertion.
+A retransmission requires the original live claim, source, CID and
+client ephemeral key for that HALF_OPEN path. Never claim again for a
+retry. A new path needs another match. Other listeners need no claim.
+
+[lifetime]: RFC011_broker-v2.md#112-listener-admission-and-shared-addresses
+
+Preserve this local reference through Accept, KCP and the expected-peer
+check. Do not repeat the IP lookup at Accept or attach a replacement
+match. Expiry after admission cannot strip a pin. Recheck current trust
+and generation separately before peer acceptance. Follow
+[RFC011](RFC011_broker-v2.md#112-listener-admission-and-shared-addresses).
+Keep this handoff outside the UDP wire format.
+
+Require the full
+[RFC007 handshake](RFC007_handshake-v2.md#connection-establishment)
+on every connection, including reconnects. Follow
+[RFC006 §5.4](RFC006_protocol-rework.md#54-udp-and-broker-setup) for
+transport failure and peer close semantics.
+
 ## 13. Interfaces With Other RFCs
 
-- **RFC007 (handshake):**
-  - This RFC owns the handshake rate limit (`ServeWithHandshakeRate`, in
-    `admit`). RFC007 adds no limiter of its own and keeps `admit` ahead of
-    the first KEM operation. KAM-05 is listed under this RFC only. RFC007
-    has landed: it kept `admit`, split `introduced` into `helloReceived` and
-    `authenticated`, and added no limiter, which matches. Group 3 adds the
-    rate check at the top of the switched `admit`.
-  - RFC007's rule "a forgeable conn is counted on entering the
-    authenticated stage (frame 0x04, InitiatorAuth, verified)" applies only
-    to conns without `ReturnRoutable`; path conns are not forgeable and
-    count at accept. `forgeable` keeps its name and meaning; only its
-    computation changes (section 9.4).
-  - RFC007 uses the path keys for nothing (section 7.2). No channel binding
-    is asked of RFC007.
-  - RFC007 gives the frame sizes the path carries (ClientHello 1282 B,
-    ServerHello 1154 B plus ResponderAuth 214 B) and the per-ClientHello
-    cost used to size the global rate (one X-Wing encapsulation, one
-    Ed25519 signature).
-- **RFC010 (tokens):** a per-pair 32-byte punch key that both P2P peers
-  hold: `PairKey.PunchKey() [32]byte` (purpose `p2p-punch`, zero `svc`,
-  `dir = 0x00`; no epochs). This RFC uses it as `k_knock` on direct P2P only
-  (`directp2p.go`), where listener and dialer serve one known peer. Broker
-  P2P listeners serve many contacts on one socket and run without a knock
-  key. If RFC010 does not ship the key, the knock key is not wired in the
-  clients; the layer and its tests do not depend on RFC010. RFC010's
-  `ExpectPeer` wrappers stay around the conns that `ListenUDP` and
-  `DialUDP` return.
+- **RFC007 peer connections.** Apply the handshake rate limit at
+  `admit` before peer key establishment on every attempt. Count
+  return-routable paths at accept under section 9.4. Keep
+  [RFC007 admission](RFC007_handshake-v2.md#handshake-admission)
+  independent of path state. Path keys and address validation grant
+  no peer identity or continuation rights.
+  - KCP carries the [peer frames](RFC007_handshake-v2.md#wire-layout)
+    over the established path. Test the fixed 6,619-byte second
+    flight and 13,759-byte total handshake without changing the UDP
+    payload ceiling.
+  - On interruption, use [section 8.7](#87-address-changes-and-reconnection)
+    and RFC007's fresh handshake, ownership and continuation rules.
+- **RFC010 pairing.** RFC010 owns the `p2p-punch` derivation and vectors
+  for the confirmed, exporter-derived pairing secret. Both clients
+  require this dependency for paired direct P2P. Keep expected-peer checks
+  on the connections returned by `ListenUDP` and `DialUDP`.
 - **RFC011 (broker):**
-  - Every broker v2 datagram starts with a byte `>= 0x10` (`"KBRK"`);
+  - Broker v3 uses `4b 42 52 4b 03 type` (hex) before its own fields.
+    Consume broker packets under RFC011 §10.3 before path dispatch.
     `0x00` is reserved for NAT kicks and `0x01`-`0x0F` for this layer.
     Written into SPEC §9.2 and RELAY.md.
   - Clients use RFC011's `Client.NewEndpoint(conn)` on every broker punch
@@ -1200,10 +1452,15 @@ is).
     `ReadFrom`; read the socket with a buffer of at least 65,536 bytes and
     treat other read errors as transient (the rule of section 8.1); and
     close the socket on `Close`.
+  - Use a separate socket, endpoint and channel for each concurrent
+    outbound dial from registration onward. A listener may share its
+    channel across listener registrations. Never pass one packet queue
+    to two dialers or to a listener and a dialer. See RFC011 §10.1.
   - RFC011 delivers an authenticated `Match{Peer, Self}` to listener and
     dialer, and drops a MATCHED whose `Peer` fails its match address filter.
-    The listener may kick `Match.Peer` with a 1-byte `0x00` through
-    `PacketConn().WriteTo`.
+    Apply section 12.4 to HELLO and INIT. After installing admission,
+    the listener sends one 1-byte `0x00` kick to `Match.Peer` through
+    `PacketConn().WriteTo` on first accepted delivery only.
   - Neither RFC011's endpoint nor the broker replies to a packet it did not
     expect.
 - **RFC009 (relay leg):** none. The relay leg is TCP or WebSocket and relay
@@ -1228,6 +1485,14 @@ seconds are named below.
 
 ### 14.1 `internal/udppath` unit tests
 
+- Replay the [path vectors](testdata/v3/components.json). For
+  `path.cookie` compare all 28 COOKIE bytes using the normalized source
+  and issue time. For `path.reserved` append the CID and indicated zero
+  bytes to the header. Drop the 1,200-byte HELLO without replying.
+- Force an initial server ID collision. Select the free ID before
+  constructing ACCEPT. Check the same ID in the path context, response
+  and routing table.
+
 - Cookie (table): valid at t and t+10 s; invalid at t+12 s and t-2 s; other
   IP; other port; other `cid`; one MAC bit flipped; IPv4 and IPv4-mapped
   IPv6 give the same result; a new `Server` rejects the old server's cookie.
@@ -1248,14 +1513,19 @@ seconds are named below.
   token used; the same `cid` with another `c_eph` is dropped; all-zero and
   small-order `c_eph` are dropped, no path; `Allow` false gives no COOKIE
   and no ACCEPT.
-- Admission (fake clock): the 5th pending INIT from one /32 is dropped; the
-  9th INIT in one second is dropped; the 33rd path from one source is
-  dropped; the 129th from one /24 is dropped; pending full evicts from the
-  network holding the most, a HALF_OPEN path before a QUEUED one, never from
-  a network with one path; reaching `MaxPaths` evicts the oldest path of
-  the largest network, ACCEPTED included; an INIT refused by a cap leaves
-  the client's existing paths alone; HALF_OPEN expires at 5 s, QUEUED at
-  10 s, and `Accept` never returns an expired path.
+- With a fake clock, check refusal of the fifth pending INIT from one
+  source, the ninth immediate INIT, the 33rd path from one source and
+  the 129th from one /24. Check HALF_OPEN expiry at 5 s and QUEUED
+  expiry at 10 s. `Accept` never returns an expired path.
+- Fill `MaxPending`, `MaxPaths` and both together. Count only pending
+  paths plus the incoming INIT when selecting a network. Check oldest
+  HALF_OPEN before oldest QUEUED within that network. At most one path
+  leaves per admission. Preserve ACCEPTED paths even when they are the
+  oldest or belong to the largest network.
+- With no eligible pending path, check that refusal increments
+  `PathsFull` without changing `Evicted` or sending ACCEPT or CLOSE.
+  Race `Accept` against replacement of a QUEUED path. An evicted path
+  cannot be returned and a returned path cannot be evicted.
 - Two paths from one address: both carry DATA; DATA for one never reaches
   the other; an old session cannot write on a new path; closing one leaves
   the other working.
@@ -1276,8 +1546,9 @@ seconds are named below.
   resumes. `net.ErrClosed` from the socket closes every path. A 1501-byte
   and a 65,000-byte datagram are dropped as `Malformed` and an established
   path keeps working.
-- Client: COOKIE ignored in INIT_SENT; ACCEPT with a bad tag ignored; after
-  3 unanswered INITs a new HELLO with a new `cid` (real time, about 1.75 s);
+- Plain and direct client: COOKIE ignored in INIT_SENT, bad ACCEPT
+  ignored. After 3 unanswered INITs send a new HELLO with a new `cid`
+  (real time, about 1.75 s).
   ctx deadline gives `errors.Is(err, ErrUDPHandshakeTimeout)` (root) and
   `context.DeadlineExceeded`; ctx cancel gives `context.Canceled` and not
   `ErrUDPHandshakeTimeout`; `ErrBadAddr` for `0.0.0.0:1`, `224.0.0.1:1` and
@@ -1320,18 +1591,12 @@ seconds are named below.
   cookies from forged addresses in 1,000 /24s while a real dialer connects;
   the dialer succeeds, no path exists besides the dialer's, and the
   `Server`'s waiting list never held a forged source.
-- Exhaustion from many sources. The property is 64 sources in 64 /24s,
-  each holding 32 ACCEPTED paths whose kamune handshakes wait in the
-  verifier (2,048 paths, with `MaxPaths` lowered to 2,048); a dialer
-  from another network still connects, and one attacker path is evicted.
-  `TestUDPExhaustionFromManySources` scales that down by 8: 8 sources in
-  8 /24s hold 32 paths each, 256 in all, with `MaxPaths` set to 256.
-  2,048 accepted kamune sessions would take gigabytes under the race
-  detector. The test is skipped under `-short`. It asserts that all 256
-  attacker handshakes enter the verifier while `Evicted` is still 0,
-  that a dialer from another network (`10.0.8.1`) then connects and both
-  sides exchange a message, that `Evicted` grows by 1, that one attacker
-  dial fails with `ErrConnClosed`, and that the other 255 stay blocked.
+- Revise `TestUDPExhaustionFromManySources`. Fill a small `MaxPaths`
+  with ACCEPTED paths across several networks. Include a live chat
+  and a handshake waiting for verification. A new dial from another
+  network must leave both intact. Check that chat still works and
+  `Evicted` stays unchanged. Let the pending handshake time out and
+  verify that a subsequent dial can use the freed slot.
 - Per-source accounting: a path conn counts against
   `ServeWithMaxPendingPerSource` at accept; a conn without `ReturnRoutable`
   (`newUDPSourceConn`, now a conn type without the method) counts at the
@@ -1376,29 +1641,27 @@ DATA datagram once more from the path address. An attacker goroutine on
 its own socket sends HELLOs, garbage, raw KCP headers, oversize datagrams
 and copies of captured DATA to the server port. Steps, in order:
 
-1. Cold handshake with a verifier. The dialer's transport is not resumed.
-   The server's verifier saw `Role == RoleResponder` and `Resumed ==
-   false`. The dialer's own verifier call has `Resumed` false.
-2. 100 messages each way.
-3. Ping, then pong.
-4. `CloseAbort` on both sides of the cold session. `Transport.Close`
-   deletes the dialer's resumption row, and the server's receipt of
-   `RouteCloseTransport` deletes its row too, so a resume after that
-   close cannot succeed. `CloseAbort` keeps both rows.
-5. Resume with `DialWithResume` over a new path. The dialer's transport
-   reports the same session id and `Resumed` true. The resume is observed
-   through the server's verifier, whose `VerifyRequest` has `Role ==
-   RoleResponder` and `Resumed == true`. The dialer's own verifier call
-   has `Resumed` false. One message each way after that.
-6. Graceful `Transport.Close` on the resumed session. On lossless
-   loopback the server's `Receive` returns `ErrPeerDisconnected`.
+1. Establish a new session for a confirmed pair. Run both verifiers.
+   Exchange 100 messages each way, then ping and pong.
+2. Change only the forwarder's source port. Repeat the test with a
+   different IP. Check both directions. DATA and CLOSE from the new
+   address cannot alter the old path or its replay window. The original
+   address still works until the path drops.
+3. Interrupt the original path without a logical close. Check that a
+   reconnect while the remote owner is still attached returns busy.
+   Verify that no extra session or history is created.
+4. After detachment, establish a new path and KCP session. Verify both
+   peers again and continue the eligible ID. Check fresh keys, counters
+   starting at one and empty capability state. Delayed old packets
+   cannot affect the new connection. Exchange a message each way.
+5. On lossless loopback, send a valid peer close. Require
+   `ErrPeerDisconnected` and verify that the closed ID cannot continue.
 
-Every step passes. Each attacker reply is at most `udppath.CookieSize`,
-the attacker got at least one reply, and it received no more datagrams
-than it sent. `Stats.Replay`, `Stats.NoPath`, `Stats.Malformed` and
-`Stats.Foreign` all grew. The handler saw two sessions. Each remote
-address is one the forwarder used for a path, and neither is the
-attacker's address. The handler got no further session.
+Require at least one reply to the extra socket, at most one reply per
+datagram and at most `udppath.CookieSize` bytes per reply. Check that
+`Stats.Replay`, `Stats.NoPath`, `Stats.Malformed` and `Stats.Foreign`
+increase. The handler must receive exactly two connections for one ID,
+both from addresses used by the forwarder.
 
 RFC011's broker end-to-end test gains a `DialUDP` variant on
 `ep.PacketConn()`, and RFC006's cross-RFC run uses `ListenUDP` and
@@ -1406,9 +1669,25 @@ RFC011's broker end-to-end test gains a `DialUDP` variant on
 
 ### 14.5 Client tests
 
-Group 4a added or rewrote the tests below. None of them sets a knock
-key. That case, a dialer with another key getting no COOKIE, waits for
-RFC010's `PunchKey`.
+Add the following paired direct P2P cases to both clients with RFC010.
+
+- Complete explicit first contact without a key. Confirm pairing and
+  require the knock on the next path. Repeat after a drop and after
+  logical session expiry. Check both packet types and retransmissions.
+- Pair while exchanging data. Keep the accepted chat alive and admit
+  another keyed path on the same port. Delay an old INIT and queued
+  handoff across the switch. Test stale revisions, a failed key install,
+  suspension, resumption after explicit approval and a new generation.
+- Close a listener with an accepted path. Inject a transient read error,
+  deliver data, then close the socket. Only socket shutdown halts reads.
+- Reject missing, incorrect and previous-generation knocks. Check that
+  neither side switches to unkeyed operation after a timeout. Reject a
+  mismatched peer identity even when the knock succeeds.
+- Revoke or replace the pairing during setup. Check cancellation, old
+  listener shutdown and use of a new key after explicit re-pairing.
+  Verify public UDP and shared broker listeners remain unkeyed.
+
+Keep the existing group 4a tests for unkeyed operation.
 
 - bus `TestConnectToServerUDP` dials a plain UDP server and gets one
   session. `TestCancelConnectUDP` cancels a connect to a UDP server that
@@ -1429,6 +1708,35 @@ RFC010's `PunchKey`.
 
 Waiting for 4b (broker P2P):
 
+- In both clients, verify that missing, unauthenticated and expired
+  matches admit no new paths. Check expiry between HELLO and INIT,
+  including an INIT retry. Traffic cannot extend the match window.
+- Admit a matched IP from a different port than the broker reported.
+  A port change invalidates the old cookie. After INIT exhaustion
+  require a new match and cookie, even for a port-only change.
+- Expire the match during an established conversation. Exchange data
+  in both directions and process path CLOSE normally. Verify that a
+  second path requires a current match even while the first is active.
+- Fill the match table and add a new IP. Remove expired entries before
+  the oldest live match. Verify that another match for an existing IP
+  needs no new IP slot and that removal leaves established paths intact.
+  Use independent routes A1 and A2 on one IP. With two IP slots,
+  insert A1, B1, A2, C1 in receipt order. Reject ambiguous INIT before
+  C1 arrives. Remove A1 then B1, retaining A2 and C1. Check independent
+  deadlines. Replace a match between INIT and Accept and verify that
+  the path retains its original constraints. Deliver duplicate
+  notifications and check only one listener kick per admitted match.
+- On a broker dial lose every INIT, every ACCEPT, then only the last
+  expected ACCEPT. Check bounded identical retransmissions, no second
+  CID and a path failure on exhaustion. Deliver a valid reply during
+  the final wait. Delay the first INIT for M1 until after M2 replaces
+  it on the same IP and port. Only M2's own cookie can claim M2.
+- Rematch the same route during the old admission window. Change the
+  match during key preparation, before a duplicate INIT and after
+  queueing. Retry a removed path's INIT during cookie validity.
+  Check the retired INIT bound and expiration. Never move a claim to
+  the new match. Test refusal at a cap without consuming a match.
+  Require a single path per admission.
 - bus and daemon `HolePunch` to a port with no listener, timeout 500 ms:
   returns `ErrHolePunchFailed` in under 1 s.
 - bus `p2plistener_test.go`: with RFC011's endpoint on the punch socket, a
@@ -1460,16 +1768,15 @@ bus:
   rewritten to dial with `kamune.DialUDP`.
 - `newP2PListenerNoBroker` (`p2plistener_test.go`): starts kcp-go through
   `serve`; rewritten.
-- `punchfilter_test.go`: goes with `punchFilter`; a matched-peer filter
-  test follows open question 1.
+- Move the matched-peer cases in `punchfilter_test.go` to the broker
+  admission tests in section 14.5 when removing `punchFilter`.
 
 daemon:
 
 - `TestHolePunchSendsKickBurst` and `TestHolePunchFailsWithoutKick`
   (`broker_test.go`): rewritten for `HolePunch` over `DialUDP`.
-- `TestP2PListenerHandlesPeerMatched` (`p2plistener_test.go`): accepts with
-  `l.kcp.AcceptKCP`; rewritten. `TestP2PListenerPeerExpires` follows open
-  question 1.
+- Rewrite `TestP2PListenerHandlesPeerMatched` for the path listener.
+  Cover expiry and removal of matched entries under section 14.5.
 
 ### 14.7 Verification outside the test suite
 
@@ -1490,10 +1797,11 @@ removes the Windows trigger.
 | Several paths from one address | Allowed, with no takeover rule. DATA is routed by `rid`, and each kcp-go session holds its own `*Path`, so kcp-go never keys anything by address. |
 | Path-layer confidentiality | None claimed; path keys are classical and no layer may rely on them (section 7.2). |
 | ML-KEM in the path handshake | No (section 7.2). |
-| Channel binding to RFC007 | Deferred. A path-layer MITM gains only DoS with or without it, since kamune frames are authenticated end to end; a binding changes which step fails, not what the attacker can do. RFC007 takes no transport input into its transcript, and making it depend on the transport type adds a cross-RFC dependency for no property. The `"binding"` label is reserved, so `ExpandLabel(prk, "binding", 32)` can be added later without a wire change. |
-| Stateless reset (RFC 9000 10.3) | Deferred. CLOSE covers every case where the sender still holds the path keys. A stateless reset would cover a server restart only with a reset key persisted on disk, and it adds an unauthenticated server reply to unverified DATA that needs its own rate limit. The read deadline and kamune resumption cover restarts. |
+| Channel binding to RFC007 | Deferred. Follow section 11 for the limits of path protection and listener disclosure. RFC007 takes no transport input into its transcript, and making it depend on the transport type adds a cross-RFC dependency for no property. The `"binding"` label is reserved, so `ExpandLabel(prk, "binding", 32)` can be added later without a wire change. |
+| Stateless reset | Deferred. Use normal failure detection and reconnect under section 8.7 after a restart. |
 | FEC | Stays off. No finding requires it; the layer sits below kcp-go, so FEC can be added later per session without changing this wire format. |
-| Connection migration, version negotiation packet | None. |
+| NAT rebinding and connection migration | Defer live migration, including port-only changes. Use a new UDP path, KCP session and full RFC007 handshake. Continue an eligible logical session only by mutual agreement. |
+| Path version negotiation | No negotiation packet. Keep the path version independent of the peer handshake version. |
 | Cookie secret rotation | None (section 7.1). |
 | HELLO flood handling | A separate handshake worker behind a 256-packet queue that drops when full. A global COOKIE budget was rejected: it would be a global lockout (20,000 1200-byte HELLOs a second, 24 MB/s from forged sources, would deny COOKIEs to every real dialer), while the queue drops under the same load with no tuned number. |
 | Global INIT budget | None. X25519 work runs on one goroutine and never delays DATA, so a global budget would only add a lockout reachable by about 250 real addresses at 4 INIT/s each. |
@@ -1502,42 +1810,63 @@ removes the Windows trigger.
 | Owner of the handshake rate limit | This RFC; RFC007 adds none. |
 | HELLO budget | 5 HELLOs at 0, 0.5, 1.5, 3.5 and 7.5 s (6,000 bytes). Four HELLOs on a 250 ms schedule would end at 1.75 s, and a punch whose listener-side kick lands later (the direct-P2P listener kicks every 2 s for 10 s) would fail. |
 | Dial target check | Refuses unspecified, multicast, broadcast and port 0; allows loopback and link-local (section 8.6). |
-| Direct-P2P source filter | Peer IP, any port: the direct-P2P dialer binds port 0, so an exact-port filter would reject every dial. The knock MAC covers the CGNAT-neighbour case. |
+| Direct-P2P source filter | Keep the peer IP filter on any source port, including for paired contacts. |
+| Direct-P2P knock key | Mandatory for confirmed pairs on every dedicated path. Explicit first contact is unkeyed. Never fall back automatically (section 7.4). |
+| Broker P2P source filter | Require a recent authenticated match by IP on HELLO and INIT. Established paths continue independently of the match window (section 12.4). |
 | Knock key on broker P2P listeners | None: one socket serves many contacts, and the key is per listener. |
 | Raw kcp-go inside kamune | `NewConn` stays exported (the TUI's relay entry point, and it takes any `net.Conn`). With `ReturnRoutable`, a raw kcp-go conn wrapped by `NewConn` is forgeable and counted late, so the spoofing gap stays closed without removing the API. bus and daemon stop importing kcp-go directly. |
-| Victim rule | Layer-local; `Server.dropCandidateLocked` is not touched and no shared waitlist type is added to `internal/admit`. |
+| Capacity eviction | Only HALF_OPEN and QUEUED paths are eligible. Protect every ACCEPTED path immediately. Refuse new paths if no eligible pending path can make room. No peer handshake callback is required. |
 | Broker datagrams on a shared socket | RFC011's Endpoint (`Client.NewEndpoint(conn)`) demultiplexes in front of the path layer: it consumes broker datagrams and hands the layer a plain `net.PacketConn` (`Endpoint.PacketConn()`, requirements in section 13). The layer drops every datagram outside its first-byte range and has no hook for broker traffic. Rejected: a foreign-packet handler in the layer (`UDPWithForeignHandler`) feeding a socket-free broker API (`HandlePacket(pkt, from) (Event, error)`). The Endpoint needs no hook API in this layer, keeps RFC011's source and authentication checks inside RFC011, and gives one integration for listeners and dialers. |
 | `Stats` | Snapshot for tests and debugging; no periodic log. |
 
 ## 16. Proposed Defaults
 
-These are the values this RFC proposes; they await maintainer confirmation.
+Adopt these provisional defaults for Bus and the daemon. Validate
+them under load before finalizing the release values. The path
+wire format already fixes the 1,200-byte KCP packet ceiling and the
+1,232-byte maximum DATA datagram. Retain both on every new path.
 
-| Setting | Proposed default | Notes |
+| Setting | Provisional default | Notes |
 | ------- | ---------------- | ----- |
-| Paths per source / per network | 32 / 128 | TCP has no live-session cap per source; the server's 16 per source caps only connections in the handshake (`defaultMaxPendingPerSource`). Applying 16 to live UDP sessions would cap a NAT'd office or CGNAT address at 16 chats with one server. 32/128 keeps the fairness property, because eviction at `MaxPaths` protects quiet networks (the exhaustion test of section 14.3 holds with these values). Servers with many users behind one NAT raise them with `UDPWithPathLimits`, which SPEC §10.1 documents. |
-| Pending paths per source, INIT rate per source | 4; 4/s, burst 8 | |
+| Broker match window and capacity | 60 s, 64 matched IPs per listener | Starting values from the existing clients. The window is independent of invitation lifetime and path deadlines. |
+| Total and pending paths | 4,096 total, 256 pending | Recheck admission latency and memory with the eviction policy in section 8.2. |
+| Paths per source / per network | 32 / 128 | These limits cover pending and ACCEPTED paths. Operators can adjust them with `UDPWithPathLimits` for networks where many users share an address. |
+| Pending paths per source, INIT rate per source | 4 pending, 4/s, burst 8 | Independent of the peer handshake limit. |
+| Pending path deadlines | 5 s HALF_OPEN, 10 s QUEUED | See section 8.2. |
+| Unanswered HELLOs | At most 5 per dial to a silent address | Keep the retransmission schedule in section 8.3. |
 | Handshake rate per source / per network | 8/s burst 16 / 32/s burst 64 | Raised or disabled with `ServeWithHandshakeRate`. |
-| Global handshake rate | On, `512 * GOMAXPROCS`/s, burst twice that | Sized in section 9.4. Operators who want it off pass `RateLimit{}` for the global level. |
-| KCP MTU | 1200 | Fits every IPv6 path (DATA at most 1232 bytes). kcp-go's 1400 would send fewer packets but may fragment. |
-| Hole-punch dial timeout | 10 s, proposed `DefaultHolePunchTimeout` for broker P2P (4b) | Direct P2P already uses `directP2PDialTimeout` (10 s) in both clients. The daemon's `DefaultHolePunchTimeout` stays at 5 s until 4b. Covers the direct-P2P listener's 10 s kick window. |
+| Global handshake rate | On, `512 * GOMAXPROCS`/s, burst twice that | Benchmark under section 9.4. Operators can disable the global level with `RateLimit{}`. |
+| Hole-punch dial timeout | 10 s for direct and broker P2P | Direct P2P already uses 10 s in both clients. Apply the same budget to broker P2P in group 4b, after matching and before the peer handshake. |
 
 ## 17. Compatibility
 
-Wire-incompatible hard cut. The UDP datagram format changes completely: a
-KCP packet from today's code starts with a little-endian `conv`, whose first
-byte the path layer reads as a type and drops unless it is `0x01` to `0x0F`
-with a valid header, and today's kcp-go listener parses path-layer packets
-as KCP segments. There is no version negotiation and no fallback.
-`ServeWithUDP(opts ...ConnOption)` becomes `ServeWithUDP(opts ...UDPOption)`
-and `DialWithUDP` likewise; callers that pass no options compile unchanged.
-Code that wraps raw kcp-go in `NewConn` still compiles and runs against
-peers that do the same, but its conns are counted as forgeable. Before v1.0
-kamune makes no backward-compatibility promise, and pre-1.0 version checks
-already reject minor-version differences, so the cut is consistent with the
-existing version policy (RFC006).
+Carry peer version `0x03` over the existing UDP path version `0x01`.
+The path layout and domains stay unchanged. Keep the exact label
+expansions in section 7, independent of the RFC006 §6.2 registry.
+The peer version alone fixes the RFC007 cipher suite. No path field
+selects it.
+Never fall back to raw KCP or a legacy peer handshake on a failed dial
+or reconnect. A valid path cannot authorize peer protocol v2. Follow
+[RFC007](RFC007_handshake-v2.md#optional-application-version) for
+optional software version disclosure. Software release differences
+do not determine path or peer protocol compatibility.
 
 ## 18. Implementation Plan
+
+**Baseline.** References below to a landed RFC007 switch describe the
+existing version `0x02` only. The hybrid identity revision remains draft.
+For pending work follow the
+[RFC006 gates](RFC006_protocol-rework.md#101-review-gates).
+Validate path vectors and measure admission limits with the updated
+implementation before client integration. Group 4b gates broker P2P
+integration only. Direct sessions can install RFC010 reconnect roots
+as soon as their RFC007 attachment transaction is implemented.
+
+**Pending change to group 2.** Apply the pending-path selection rule
+at both caps in `internal/udppath/server.go` and `victim.go`. Update
+the limit comments, path tests and the root capacity test in sections
+14.1 and 14.3. The existing implementation still selects from all path
+states at the total cap. This change requires no wire or API changes.
 
 Commits follow AGENTS.md (`kamune:`, `bus:`, `daemon:`, `docs:`), each
 small, in the order below. Groups 1 and 2 have landed, after RFC007's
@@ -1559,7 +1888,9 @@ whole rework (RFC006).
 | 2. Path layer | root (`internal/udppath`) | `kamune: add udp path handshake with return-routability cookies`; `kamune: seal udp path packets with a replay window and close`; `kamune: add udp path server with caps, eviction and accept` (each with its unit tests) | group 1; landed (5c8c678, 98fd341, 7049afa) |
 | 3. Root integration | root | `Makefile: fuzz the handshake v2 frame parsers`; `kamune: fuzz udp path input`; `kamune: run udp listeners and dialers over the path layer` (`ListenUDP`, `DialUDP`, the new `ServeWithUDP` and `DialWithUDP`, `ErrUDPHandshakeTimeout`, close linger, KAM-11 regression); `kamune: trust source addresses only from return-routable conns`; `kamune: rate-limit handshakes per source, network and in total`; `kamune: add udp end-to-end test`; `kamune: tighten udp spoof flood, shutdown and rate tests`; `kamune: count server accepts in the f1 flood test` | group 2; landed (1eccd27, 29f3b00, 9e8b845, e3f4086, 0164eab, bdc0d6b, fc3b4d5, 5b19acc). `kamune: fuzz udp path input` (29f3b00) was listed in this group but landed before the rest of it, after the Makefile fuzz commit (1eccd27). fc3b4d5 and 5b19acc are the test fixes after the end-to-end test. `errors.go` after RFC010's `ErrPeerKeyMismatch` (it exists already); RFC007's root switch has landed, and group 3 built on the switched `server.go`, `dial.go` and `errors.go`: the rate check goes first in the switched `admit` and `forgeable` is computed from `ReturnRoutable` |
 | 4a. Plain UDP and direct P2P | bus, daemon | `bus: dial udp servers over the kamune path layer`; `daemon: serve udp over the kamune path layer`; `bus: punch direct p2p over the kamune path layer`; `daemon: punch direct p2p over the kamune path layer` | group 3; landed before RFC009, RFC010 and RFC011, which are still drafts (1bcc8c5, 2732adb, 2a95f8a, 1c69c5e). No knock key: RFC010's `PunchKey` does not exist yet |
-| 4b. Broker P2P | bus, daemon | `bus: hole-punch over the kamune udp path layer`; `daemon: hole-punch over the kamune udp path layer` | waits for RFC011's `Endpoint`; broker P2P only. The knock-key wiring for direct P2P is not these two commits: it lands after RFC010's `PunchKey`, in its own commits. Before RFC010's reconnect-root commits |
+| 4a follow-up. Direct admission | root, bus, daemon | Add the section 9.3 controller and transition tests before enabling RFC010 knocks in the clients | Group 4a and the pairing lifecycle |
+| 4b prerequisite. Broker admission | root | Add section 9.3 match capture, claim, retirement and transport through KCP with tests | RFC011 match ownership contract and RFC010 combined expectations |
+| 4b. Broker P2P | bus, daemon | `bus: hole-punch over the kamune udp path layer`; `daemon: hole-punch over the kamune udp path layer` | waits for RFC011's `Endpoint` and the root admission prerequisite. Broker P2P only. The knock-key wiring for direct P2P is not these two commits: it lands after RFC010's `PunchKey`, in its own commits. |
 | 5. Docs | docs | `docs: describe the udp path layer in SPEC 9.2`; `docs: update server limits, constants and errors for udp paths`; `docs: update daemon transport table and broker socket text`; `docs: list admit and udppath internal packages` | the code groups; SPEC after RFC007's SPEC edits, which have landed (`docs: match the docs to the current handshake`, 41b91e9); the RELAY.md broker text after RFC011's rewrite of that section; DAEMON.md after RFC007's DAEMON.md edits, which have landed (41b91e9), and after RFC009, RFC011 and RFC010 |
 
 Files shared with other RFCs, and the order of changes:
@@ -1571,7 +1902,7 @@ Files shared with other RFCs, and the order of changes:
 | `conn.go` | RFC008, then final cleanup | `returnRoutable`, `(*conn).ReturnRoutable`, `NewConn` doc |
 | `errors.go` | RFC007, RFC010, then RFC008 | `ErrUDPHandshakeTimeout` |
 | `server_test.go` | RFC007, then RFC008 | KCP flood test rewrite, `TestPendingCapsByTransport` udp case, rate-limit opt-outs; group 1 already moved `TestSourceKey` |
-| bus and daemon `broker.go`, `p2plistener.go`, `directp2p.go`, `dialattempt.go` (bus), `network.go`, `punchfilter.go` | RFC007, then group 4a, then RFC009, RFC011 and RFC010, then group 4b, then RFC010 (reconnect roots) | 4a changed `directp2p.go`, `dialattempt.go` (bus), `network.go` and `punchfilter.go` before RFC009 to RFC011. 4b's broker lines stay after them (section 12) |
+| bus and daemon `broker.go`, `p2plistener.go`, `directp2p.go`, `dialattempt.go` (bus), `network.go`, `punchfilter.go` | RFC007, then group 4a, then RFC009, RFC011 and RFC010, then group 4b | 4a changed `directp2p.go`, `dialattempt.go` (bus), `network.go` and `punchfilter.go` before RFC009 to RFC011. 4b's broker lines stay after them (section 12) |
 | `AGENTS.md` | RFC008, then final cleanup | `admit`, `udppath` in the root `internal/` list |
 
 Rate-limit opt-outs that bus and daemon tests need go in their own `bus:`
@@ -1592,14 +1923,17 @@ and `daemon:` commits in the same merge as the handshake-rate commit.
   per-source counting at accept needs return routability; add the three
   handshake-rate levels; replace the first gap ("Over UDP a sender that
   forges source addresses ...") with the real-address residual; add the UDP
-  path limits and `UDPWithPathLimits`.
+  path limits and `UDPWithPathLimits`. Document that ACCEPTED paths
+  cannot be displaced by new INITs, even during the peer handshake.
 - `docs/SPEC.md` §12.7: KCP headers are encrypted on the wire; HELLO and
-  INIT are fingerprintable; the knock key hides P2P listeners from scanners.
+  INIT are fingerprintable. Document the paired direct P2P admission
+  policy and its limits under section 7.4.
 - `docs/SPEC.md` §13: add the constants of section 10.
 - `docs/SPEC.md` §14: "the UDP path handshake does not complete before the
   dial deadline: `ErrUDPHandshakeTimeout`"; "a path-layer packet fails
-  validation or authentication: dropped silently"; "the peer closes, evicts
-  or expires the path: `ErrConnClosed`".
+  validation or authentication: dropped silently". A path CLOSE maps
+  to `ErrConnClosed` regardless of the sender's reason. Capacity
+  eviction and expiry apply only to pending paths.
 - `docs/DAEMON.md`: the transport table (section 12.2) and the hole-punch
   prose.
 - `docs/RELAY.md`, section "Broker: STUN-Echo and Signal Introduction": the
@@ -1615,16 +1949,17 @@ and `daemon:` commits in the same merge as the handshake-rate commit.
   `ServeWithListener` (`ReturnRoutable`), `NewConn`, and the new functions.
 - `CHANGELOG.md` is not touched unless the maintainer asks.
 
-## 20. Open Questions
+## 20. Review outcome and follow-up
 
-1. **Source filter on broker P2P listeners.** Today both clients pass KCP
-   packets on a broker punch socket only from IPs that a PEER_MATCHED named
-   (bus `punchFilter.expect`, one minute; daemon `admitPeer`,
-   `matchedPeerIdle`). This RFC gives broker P2P listeners no knock key, and
-   RFC011 leaves the choice here: should the listener feed RFC011's
-   authenticated `Match.Peer` IPs into `UDPWithSourceFilter` for a match
-   window, or rely on the path layer's caps and RFC010's `ExpectPeer`? The
-   filter is consulted for every HELLO and INIT, so a set that changes over
-   time works. Keeping it stops scanners from starting path and kamune
-   handshakes on the listener; dropping it removes the window logic and its
-   cap on matched peers.
+The architecture is settled for this revision. Live migration, channel
+binding and stateless reset remain deferred.
+
+- Applications choose failure detection, keepalive timing, reaction to
+  network changes and reconnect backoff within
+  [RFC007's ownership rules](RFC007_handshake-v2.md#concurrent-reconnects).
+  Measure interruption detection separately from UDP setup.
+- Validate [section 16](#16-proposed-defaults) under realistic load,
+  including hybrid authentication and simultaneous reconnects.
+- Complete broker match management in RFC011 with RFC010, following
+  [section 12.4](#124-broker-p2p-admission). The numerical defaults
+  remain provisional. The admission and identity checks are required.
