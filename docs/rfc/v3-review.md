@@ -312,3 +312,48 @@ tests cover all requests and outcomes, UTF-8 byte bounds, canonical IDs,
 zero padding, refusal metadata and generation agreement. A 15-second
 local parser fuzz run completed over two million executions. These
 checks establish no pin, suspension, recovery approval or ownership.
+
+### Authenticated events and connection material
+
+The tests now derive all checkpoints in [peer.new](testdata/v3/peer-new.json)
+from the recorded frames and test-only keys. They compare each frame's
+key, AD, signature hash where present, Finished hash and value, and
+complete event hash. The final ID, traffic secret, two directional keys
+and exporter match. Expected outputs never feed the next step. Fresh
+exchanges cover both roles, random and zero tags, all outcomes and fresh
+keys with repeated IDs. These are frame tests. They do not simulate the
+persistent history and ownership decisions needed for continuation.
+
+A listener can compute a tentative ID for reservation after preparing
+Confirm. It cannot derive application keys before a successful complete
+write. Reservation failure, a partial or uncertain write, a refusal and
+a success incompatible with the request produce no usable keys. The
+tests also cover invalid AEAD, either signature, changed signed fields,
+authenticated nonzero padding and failed Finished on refusals. The
+existing frozen files remain unchanged.
+
+### Combined expectations and approval
+
+**Independent design review passed** before implementation of the isolated
+core gate. **Unaffected under §5.0** for verification assuming both
+proofs, Finished, independent verification of the complete identity
+and protected current local state. The connection route, a broker
+snapshot, an invitation or a peer digest alone confers no trust.
+
+Intersect independent constraints before dialing where possible.
+Keep alternatives within one set, explicit fingerprint presence, the
+captured source, return-routability and original local registration
+association. Both roles consume the candidate directly from the verified
+frame. After checking constraints and self, require an explicit verifier,
+including for a matching pin. Bind the decision to the original contact
+scope, unchanged pin revision and context. Commit or recheck before
+the dialer's disclosure or the listener's session decision.
+
+Tests use a transactionally serialized, test-only pin owner. They cover
+three overlapping sets with an empty intersection, either changed key,
+missing associations, matching pins without a rewrite, concurrent
+decisions, cancellation during commit, timeout, stale decisions after
+reopen or deletion, storage failure and retained pins on lost Confirm.
+The synchronous verifier must honor its context. Enforcing admission
+limits and prompt lifetimes, preserving the association through KCP,
+and atomically rechecking current trust at attachment are still required.
