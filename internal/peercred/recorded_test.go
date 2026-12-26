@@ -1,9 +1,10 @@
-package attest
+package peercred
 
 import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/mldsa"
+	"encoding/hex"
 	"encoding/json/v2"
 	"os"
 	"testing"
@@ -12,7 +13,16 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/kamune-org/kamune/internal/domain"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
+
+func fromHex(t testing.TB, s string) []byte {
+	t.Helper()
+	a := require.New(t)
+	b, err := hex.DecodeString(s)
+	a.NoError(err)
+	return b
+}
 
 // Check the codec and signing domains against both encrypted RFC007
 // identities. The key, AD and signature checkpoint are fixture inputs
@@ -68,9 +78,9 @@ func TestRecordedPeerIdentities(t *testing.T) {
 			ed := ed25519.NewKeyFromSeed(input("ed25519_seed")).Public().(ed25519.PublicKey)
 			ml, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), input("mldsa65_seed"))
 			a.NoError(err)
-			want, err := NewPublicIdentity(ed, ml.PublicKey().Bytes())
+			want, err := attest.NewPublicIdentity(ed, ml.PublicKey().Bytes())
 			a.NoError(err)
-			got, err := ParsePublicIdentity(body[:1986])
+			got, err := attest.ParsePublicIdentity(body[:1986])
 			a.NoError(err)
 			a.Equal(want, got)
 			pin, err := got.MarshalBinary()
@@ -85,6 +95,22 @@ func TestRecordedPeerIdentities(t *testing.T) {
 			wrong := bytes.Join([][]byte{tc.other, hash}, nil)
 			sig := body[tc.offset : tc.offset+3373]
 			classical, pq := sig[:64], sig[64:]
+			local, err := FromSeeds(input("ed25519_seed"), input("mldsa65_seed"))
+			a.NoError(err)
+			defer local.Close()
+			a.Equal(want, local.Identity())
+			sign, verify, other := local.SignResponder, VerifyResponder, VerifyInitiator
+			if tc.role == "initiator" {
+				sign, verify, other = local.SignInitiator, VerifyInitiator, VerifyResponder
+			}
+			checkpoint := [64]byte(hash)
+			a.NoError(verify(got, checkpoint, sig))
+			a.ErrorIs(other(got, checkpoint, sig), ErrProof)
+			fresh, err := sign(checkpoint)
+			a.NoError(err)
+			a.Len(fresh, 3373)
+			a.Equal(classical, fresh[:64])
+			a.NoError(mldsa.Verify(key, msg, fresh[64:], nil))
 			a.True(ed25519.Verify(pin[2:34], msg, classical))
 			a.NoError(mldsa.Verify(key, msg, pq, nil))
 			a.False(ed25519.Verify(pin[2:34], wrong, classical))
@@ -92,10 +118,12 @@ func TestRecordedPeerIdentities(t *testing.T) {
 			a.False(ed25519.Verify(pin[2:34], msg, nil))
 			a.Error(mldsa.Verify(key, msg, nil, nil))
 			classical[0] ^= 1
+			a.ErrorIs(verify(got, checkpoint, sig), ErrProof)
 			a.False(ed25519.Verify(pin[2:34], msg, classical))
 			a.NoError(mldsa.Verify(key, msg, pq, nil))
 			classical[0] ^= 1
 			pq[0] ^= 1
+			a.ErrorIs(verify(got, checkpoint, sig), ErrProof)
 			a.True(ed25519.Verify(pin[2:34], msg, classical))
 			a.Error(mldsa.Verify(key, msg, pq, nil))
 		})

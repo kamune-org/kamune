@@ -1,0 +1,165 @@
+// Package peercred owns the signing keys for an RFC007 peer. Only the
+// handshake can establish that the supplied checkpoint covers the fresh
+// exchange, the complete signer identity and all required prior events.
+// A proof alone confers no trust, pairing or deployment authority.
+package peercred
+
+import (
+	"crypto/ed25519"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/subtle"
+	"errors"
+	"io"
+	"sync"
+
+	"github.com/kamune-org/kamune/internal/domain"
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+const ProofSize = ed25519.SignatureSize + mldsa.MLDSA65SignatureSize
+
+var (
+	ErrSeeds  = errors.New("invalid peer signing seeds")
+	ErrClosed = errors.New("peer signing credential closed")
+	ErrProof  = errors.New("invalid peer handshake proof")
+)
+
+// Key copies share a single lifetime. The zero value cannot sign.
+type Key struct {
+	state *signer
+}
+
+type signer struct {
+	ml *mldsa.PrivateKey
+	id attest.PublicIdentity
+	ed ed25519.PrivateKey
+	mu sync.RWMutex
+}
+
+// Generate creates an independent in-memory identity. Never call it as
+// recovery for a missing or invalid stored identity.
+func Generate() (Key, error) {
+	var ed [ed25519.SeedSize]byte
+	var ml [mldsa.PrivateKeySize]byte
+	defer clear(ed[:])
+	defer clear(ml[:])
+	if _, err := io.ReadFull(rand.Reader, ed[:]); err != nil {
+		return Key{}, err
+	}
+	if _, err := io.ReadFull(rand.Reader, ml[:]); err != nil {
+		return Key{}, err
+	}
+	return FromSeeds(ed[:], ml[:])
+}
+
+// FromSeeds derives both keys. The storage owner must verify Identity
+// against the complete recorded identity before publishing the key.
+// The caller retains ownership of the input buffers.
+func FromSeeds(ed, ml []byte) (Key, error) {
+	if len(ed) != ed25519.SeedSize || len(ml) != mldsa.PrivateKeySize ||
+		subtle.ConstantTimeCompare(ed, ml) == 1 {
+		return Key{}, ErrSeeds
+	}
+	pq, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), ml)
+	if err != nil {
+		return Key{}, err
+	}
+	s := &signer{ml: pq, ed: ed25519.NewKeyFromSeed(ed)}
+	key := Key{state: s}
+	s.id, err = attest.NewPublicIdentity(
+		s.ed.Public().(ed25519.PublicKey), pq.PublicKey().Bytes(),
+	)
+	if err != nil {
+		key.Close()
+		return Key{}, err
+	}
+	return key, nil
+}
+
+// Identity remains public after close.
+func (k Key) Identity() attest.PublicIdentity {
+	if k.state == nil {
+		return attest.PublicIdentity{}
+	}
+	return k.state.id
+}
+
+// Close waits for active signing operations and disables all aliases.
+// Clear owned key material on a best-effort basis. Copies held by the
+// runtime or cryptographic libraries cannot be reliably erased here.
+func (k Key) Close() {
+	s := k.state
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ml != nil {
+		clear(s.ed)
+		s.ed = nil
+		*s.ml = mldsa.PrivateKey{}
+		s.ml = nil
+	}
+}
+
+func (k Key) SignResponder(t [sha512.Size]byte) ([]byte, error) {
+	return k.sign(append(domain.PeerResponderSign.Prefix(), t[:]...))
+}
+
+func (k Key) SignInitiator(t [sha512.Size]byte) ([]byte, error) {
+	return k.sign(append(domain.PeerInitiatorSign.Prefix(), t[:]...))
+}
+
+func (k Key) sign(message []byte) ([]byte, error) {
+	s := k.state
+	if s == nil {
+		return nil, ErrClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.ml == nil {
+		return nil, ErrClosed
+	}
+	pq, err := s.ml.Sign(rand.Reader, message, nil)
+	if err != nil {
+		return nil, err
+	}
+	return append(ed25519.Sign(s.ed, message), pq...), nil
+}
+
+func VerifyResponder(
+	id attest.PublicIdentity, t [sha512.Size]byte, proof []byte,
+) error {
+	return verify(id, append(domain.PeerResponderSign.Prefix(), t[:]...), proof)
+}
+
+func VerifyInitiator(
+	id attest.PublicIdentity, t [sha512.Size]byte, proof []byte,
+) error {
+	return verify(id, append(domain.PeerInitiatorSign.Prefix(), t[:]...), proof)
+}
+
+func verify(id attest.PublicIdentity, message, proof []byte) error {
+	if len(proof) != ProofSize {
+		return ErrProof
+	}
+	wire, err := id.MarshalBinary()
+	if err != nil {
+		return ErrProof
+	}
+	// The public identity parser enforces the two-byte header and sizes.
+	const offset = 2 + ed25519.PublicKeySize
+	if !ed25519.Verify(wire[2:offset], message, proof[:ed25519.SignatureSize]) {
+		return ErrProof
+	}
+	pq, err := mldsa.NewPublicKey(mldsa.MLDSA65(), wire[offset:])
+	if err != nil {
+		return ErrProof
+	}
+	if mldsa.Verify(pq, message, proof[ed25519.SignatureSize:], nil) != nil {
+		return ErrProof
+	}
+	return nil
+}
