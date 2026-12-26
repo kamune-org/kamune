@@ -7,7 +7,7 @@ FUZZ_TIME ?= 10s
 .PHONY: fuzz
 # The two udppath lines cap minimizer time, so that inputs bred from the
 # 65535-byte seed do not spend the fuzz budget in the minimizer.
-fuzz:
+fuzz: fuzz-v3
 	go test . -run '^$$' -fuzz '^FuzzTransportReceiveEnvelope$$' \
 		-fuzztime $(FUZZ_TIME)
 	go test . -run '^$$' -fuzz '^FuzzTransportReceiveRaw$$' \
@@ -42,6 +42,23 @@ fuzz:
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 5s
 	go test ./internal/udppath -run '^$$' -fuzz '^FuzzClientInput$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 5s
+
+.PHONY: fuzz-v3
+fuzz-v3:
+	go test ./pkg/attest -run '^$$' -fuzz '^FuzzPublicIdentity$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/engine -run '^$$' -fuzz '^FuzzV3PinTable$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzHandshakeFields$$' \
+		-fuzztime $(FUZZ_TIME)
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzMetadata$$' \
+		-fuzztime $(FUZZ_TIME)
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzEnvelope$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzAdvertisement$$' \
+		-fuzztime $(FUZZ_TIME)
+	go test ./internal/peer -run '^$$' -fuzz '^FuzzExtension$$' \
+		-fuzztime $(FUZZ_TIME)
 
 .PHONY: bench
 bench:

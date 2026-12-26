@@ -36,7 +36,8 @@ func (r records) checkAlive(ctx context.Context) error {
 	if _, err := io.ReadFull(rand.Reader, p.value[:]); err != nil {
 		return err
 	}
-	if err := r.write(ping, p.value[:], p); err != nil {
+	msg := outbound{route: ping, data: p.value[:], probe: p}
+	if err := r.write(msg); err != nil {
 		return err
 	}
 	defer func() {

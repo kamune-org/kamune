@@ -127,9 +127,10 @@ type signedMessage struct {
 }
 
 type record struct {
-	metadata *pb.Metadata
-	signed   *signedMessage
-	data     []byte
+	metadata  *pb.Metadata
+	signed    *signedMessage
+	extension *extension
+	data      []byte
 }
 
 // Only authenticated plaintext is decoded. A failed outer check is

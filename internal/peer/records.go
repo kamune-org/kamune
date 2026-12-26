@@ -60,6 +60,7 @@ type recordState struct {
 	out, in         *direction
 	exporter        []byte
 	local           peercred.Key
+	discovery       discovery
 	attached        attachment
 	writeMu, readMu sync.Mutex
 	mu              sync.Mutex
@@ -146,6 +147,7 @@ func (r records) retireLocked(why ending) func() {
 	r.exporter = nil
 	r.local = peercred.Key{}
 	r.probe = nil
+	r.discovery = discovery{}
 	o, intent := r.owner, r.attached
 	r.owner, r.attached = nil, attachment{}
 	return func() {
@@ -165,11 +167,18 @@ func (r records) interrupt() {
 	cleanup()
 }
 
-func (r records) send(route pb.Route, data []byte) error {
-	return r.write(route, data, nil)
+type outbound struct {
+	probe   *challenge
+	catalog *catalog
+	data    []byte
+	route   pb.Route
 }
 
-func (r records) write(route pb.Route, data []byte, p *challenge) error {
+func (r records) send(route pb.Route, data []byte) error {
+	return r.write(outbound{route: route, data: data})
+}
+
+func (r records) write(msg outbound) error {
 	var cleanup func()
 	r.writeMu.Lock()
 	defer func() {
@@ -182,6 +191,29 @@ func (r records) write(route pb.Route, data []byte, p *challenge) error {
 	defer r.mu.Unlock()
 	if r.out == nil {
 		return ErrRetired
+	}
+	route, data, p := msg.route, msg.data, msg.probe
+	var offer *announcing
+	switch route {
+	case capabilities:
+		var err error
+		offer, err = r.discovery.prepare(data, msg.catalog)
+		if err != nil {
+			return err
+		}
+	case sessionData:
+		e, err := parseExtension(data)
+		if err != nil {
+			return err
+		}
+		d := &r.discovery
+		if err := validateOperation(e, d.selected, d.types); err != nil {
+			return err
+		}
+	case chat, ping, pong, closeChat, pairing:
+		// Core routes never depend on an advertisement.
+	default:
+		return ErrRoute
 	}
 	if p != nil {
 		if r.probe != nil {
@@ -207,6 +239,9 @@ func (r records) write(route pb.Route, data []byte, p *challenge) error {
 	if p != nil {
 		r.probe = p
 	}
+	if offer != nil {
+		r.discovery.pending = offer
+	}
 	r.mu.Unlock()
 	n, err := r.wire.writeFrame(wire)
 	r.mu.Lock()
@@ -219,6 +254,9 @@ func (r records) write(route pb.Route, data []byte, p *challenge) error {
 	}
 	if r.out == nil {
 		return ErrRetired
+	}
+	if offer != nil {
+		r.discovery.sent()
 	}
 	if route == closeChat {
 		cleanup = r.retireLocked(localClose)
@@ -260,6 +298,15 @@ func (r records) read(evidence bool) (record, error) {
 		return record{}, err
 	}
 	switch rec.metadata.Route {
+	case capabilities:
+		return record{}, r.discovery.receive(rec.data)
+	case sessionData:
+		op, err := r.receiveExtension(rec.data)
+		if err != nil {
+			return record{}, err
+		}
+		rec.data, rec.extension = nil, op
+		return rec, nil
 	case closeChat:
 		cleanup = r.retireLocked(peerClose)
 		return record{}, ErrPeerClose
