@@ -410,8 +410,15 @@ only a fresh handshake can start pairing.
 A recovery connection that itself records suspension uses the resulting
 revision after the atomic check in section 7.3.
 
-Generate the pairing generation with a cryptographic random source.
-Use exactly 32 bytes, reject all zeros and never reuse a prior generation.
+For every new pairing attempt the coordinator draws a fresh, nonzero
+32-byte generation from a cryptographic random source. Both peers reject
+all zeros and collisions with generations already available for these
+identities in the verified exchange, current state or retained records.
+Never deliberately reuse or restore a previous generation. Once state
+has been discarded, historical uniqueness is probabilistic. Keep no
+generation history or digests for this purpose. Never persist an aborted
+attempt. Follow [RFC006 §6.4](RFC006_protocol-rework.md#64-storage-keys).
+
 The identifier is unordered. It grants no authority and conveys no claim
 of freshness by itself. Include it in both credential authorizations,
 both confirmations, the pair exporter context and the confirmed record.
@@ -942,10 +949,16 @@ selected route only. Never treat a final failure as pool exhaustion.
   intact and one-sided persistence requires fresh pairing.
 - Confirm that reconnect leaves the generation unchanged. Check restart,
   incognito exit, revocation, changed identities and stale callbacks.
-- Test generation length, zero and reuse. With two live chats install
-  the reconnect root only for the pairing winner. Repeat with a stale
-  owner, a closed session and a failed local write. Test restricted
-  recovery over direct TCP and a fresh invitation, including refusal.
+- Require a fresh random generation for each new attempt. Reject wrong
+  lengths, all zeros and collisions with current or retained generations,
+  including either generation in Recovery. Check that an abort or restart
+  cannot restore an attempt and that no generation history or digest is
+  kept for collision detection. Do not require evidence of uniqueness
+  against discarded state.
+- With two live chats install the reconnect root only for the pairing
+  winner. Repeat with a stale owner, a closed session and a failed local
+  write. Test restricted recovery over direct TCP and a fresh invitation,
+  including refusal.
 - Cross requests on one connection in both delivery orders. Check one
   generation, one approval per side and one local commit per side.
 - Race a direct and a relayed connection with reversed dialer roles.

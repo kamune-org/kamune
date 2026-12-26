@@ -598,10 +598,19 @@ can survive loss of the session. No routing rights precede commit.
 Check both intents in both roles, including one-sided loss, stale work,
 wrong signer, invalid or incomplete proofs, early confirmation and
 interrupted writes. Isolate malformed inner messages from ordinary chat.
-The owner supplies a finite deadline and checks prior generations.
-RFC010 does not specify a timeout value or how long retired identifiers
-are retained. Coordination across connections, durable publication and
-integration need further review. Release review remains separate.
+The owner supplies a finite deadline. RFC010 does not specify its value.
+The maintainer clarified §7.1 to check collisions against available
+state only. Uniqueness across discarded state depends on fresh random
+draws. No digest history or aborted attempt belongs in the store.
+Durable publication, integration and release review remain separate.
+
+**Independent recheck passed for the generation clarification.**
+The §5.0 assessment above stands. Both endpoints reject collisions with
+generations available for these identities in the handshake, live
+connections, confirmed pair, retained ownership records and required
+check markers. The owner check is read-only. A new selection draws
+fresh random bytes. A duplicate request joins the existing selection.
+Local revision checks reject delayed work independently of randomness.
 
 ### Pairing vector evidence
 
@@ -649,3 +658,47 @@ The review required these transitions before implementation.
 
 This gate excludes durable publication, restart, production limits,
 client integration and pre-release implementation review.
+
+### Coordination evidence
+
+The test owner runs a complete handshake, admission and pairing over one
+connection. Tests cover both orders, both initiators, one-sided loss,
+duplicate approvals, failure of either signature, uncertain writes,
+stale starts, crossed proposals, the original deadline at equality,
+blocked carrier closure and cancellation during a transaction. The
+same peers race direct TCP and a Message codec with role reversal.
+Each carrier can win. The other chat continues without new rights.
+A loopback KCP exchange also completed. This is a simulated local
+publication boundary. No production store or service is enabled.
+
+Five tagged race runs passed. On the same Mac, 100 iterations of
+`BenchmarkPairSchedule` averaged 1.104 ms and 107,612 allocated bytes
+per two-party schedule, including verification of the exact local and
+remote proofs on both sides. This excludes handshake, record protection,
+transport, prompts and storage. A request-led exchange used six records,
+7,046 inner bytes and 29,792 bytes in one random padding sample including
+tags, excluding carrier framing.
+
+## RFC010 reconnect root
+
+**Independent design review passed for the isolated root derivation.**
+**Unaffected under §5.0** for secrecy in live and recorded traffic,
+connection binding, approval and continuity under the verified identity,
+fresh hybrid exchange, exact ownership and disposal assumptions above.
+**Degraded** for separate Ed25519 evidence and UDP path protection.
+
+Use the current successful connection's exporter with the sorted
+identities, confirmed generation and 24-byte ID. Permit a synchronous
+single-use borrow only inside the validated owner transaction. A match
+requires the root even on a repeated ID. First contact and restricted
+Recovery have no pool until the selected session qualifies at pairing
+commit. Detached, replaced or expired sessions get no association.
+Invalid state, unreadable storage or cancellation cannot silently become
+a pair-only success. No exporter or root belongs in detach metadata.
+
+The durable owner must check suspension, exact pending marker, ownership
+and closure before borrowing. Resolve an approved matching New recheck
+atomically with attachment. Retire an old pool with the listener's
+pre-send fallback decision even if Confirm fails. The dialer retires it
+only with attachment. Replacement retires old dependencies even for a
+pair-only save. These transaction rules require separate storage review.
