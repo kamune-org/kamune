@@ -17,7 +17,7 @@ import (
 type checkpoint struct {
 	Key       string `json:"key_hex"`
 	AD        string `json:"ad_hex"`
-	Signature string `json:"signature_hash_hex"`
+	Signature string `json:"signature_hash_hex,omitempty"`
 	Finished  string `json:"finished_hash_hex"`
 	Event     string `json:"event_hash_hex"`
 }
@@ -26,17 +26,19 @@ type recording struct {
 	ID       string            `json:"id"`
 	Input    map[string]string `json:"input"`
 	Expected struct {
+		Request   string     `json:"request_fields_hex,omitempty"`
+		Decision  string     `json:"decision_fields_hex,omitempty"`
 		SS        string     `json:"ss_hex"`
 		HS        string     `json:"hs_hex"`
 		Hello     string     `json:"hello_hash_hex"`
 		Responder checkpoint `json:"responder"`
 		Initiator checkpoint `json:"initiator"`
 		Confirm   checkpoint `json:"confirm"`
-		Traffic   string     `json:"traffic_hex"`
-		C2S       string     `json:"c2s_key_hex"`
-		S2C       string     `json:"s2c_key_hex"`
-		Exporter  string     `json:"exporter_hex"`
-		ID        string     `json:"session_id"`
+		Traffic   string     `json:"traffic_hex,omitempty"`
+		C2S       string     `json:"c2s_key_hex,omitempty"`
+		S2C       string     `json:"s2c_key_hex,omitempty"`
+		Exporter  string     `json:"exporter_hex,omitempty"`
+		ID        string     `json:"session_id,omitempty"`
 	} `json:"expected"`
 }
 
@@ -87,8 +89,12 @@ func (v recording) hello(t testing.TB) *pendingHello {
 }
 
 func TestRecordedHello(t *testing.T) {
+	recorded(t).checkHello(t)
+}
+
+func (v recording) checkHello(t testing.TB) {
+	t.Helper()
 	a := require.New(t)
-	v := recorded(t)
 	client := v.hello(t)
 	parsed, err := parseHello(client.wire[:])
 	a.NoError(err)
@@ -128,6 +134,13 @@ func (v recording) key(t testing.TB, who string) peercred.Key {
 // recipient key. Use the inbound side for each event. Expected values
 // are assertions only, never inputs to the following checkpoint.
 func (v recording) replay(t testing.TB, through byte) *handshake {
+	t.Helper()
+	return v.replayAs(t, through,
+		request{mode: wantNew, display: display{"Sam", "1.2"}},
+		decision{outcome: newSession, display: display{"Robin", ""}})
+}
+
+func (v recording) replayAs(t testing.TB, through byte, req request, d decision) *handshake {
 	t.Helper()
 	a := require.New(t)
 	h, err := v.hello(t).complete(v.input(t, "server_hello"))
@@ -188,13 +201,11 @@ func (v recording) replay(t testing.TB, through byte) *handshake {
 		}
 		switch tc.kind {
 		case 4:
-			req := request{mode: wantNew, display: display{"Sam", "1.2"}}
 			a.Equal(req, got.request)
 			fields, err := req.encode()
 			a.NoError(err)
 			a.Equal(fields, body[1986:2141])
 		case 5:
-			d := decision{outcome: newSession, display: display{"Robin", ""}}
 			a.Equal(d, got.decision)
 			fields, err := d.encode()
 			a.NoError(err)
@@ -210,9 +221,14 @@ func TestRecordedAuthenticatedFrames(t *testing.T) {
 }
 
 func TestRecordedConnectionKeys(t *testing.T) {
-	a := require.New(t)
 	v := recorded(t)
 	h := v.replay(t, confirm)
+	v.checkKeys(t, h)
+}
+
+func (v recording) checkKeys(t testing.TB, h *handshake) {
+	t.Helper()
+	a := require.New(t)
 	final := h.digest()
 	traffic, err := expand(h.secret, domain.PeerTrafficSecret.Prefix(), final[:], 64)
 	a.NoError(err)
