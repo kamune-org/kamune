@@ -208,3 +208,23 @@ func (v recording) replay(t testing.TB, through byte) *handshake {
 func TestRecordedAuthenticatedFrames(t *testing.T) {
 	recorded(t).replay(t, confirm)
 }
+
+func TestRecordedConnectionKeys(t *testing.T) {
+	a := require.New(t)
+	v := recorded(t)
+	h := v.replay(t, confirm)
+	final := h.digest()
+	traffic, err := expand(h.secret, domain.PeerTrafficSecret.Prefix(), final[:], 64)
+	a.NoError(err)
+	a.Equal(fromHex(t, v.Expected.Traffic), traffic)
+	clear(traffic)
+	keys, err := h.derive()
+	a.NoError(err)
+	defer keys.discard()
+	a.Equal(v.Expected.ID, string(keys.id))
+	a.Equal(final, keys.final)
+	a.Equal(fromHex(t, v.Expected.C2S), keys.c2s)
+	a.Equal(fromHex(t, v.Expected.S2C), keys.s2c)
+	a.Equal(fromHex(t, v.Expected.Exporter), keys.exporter)
+	a.Zero(*h)
+}

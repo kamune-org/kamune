@@ -29,9 +29,13 @@ func freshKey(t testing.TB) peercred.Key {
 // Policy, pin commits and session attachment are outside this helper.
 func liveFrames(t testing.TB, r request, d decision, zeroTag bool) (*handshake, *handshake, [][]byte) {
 	t.Helper()
+	return liveFramesWithKeys(t, freshKey(t), freshKey(t), r, d, zeroTag)
+}
+
+func liveFramesWithKeys(t testing.TB, alice, bob peercred.Key, r request, d decision, zeroTag bool) (*handshake, *handshake, [][]byte) {
+	t.Helper()
 	a := require.New(t)
 	c, s, first, second := liveHello(t, zeroTag)
-	alice, bob := freshKey(t), freshKey(t)
 	a.NotEqual(alice.Identity(), bob.Identity())
 	resp, err := s.seal(responderAuth, bob, request{}, decision{})
 	a.NoError(err)
@@ -49,8 +53,17 @@ func liveFrames(t testing.TB, r request, d decision, zeroTag bool) (*handshake, 
 	a.Equal(received{identity: alice.Identity(), request: r}, got)
 	a.Equal(s.digest(), c.digest())
 
-	reply, err := s.seal(confirm, peercred.Key{}, request{}, d)
+	var reserved sessionID
+	var reply []byte
+	err = s.reply(d, func(id sessionID) error {
+		reserved = id
+		return nil
+	}, func(wire []byte) (int, error) {
+		reply = bytes.Clone(wire)
+		return len(wire), nil
+	})
 	a.NoError(err)
+	a.Equal(r.permitsSuccess(d), reserved.valid())
 	a.Len(reply, 238)
 	got, err = c.open(confirm, reply)
 	a.NoError(err)

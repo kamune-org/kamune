@@ -74,8 +74,7 @@ func (h *handshake) seal(
 		return nil, err
 	}
 	wire := cipher.Seal(header, header[2:], body, ad)
-	addEvent(h.events, header, body)
-	h.next++
+	h.advance(header, body, req, result)
 	return wire, nil
 }
 
@@ -156,8 +155,7 @@ func (h *handshake) open(
 	if err != nil {
 		return received{}, err
 	}
-	addEvent(h.events, header, body)
-	h.next++
+	h.advance(header, body, got.request, got.decision)
 	return got, nil
 }
 
@@ -196,4 +194,21 @@ func (h *handshake) verify(
 		return received{}, err
 	}
 	return received{identity: id, request: r}, nil
+}
+
+// Keep only the authenticated values needed to check the outcome. The
+// final key schedule cannot take a different request from the caller.
+func (h *handshake) advance(
+	header, body []byte, req request, result decision,
+) {
+	addEvent(h.events, header, body)
+	switch h.next {
+	case initiatorAuth:
+		req.display = display{}
+		h.req = req
+	case confirm:
+		result.display = display{}
+		h.result = result
+	}
+	h.next++
 }

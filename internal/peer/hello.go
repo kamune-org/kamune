@@ -143,8 +143,11 @@ func (c *parsedHello) respond() (*handshake, []byte, error) {
 type handshake struct {
 	events hash.Cloner
 	secret []byte
+	req    request
+	result decision
 	side   role
 	next   byte
+	sent   bool
 }
 
 type exporter interface {
@@ -169,7 +172,9 @@ func begin(side role, client, server []byte, e exporter) (*handshake, error) {
 	events.Write(domain.PeerTranscript.Prefix())
 	addEvent(events, client, nil)
 	addEvent(events, server, nil)
-	return &handshake{events, hs, side, responderAuth}, nil
+	return &handshake{
+		events: events, secret: hs, side: side, next: responderAuth,
+	}, nil
 }
 
 // Each event includes exactly one length, even when the header and
