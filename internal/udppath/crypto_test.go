@@ -13,6 +13,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPathDomains(t *testing.T) {
+	// RFC006 §6.2 excludes RFC008 from the new domain encoding.
+	a := require.New(t)
+	a.Equal("kamune udp cookie v1", cookieLabel)
+	a.Equal("kamune udp path v1", pathLabel)
+	a.Equal("kamune udp knock v1", knockLabel)
+	a.Equal("kamune udp c2s", labelPrefix+"c2s")
+	a.Equal("kamune udp s2c", labelPrefix+"s2c")
+}
+
 func TestCookie(t *testing.T) {
 	secret := bytes.Repeat([]byte{7}, 32)
 	src := netip.MustParseAddrPort("192.0.2.10:4000")
