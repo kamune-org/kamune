@@ -95,7 +95,7 @@ func (p v3Contact) check(ctx context.Context) error {
 	if p.ref == (peerpin.Contact{}) {
 		return peerpin.ErrChanged
 	}
-	return ctx.Err()
+	return peerpin.CheckContext(ctx)
 }
 
 func (p v3Contact) Snapshot(ctx context.Context) (peerpin.Revision, error) {

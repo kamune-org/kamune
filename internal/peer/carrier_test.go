@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -103,6 +104,8 @@ func TestFramingFailureIsTerminal(t *testing.T) {
 // No service handshake or caller is selected by this test carrier.
 type messagePipe struct {
 	send, recv chan []byte
+	done       <-chan struct{}
+	close      func()
 }
 
 func (p messagePipe) writeFrame(data []byte) (int, error) {
@@ -111,13 +114,22 @@ func (p messagePipe) writeFrame(data []byte) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	p.send <- raw
-	return len(data), nil
+	select {
+	case <-p.done:
+		return 0, io.ErrClosedPipe
+	case p.send <- raw:
+		return len(data), nil
+	}
 }
 
 func (p messagePipe) readFrame(accept func(int) bool) ([]byte, error) {
 	var f relay.Frame
-	raw := <-p.recv
+	var raw []byte
+	select {
+	case raw = <-p.recv:
+	case <-p.done:
+		return nil, io.ErrClosedPipe
+	}
 	if err := proto.Unmarshal(raw, &f); err != nil {
 		return nil, err
 	}
@@ -129,7 +141,10 @@ func (p messagePipe) readFrame(accept func(int) bool) ([]byte, error) {
 	return data, nil
 }
 
-func (messagePipe) Close() error { return nil }
+func (p messagePipe) Close() error {
+	p.close()
+	return nil
+}
 
 func tcpStreams(t testing.TB) (carrier, func() carrier) {
 	t.Helper()
@@ -194,7 +209,9 @@ func kcpStreams(t testing.TB) (carrier, func() carrier) {
 
 func relayMessages(testing.TB) (carrier, func() carrier) {
 	l, r := make(chan []byte, 1), make(chan []byte, 1)
-	return messagePipe{l, r}, func() carrier { return messagePipe{r, l} }
+	done := make(chan struct{})
+	stop := sync.OnceFunc(func() { close(done) })
+	return messagePipe{l, r, done, stop}, func() carrier { return messagePipe{r, l, done, stop} }
 }
 
 func TestRecordedCarriers(t *testing.T) {

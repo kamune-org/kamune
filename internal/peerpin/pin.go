@@ -4,12 +4,26 @@ package peerpin
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 var ErrChanged = errors.New("peer pin or context changed")
+
+// CheckContext includes equality at a deadline even when the runtime
+// hasn't scheduled the cancellation callback yet. Check at the final
+// decision inside the owner as well as at verification transitions.
+func CheckContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if end, ok := ctx.Deadline(); ok && !time.Now().Before(end) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
 
 // Contact is a nonzero local reference. It is never sent on the wire.
 type Contact [16]byte

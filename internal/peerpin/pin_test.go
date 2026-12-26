@@ -1,12 +1,36 @@
 package peerpin
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/internal/peercred"
 )
+
+type delayedDeadline struct {
+	context.Context
+	end time.Time
+}
+
+func (c delayedDeadline) Deadline() (time.Time, bool) { return c.end, true }
+
+func TestCheckContextAtDeadlineBeforeCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		ctx := delayedDeadline{t.Context(), time.Now().Add(time.Second)}
+		time.Sleep(time.Second - time.Nanosecond)
+		a.NoError(CheckContext(ctx))
+		time.Sleep(time.Nanosecond)
+		a.NoError(ctx.Err())
+		a.ErrorIs(CheckContext(ctx), context.DeadlineExceeded)
+		time.Sleep(time.Nanosecond)
+		a.ErrorIs(CheckContext(ctx), context.DeadlineExceeded)
+	})
+}
 
 func TestEnrollmentRevisions(t *testing.T) {
 	a := require.New(t)

@@ -37,6 +37,7 @@ type pending struct {
 	ctx    context.Context
 	client *pendingHello
 	server *handshake
+	slot   *slot
 	before peerpin.Revision
 	policy
 }
@@ -46,6 +47,7 @@ type pending struct {
 type verified struct {
 	ctx     context.Context
 	h       *handshake
+	slot    *slot
 	claimed *atomic.Bool
 	key     peercred.Key
 	pins    peerpin.Owner
@@ -55,7 +57,7 @@ type verified struct {
 }
 
 func (p policy) prepare(ctx context.Context, side role) (*pending, error) {
-	if err := ctx.Err(); err != nil {
+	if err := peerpin.CheckContext(ctx); err != nil {
 		return nil, err
 	}
 	if p.verify == nil || p.pins == nil {
@@ -159,11 +161,20 @@ func (a *pending) authenticate(
 	if err != nil {
 		return nil, err
 	}
+	end := time.Now().Add(verifyBudget)
+	if a.slot != nil {
+		end, err = a.slot.admitProof()
+		if err != nil {
+			return nil, err
+		}
+	}
+	vctx, cancel := context.WithDeadline(ctx, end)
+	defer cancel()
 	local := a.key.Identity()
 	if err := a.path.check(h.side, local, got.identity); err != nil {
 		return nil, err
 	}
-	if err := checkRevision(ctx, a.pins, a.before, a.key); err != nil {
+	if err := checkRevision(vctx, a.pins, a.before, a.key); err != nil {
 		return nil, err
 	}
 	q := comparison{
@@ -172,12 +183,10 @@ func (a *pending) authenticate(
 	}
 	// The verifier must honor cancellation. Only this attempt can
 	// consume its synchronous result. It never gets a storage handle.
-	vctx, cancel := context.WithTimeout(ctx, 150*time.Second)
-	defer cancel()
 	if err := a.verify(vctx, q); err != nil {
 		return nil, errors.Join(ErrVerification, err)
 	}
-	if err := vctx.Err(); err != nil {
+	if err := peerpin.CheckContext(vctx); err != nil {
 		return nil, errors.Join(ErrVerification, err)
 	}
 	pin, err := a.pins.Commit(vctx, a.before, got.identity)
@@ -190,11 +199,16 @@ func (a *pending) authenticate(
 		(!q.pinned && pin.Number <= a.before.Number) {
 		return nil, ErrPinChanged
 	}
-	if err := vctx.Err(); err != nil {
+	if err := peerpin.CheckContext(vctx); err != nil {
 		return nil, err
 	}
+	if a.slot != nil {
+		if err := a.slot.approved(); err != nil {
+			return nil, err
+		}
+	}
 	return &verified{
-		ctx: ctx, h: h, claimed: new(atomic.Bool),
+		ctx: ctx, h: h, slot: a.slot, claimed: new(atomic.Bool),
 		key: a.key, pin: pin, pins: a.pins,
 		path: a.path, req: got.request,
 	}, nil
@@ -211,7 +225,7 @@ func checkRevision(
 	if current != pin || !pin.ValidFor(key) {
 		return ErrPinChanged
 	}
-	return ctx.Err()
+	return peerpin.CheckContext(ctx)
 }
 
 // Only a verified dialer may construct InitiatorAuth. Pair state must

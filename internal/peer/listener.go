@@ -1,0 +1,186 @@
+package peer
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+// Only the complete validated hello ends the first-frame watchdog.
+// A shared route can use handoff and revision later. This step does
+// not reserve a session or identify a contact.
+func (s *slot) admitHello(raw []byte) (*parsedHello, error) {
+	first, err := parseHello(raw)
+	if err != nil {
+		return nil, err
+	}
+	a := s.pool
+	a.mu.Lock()
+	now := time.Now()
+	if err := s.liveLocked(waiting, now); err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	var dropped *slot
+	if len(a.hello) >= a.cap.hello {
+		dropped = victim(a.hello, s.network)
+		dropped.failLocked(ErrEvicted)
+	}
+	a.hello = append(a.hello, s)
+	s.unqueueLocked()
+	s.handoff = now
+	s.armLocked(helloStage, now.Add(helloBudget))
+	a.mu.Unlock()
+	if dropped != nil {
+		dropped.close()
+	}
+
+	// A canceled encapsulation or signature can still be running.
+	// Bound actual work separately from membership of the hello pool.
+	select {
+	case a.workers <- struct{}{}:
+		a.mu.Lock()
+		s.worker = true
+		err = s.liveLocked(helloStage, time.Now())
+		a.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	case <-s.ctx.Done():
+		return nil, context.Cause(s.ctx)
+	}
+	return first, nil
+}
+
+// Called by authenticate directly after both proofs and Finished. The
+// authenticated deadline includes constraints, approval and pin commit.
+func (s *slot) admitProof() (time.Time, error) {
+	a := s.pool
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if err := s.liveLocked(helloStage, now); err != nil {
+		return time.Time{}, err
+	}
+	if !s.worker {
+		return time.Time{}, ErrState
+	}
+	if a.auth >= a.cap.auth {
+		return time.Time{}, ErrAdmission
+	}
+	if !s.counted && s.source != "" {
+		if a.sources[s.source] >= a.cap.source {
+			return time.Time{}, ErrAdmission
+		}
+		a.sources[s.source]++
+		s.counted = true
+	}
+	a.auth++
+	s.unqueueLocked()
+	s.releaseWorkerLocked()
+	s.armLocked(authenticated, now.Add(verifyBudget))
+	return s.deadline, nil
+}
+
+func (s *slot) approved() error {
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	now := time.Now()
+	if err := s.liveLocked(authenticated, now); err != nil {
+		return err
+	}
+	s.armLocked(finishing, now.Add(finishBudget))
+	return nil
+}
+
+func (s *slot) live(expected stage) error {
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	return s.liveLocked(expected, time.Now())
+}
+
+func exactFrame(n int) func(int) bool {
+	return func(size int) bool { return size == n }
+}
+
+func writeFrame(w carrier, raw []byte) error {
+	n, err := w.writeFrame(raw)
+	if err == nil && n != len(raw) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
+// accept is driven serially with a preselected local contact. A general
+// listener still needs a post-proof contact selection contract. The
+// caller always releases the slot, including on failed reads or writes.
+func (s *slot) accept() (*verified, error) {
+	if err := s.live(waiting); err != nil {
+		return nil, err
+	}
+	raw, err := s.wire.readFrame(exactFrame(clientSize))
+	if err != nil {
+		return nil, err
+	}
+	first, err := s.admitHello(raw)
+	if err != nil {
+		return nil, err
+	}
+	pending, second, proof, err := s.policy.respond(s.ctx, first)
+	if err != nil {
+		return nil, err
+	}
+	defer pending.discard()
+	pending.slot = s
+	for _, frame := range [][]byte{second, proof} {
+		if err := s.live(helloStage); err != nil {
+			return nil, err
+		}
+		if err := writeFrame(s.wire, frame); err != nil {
+			return nil, err
+		}
+	}
+	layout, err := frameLayout(initiatorAuth)
+	if err != nil {
+		return nil, err
+	}
+	auth, err := s.wire.readFrame(exactFrame(layout.wireSize()))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.live(helloStage); err != nil {
+		return nil, err
+	}
+	return pending.acceptInitiator(auth)
+}
+
+// The reserved decision comes from a separate session owner. Keep the
+// connection in finishing until that owner commits or the attempt ends.
+func (s *slot) reply(
+	v *verified, d decision, reserve func(sessionID) error,
+) error {
+	if v.slot != s {
+		return ErrState
+	}
+	if err := s.live(finishing); err != nil {
+		v.h.discard()
+		return err
+	}
+	err := v.reply(d, reserve, func(raw []byte) (int, error) {
+		if err := s.live(finishing); err != nil {
+			return 0, err
+		}
+		return s.wire.writeFrame(raw)
+	})
+	if err != nil {
+		return err
+	}
+	s.pool.mu.Lock()
+	defer s.pool.mu.Unlock()
+	if err := s.liveLocked(finishing, time.Now()); err != nil {
+		v.h.discard()
+		return err
+	}
+	s.confirmed = v.h.req.permitsSuccess(v.h.result)
+	return nil
+}
