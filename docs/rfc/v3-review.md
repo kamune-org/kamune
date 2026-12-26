@@ -1455,3 +1455,49 @@ using a match to authorize a peer would **defeat** required guarantees.
   and 140 also expose use through size. Keep the §12.2 clarification
   open. An independent expiry owner, atomic trust recheck and complete
   admission remain required before any production transition.
+
+### Broker record evidence
+
+The [protected exchanges](testdata/v3/broker-records.json) use different
+sockets, attempts and channels for listener and dialer. Both setups
+use the same synthetic deployment and cookie epoch. Independent Python,
+OpenSSL and PyCryptodome calculations reproduced 37 setup checkpoints
+per channel, all 19 operation bodies, nonces, associated data and
+ciphertexts, and checked the 38 negative operation and record examples.
+The two existing Matched examples also round-trip unchanged. The four
+retry pairs preserve the operation and change the sequence and nonce.
+
+Three package race runs passed with 89.0% statement coverage. Tests
+cover concurrent claims and close, replay gaps of 63 and 64, large
+jumps, exhaustion, time boundaries, every refusal byte, changed
+correlation fields and redaction. In 60 seconds each, the operation
+fuzzer ran 8,841,526 executions and the record fuzzer ran 8,353,641.
+Three macOS arm64 runs measured 790–851 ns for a 59-byte seal and open,
+853–1,022 ns for 94 bytes and 2.94–3.14 µs for 1,186 bytes.
+
+Both service test packages cross-compiled for amd64 and arm64 on
+Darwin, Linux and Windows. The native matrix now includes their v3
+tests. Local race tests, vet, changed-line lint and workflow checks
+passed. Hosted CI results for this change are pending. Six existing
+lint findings in the legacy broker client and tests are separate.
+
+### Endpoint socket design only
+
+The independent reviewer cleared the isolated RFC011 §10 reader
+design. No implementation or integration is covered. Under §5.0
+demultiplexing and deadline isolation are **unaffected**, path
+assurance is **degraded** and using a source, arrival or match for
+authorization would **defeat** required trust.
+
+- Require one unconnected IPv4 socket, normalize mapped addresses and
+  clear inherited deadlines before accepting ownership. Use one
+  65,536-byte read buffer and two separate 256-entry nonblocking
+  queues. Bound retained payloads at 699,392 bytes. Consume all KBRK
+  packets before path dispatch. Preserve other traffic through 1,500
+  bytes. Follow RFC008 backoff and discard queues on closure.
+- Bound broker writes from before contention by the earliest of the
+  caller deadline, context and one second. Serialize write ownership
+  and deadline changes. Fence cancellation before handoff. Do not
+  hold the state lock over I/O or joins. Wake all waiters on closure.
+- Keep authenticated dispatch, fair admission, registration shutdown,
+  independent expiry and path ownership gated before integration.
