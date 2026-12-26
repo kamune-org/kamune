@@ -130,6 +130,7 @@ type record struct {
 	metadata  *pb.Metadata
 	signed    *signedMessage
 	extension *extension
+	pair      *pairStep
 	data      []byte
 }
 

@@ -28,6 +28,7 @@ type verifier func(context.Context, comparison) error
 type policy struct {
 	pins   peerpin.Owner
 	verify verifier
+	pair   *pairStart
 	key    peercred.Key
 	path   path
 }
@@ -49,6 +50,7 @@ type verified struct {
 	h       *handshake
 	slot    *slot
 	claimed *atomic.Bool
+	pair    *pairStart
 	key     peercred.Key
 	pins    peerpin.Owner
 	pin     peerpin.Revision
@@ -69,6 +71,9 @@ func (p policy) prepare(ctx context.Context, side role) (*pending, error) {
 	}
 	if !before.ValidFor(p.key) {
 		return nil, ErrPinChanged
+	}
+	if err := p.pair.claim(p.key, before); err != nil {
+		return nil, err
 	}
 	if before.Identity != (attest.PublicIdentity{}) {
 		p.path = p.path.withPeers(before.Identity)
@@ -210,7 +215,7 @@ func (a *pending) authenticate(
 	return &verified{
 		ctx: ctx, h: h, slot: a.slot, claimed: new(atomic.Bool),
 		key: a.key, pin: pin, pins: a.pins,
-		path: a.path, req: got.request,
+		path: a.path, req: got.request, pair: a.pair,
 	}, nil
 }
 

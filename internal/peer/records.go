@@ -57,6 +57,7 @@ type recordState struct {
 	done            chan struct{}
 	pongs           chan [8]byte
 	probe           *challenge
+	pair            *pairLink
 	out, in         *direction
 	exporter        []byte
 	local           peercred.Key
@@ -114,6 +115,11 @@ func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
 		done: make(chan struct{}), pongs: make(chan [8]byte, 1),
 	}}
 	keys.exporter = nil
+	r.pair, err = v.pair.link(r)
+	if err != nil {
+		clear(r.exporter)
+		return records{}, err
+	}
 	if err := o.attach(v.ctx, intent, r.invalidate); err != nil {
 		clear(r.exporter)
 		return records{}, err
@@ -151,6 +157,7 @@ func (r records) retireLocked(why ending) func() {
 	o, intent := r.owner, r.attached
 	r.owner, r.attached = nil, attachment{}
 	return func() {
+		r.pair.retired()
 		_ = r.wire.Close()
 		o.detach(intent, why)
 	}
@@ -176,6 +183,26 @@ type outbound struct {
 
 func (r records) send(route pb.Route, data []byte) error {
 	return r.write(outbound{route: route, data: data})
+}
+
+// Share identical record charging and retirement across every route.
+// The caller holds the write queue and mu. Run cleanup outside both.
+func (r records) sealLocked(
+	route pb.Route, data []byte,
+) ([]byte, func(), error) {
+	plain, err := r.out.prepare(r.local, route, data, time.Now())
+	if err != nil {
+		if errors.Is(err, ErrRecordLimit) || errors.Is(err, peercred.ErrClosed) {
+			return nil, r.retireLocked(interrupted), err
+		}
+		return nil, nil, err
+	}
+	defer clear(plain)
+	wire, err := r.out.seal(plain)
+	if err != nil {
+		return nil, r.retireLocked(interrupted), err
+	}
+	return wire, nil, nil
 }
 
 func (r records) write(msg outbound) error {
@@ -210,7 +237,10 @@ func (r records) write(msg outbound) error {
 		if err := validateOperation(e, d.selected, d.types); err != nil {
 			return err
 		}
-	case chat, ping, pong, closeChat, pairing:
+	case pairing:
+		// Only a bound, single-use pairing write may use this route.
+		return ErrPairState
+	case chat, ping, pong, closeChat:
 		// Core routes never depend on an advertisement.
 	default:
 		return ErrRoute
@@ -223,17 +253,8 @@ func (r records) write(msg outbound) error {
 			return err
 		}
 	}
-	plain, err := r.out.prepare(r.local, route, data, time.Now())
+	wire, cleanup, err := r.sealLocked(route, data)
 	if err != nil {
-		if errors.Is(err, ErrRecordLimit) || errors.Is(err, peercred.ErrClosed) {
-			cleanup = r.retireLocked(interrupted)
-		}
-		return err
-	}
-	wire, err := r.out.seal(plain)
-	clear(plain)
-	if err != nil {
-		cleanup = r.retireLocked(interrupted)
 		return err
 	}
 	if p != nil {
@@ -298,6 +319,17 @@ func (r records) read(evidence bool) (record, error) {
 		return record{}, err
 	}
 	switch rec.metadata.Route {
+	case pairing:
+		r.mu.Unlock()
+		step, err := r.pair.receive(rec.data)
+		r.mu.Lock()
+		if r.in == nil {
+			return record{}, ErrRetired
+		}
+		if err != nil || step == nil {
+			return record{}, err
+		}
+		return record{pair: step}, nil
 	case capabilities:
 		return record{}, r.discovery.receive(rec.data)
 	case sessionData:
