@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -19,53 +20,53 @@ import (
 // belong to one contact in one store lifetime. No production fallback.
 type memoryPins struct {
 	mu                    sync.Mutex
-	state                 pinRevision
+	state                 peerpin.Revision
 	readsFail, writesFail bool
 	writes                int
 	waitForCommit         <-chan struct{}
 }
 
 func testPins(local peercred.Key) *memoryPins {
-	return &memoryPins{state: pinRevision{scope: &pinScope{local: local.Identity()}}}
+	return &memoryPins{state: peerpin.Revision{Scope: peerpin.NewScope(local), Contact: peerpin.Contact{1}}}
 }
 
-func (m *memoryPins) snapshot(ctx context.Context) (pinRevision, error) {
+func (m *memoryPins) Snapshot(ctx context.Context) (peerpin.Revision, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.readsFail {
-		return pinRevision{}, io.ErrUnexpectedEOF
+		return peerpin.Revision{}, io.ErrUnexpectedEOF
 	}
 	return m.state, ctx.Err()
 }
 
-func (m *memoryPins) commit(ctx context.Context, before pinRevision, id attest.PublicIdentity) (pinRevision, error) {
+func (m *memoryPins) Commit(ctx context.Context, before peerpin.Revision, id attest.PublicIdentity) (peerpin.Revision, error) {
 	if m.waitForCommit != nil {
 		<-m.waitForCommit
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return pinRevision{}, err
+		return peerpin.Revision{}, err
 	}
 	if before != m.state {
-		return pinRevision{}, ErrPinChanged
+		return peerpin.Revision{}, ErrPinChanged
 	}
-	if before.identity == id {
+	if before.Identity == id {
 		return before, nil
 	}
-	if before.identity != (attest.PublicIdentity{}) || id == (attest.PublicIdentity{}) {
-		return pinRevision{}, ErrPeerKeyMismatch
+	if before.Identity != (attest.PublicIdentity{}) || id == (attest.PublicIdentity{}) {
+		return peerpin.Revision{}, ErrPeerKeyMismatch
 	}
 	if m.writesFail {
-		return pinRevision{}, io.ErrShortWrite
+		return peerpin.Revision{}, io.ErrShortWrite
 	}
-	m.state.revision++
-	m.state.identity = id
+	m.state.Number++
+	m.state.Identity = id
 	m.writes++
 	return m.state, nil
 }
 
-func (m *memoryPins) change(fn func(*pinRevision)) {
+func (m *memoryPins) change(fn func(*peerpin.Revision)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	fn(&m.state)
@@ -123,10 +124,10 @@ func TestVerificationBeforePin(t *testing.T) {
 		pins := p.pins.(*memoryPins)
 		calls := 0
 		p.verify = func(ctx context.Context, q comparison) error {
-			state, err := pins.snapshot(ctx)
+			state, err := pins.Snapshot(ctx)
 			a.NoError(err)
 			a.Equal(calls > 0, q.pinned)
-			a.Equal(calls > 0, state.identity == remote.Identity())
+			a.Equal(calls > 0, state.Identity == remote.Identity())
 			a.Equal(side, q.side)
 			a.Equal(local.Identity(), q.local)
 			a.Equal(remote.Identity(), q.candidate)
@@ -141,7 +142,7 @@ func TestVerificationBeforePin(t *testing.T) {
 			v, err := accept()
 			a.NoError(err)
 			a.Equal(pins.state, v.pin)
-			a.Equal(remote.Identity(), v.pin.identity)
+			a.Equal(remote.Identity(), v.pin.Identity)
 			a.Equal(1, pins.writes)
 			a.Equal(round+1, calls)
 			v.h.discard()
@@ -186,15 +187,15 @@ func TestPolicyDenial(t *testing.T) {
 					case "cancelled":
 						cancel()
 					case "reopened":
-						pins.change(func(state *pinRevision) {
-							state.scope = &pinScope{local: local.Identity()}
+						pins.change(func(state *peerpin.Revision) {
+							state.Scope = peerpin.NewScope(local)
 						})
 					case "enrolled-and-deleted":
-						pins.change(func(state *pinRevision) {
-							state.identity = unknown.Identity()
-							state.revision++
-							state.identity = attest.PublicIdentity{}
-							state.revision++
+						pins.change(func(state *peerpin.Revision) {
+							state.Identity = unknown.Identity()
+							state.Number++
+							state.Identity = attest.PublicIdentity{}
+							state.Number++
 						})
 					}
 					return nil
@@ -236,7 +237,7 @@ func TestPolicyDenial(t *testing.T) {
 				a.Nil(verified)
 				a.Equal(tc.calls, calls)
 				a.Zero(pins.writes)
-				a.Zero(pins.state.identity)
+				a.Zero(pins.state.Identity)
 				_, err = accept()
 				a.ErrorIs(err, ErrState)
 			})
@@ -253,7 +254,8 @@ func TestPreflightBlocksBeforeHello(t *testing.T) {
 	local, remote := freshKey(t), freshKey(t)
 	p := testPolicy(local, remote.Identity())
 	pins := p.pins.(*memoryPins)
-	pins.state.identity = remote.Identity()
+	pins.state.Identity = remote.Identity()
+	pins.state.Number = 1
 	p.path = p.path.withPeers(freshKey(t).Identity())
 	c, wire, err := p.start(t.Context())
 	a.ErrorIs(err, ErrPeerKeyMismatch)
@@ -295,8 +297,8 @@ func TestPinSurvivesRefusalAndLostConfirm(t *testing.T) {
 		}
 		left.h.discard()
 		right.h.discard()
-		a.Equal(remote.Identity(), cp.pins.(*memoryPins).state.identity)
-		a.Equal(local.Identity(), sp.pins.(*memoryPins).state.identity)
+		a.Equal(remote.Identity(), cp.pins.(*memoryPins).state.Identity)
+		a.Equal(local.Identity(), sp.pins.(*memoryPins).state.Identity)
 	}
 }
 
@@ -398,7 +400,7 @@ func TestRecheckBeforeInitiatorDisclosure(t *testing.T) {
 	p := testPolicy(local, remote.Identity())
 	v, err := pendingApproval(t, t.Context(), p, remote, dialer)()
 	a.NoError(err)
-	p.pins.(*memoryPins).change(func(state *pinRevision) { state.revision++ })
+	p.pins.(*memoryPins).change(func(state *peerpin.Revision) { state.Number++ })
 	wire, err := v.initiate(request{mode: wantNew})
 	a.ErrorIs(err, ErrPinChanged)
 	a.Nil(wire)
@@ -413,10 +415,29 @@ func TestRecheckBeforeConfirm(t *testing.T) {
 	a.NoError(err)
 	var out bytes.Buffer
 	err = v.reply(decision{outcome: newSession}, func(id sessionID) error {
-		p.pins.(*memoryPins).change(func(state *pinRevision) { state.revision++ })
+		p.pins.(*memoryPins).change(func(state *peerpin.Revision) { state.Number++ })
 		return nil
 	}, out.Write)
 	a.ErrorIs(err, ErrPinChanged)
 	a.Zero(out.Len())
 	a.Nil(v.h.secret)
+}
+
+func TestSignerScopeMismatch(t *testing.T) {
+	a := require.New(t)
+	v := recorded(t)
+	one := v.key(t, "initiator")
+	two := v.key(t, "initiator")
+	a.Equal(one.Identity(), two.Identity())
+	p := testPolicy(one, freshKey(t).Identity())
+	p.key = two
+	_, wire, err := p.start(t.Context())
+	a.ErrorIs(err, ErrPinChanged)
+	a.Nil(wire)
+	p.key = one
+	_, err = p.prepare(t.Context(), dialer)
+	a.NoError(err)
+	one.Close()
+	_, err = p.prepare(t.Context(), dialer)
+	a.ErrorIs(err, ErrPinChanged)
 }

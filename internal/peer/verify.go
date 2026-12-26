@@ -6,36 +6,14 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 var (
 	ErrVerification = errors.New("peer verification failed")
-	ErrPinChanged   = errors.New("peer pin or context changed")
+	ErrPinChanged   = peerpin.ErrChanged
 )
-
-// One immutable scope per contact in one local store lifetime. Opening
-// the same store again must use a new scope, even with unchanged keys.
-type pinScope struct {
-	local attest.PublicIdentity
-}
-
-type pinRevision struct {
-	scope    *pinScope
-	identity attest.PublicIdentity
-	revision uint64
-}
-
-// The owner serializes commit with cancellation, revocation and close.
-// Check the exact snapshot, including absence, before writing. Recheck
-// unchanged pins without writing. Never reuse a revision after deletion.
-// There is no default owner or in-memory fallback.
-type pinOwner interface {
-	snapshot(context.Context) (pinRevision, error)
-	commit(
-		context.Context, pinRevision, attest.PublicIdentity,
-	) (pinRevision, error)
-}
 
 // Approval of this specific identity grants no pairing or recovery rights.
 type comparison struct {
@@ -47,7 +25,7 @@ type comparison struct {
 type verifier func(context.Context, comparison) error
 
 type policy struct {
-	pins   pinOwner
+	pins   peerpin.Owner
 	verify verifier
 	key    peercred.Key
 	path   path
@@ -58,7 +36,7 @@ type pending struct {
 	ctx    context.Context
 	client *pendingHello
 	server *handshake
-	before pinRevision
+	before peerpin.Revision
 	policy
 }
 
@@ -68,8 +46,8 @@ type verified struct {
 	ctx  context.Context
 	h    *handshake
 	key  peercred.Key
-	pins pinOwner
-	pin  pinRevision
+	pins peerpin.Owner
+	pin  peerpin.Revision
 	path path
 	req  request
 }
@@ -81,15 +59,15 @@ func (p policy) prepare(ctx context.Context, side role) (*pending, error) {
 	if p.verify == nil || p.pins == nil {
 		return nil, ErrVerification
 	}
-	before, err := p.pins.snapshot(ctx)
+	before, err := p.pins.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if before.scope == nil || before.scope.local != p.key.Identity() {
+	if !before.ValidFor(p.key) {
 		return nil, ErrPinChanged
 	}
-	if before.identity != (attest.PublicIdentity{}) {
-		p.path = p.path.withPeers(before.identity)
+	if before.Identity != (attest.PublicIdentity{}) {
+		p.path = p.path.withPeers(before.Identity)
 	}
 	if err := p.path.preflight(side, p.key.Identity()); err != nil {
 		return nil, err
@@ -183,12 +161,12 @@ func (a *pending) authenticate(
 	if err := a.path.check(h.side, local, got.identity); err != nil {
 		return nil, err
 	}
-	if err := checkRevision(ctx, a.pins, a.before); err != nil {
+	if err := checkRevision(ctx, a.pins, a.before, a.key); err != nil {
 		return nil, err
 	}
 	q := comparison{
 		local: local, candidate: got.identity, side: h.side,
-		pinned: a.before.identity == got.identity,
+		pinned: a.before.Identity == got.identity,
 	}
 	// The verifier must honor cancellation. Only this attempt can
 	// consume its synchronous result. It never gets a storage handle.
@@ -200,13 +178,14 @@ func (a *pending) authenticate(
 	if err := vctx.Err(); err != nil {
 		return nil, errors.Join(ErrVerification, err)
 	}
-	pin, err := a.pins.commit(vctx, a.before, got.identity)
+	pin, err := a.pins.Commit(vctx, a.before, got.identity)
 	if err != nil {
 		return nil, err
 	}
-	if pin.scope != a.before.scope || pin.identity != got.identity ||
+	if !pin.ValidFor(a.key) || pin.Scope != a.before.Scope ||
+		pin.Contact != a.before.Contact || pin.Identity != got.identity ||
 		(q.pinned && pin != a.before) ||
-		(!q.pinned && pin.revision <= a.before.revision) {
+		(!q.pinned && pin.Number <= a.before.Number) {
 		return nil, ErrPinChanged
 	}
 	if err := vctx.Err(); err != nil {
@@ -218,12 +197,15 @@ func (a *pending) authenticate(
 	}, nil
 }
 
-func checkRevision(ctx context.Context, pins pinOwner, pin pinRevision) error {
-	current, err := pins.snapshot(ctx)
+func checkRevision(
+	ctx context.Context, pins peerpin.Owner, pin peerpin.Revision,
+	key peercred.Key,
+) error {
+	current, err := pins.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	if current != pin {
+	if current != pin || !pin.ValidFor(key) {
 		return ErrPinChanged
 	}
 	return ctx.Err()
@@ -232,7 +214,7 @@ func checkRevision(ctx context.Context, pins pinOwner, pin pinRevision) error {
 // Only a verified dialer may construct InitiatorAuth. Pair state must
 // have authorized the request and armed any required durable check first.
 func (v *verified) initiate(r request) ([]byte, error) {
-	if err := checkRevision(v.ctx, v.pins, v.pin); err != nil {
+	if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 		v.h.discard()
 		return nil, err
 	}
@@ -245,7 +227,7 @@ func (v *verified) initiate(r request) ([]byte, error) {
 func (v *verified) reply(
 	d decision, reserve func(sessionID) error, write func([]byte) (int, error),
 ) error {
-	if err := checkRevision(v.ctx, v.pins, v.pin); err != nil {
+	if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 		v.h.discard()
 		return err
 	}
@@ -254,7 +236,7 @@ func (v *verified) reply(
 		return ErrState
 	}
 	return v.h.reply(d, reserve, func(wire []byte) (int, error) {
-		if err := checkRevision(v.ctx, v.pins, v.pin); err != nil {
+		if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 			return 0, err
 		}
 		return write(wire)

@@ -163,3 +163,14 @@ func verify(id attest.PublicIdentity, message, proof []byte) error {
 	}
 	return nil
 }
+
+// SameActive reports whether both handles share one live signing state.
+// The owner still has to serialize the operation itself with close.
+func (k Key) SameActive(other Key) bool {
+	if k.state == nil || k.state != other.state {
+		return false
+	}
+	k.state.mu.RLock()
+	defer k.state.mu.RUnlock()
+	return k.state.ml != nil
+}
