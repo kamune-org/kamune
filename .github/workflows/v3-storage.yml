@@ -45,6 +45,10 @@ jobs:
           go test -race -count=1 -v -run '^TestV3' ./internal/engine
       - name: Check durable transitions and UDP admission
         run: go test -race -count=1 ./internal/peerstate ./internal/udppath
+      - name: Check native relay and broker exchanges and frozen vectors
+        run: >-
+          go test -race -count=1 -run '^(TestV3|FuzzV3)'
+          ./pkg/relayconn/relayleg ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
       - name: Check live UDP chat and verifier capacity

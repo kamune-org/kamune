@@ -102,18 +102,22 @@ func logicalV3(flight [][]byte, offset int) []byte {
 
 func captureSetupV3(t testing.TB) v3SetupVector {
 	t.Helper()
+	return freezeSetupV3(t, newSetupV3(t), "broker.setup")
+}
+
+func freezeSetupV3(t testing.TB, x *setupV3, name string) v3SetupVector {
+	t.Helper()
 	a := require.New(t)
-	x := newSetupV3(t)
 	sk, err := x.c.state.clientKey.Bytes()
 	a.NoError(err)
 	defer clear(sk)
 	x.s.state.limits = v3Limits{3599, 119, 1000000, 1000000000}
 	x.complete(t)
 	c, s := logicalV3(x.client, 128), logicalV3(x.server, 26)
-	v := v3SetupVector{ID: "broker.setup", Expected: map[string]string{}, Reject: rejectSetupV3()}
+	v := v3SetupVector{ID: name, Expected: map[string]string{}, Reject: rejectSetupV3()}
 	in := &v.Input
 	in.Deployment = "core.identity"
-	in.Observed = clientAddrV3.String()
+	in.Observed = x.c.state.route.local.String()
 	in.Broker = serverAddrV3.String()
 	in.Stamp = x.now.Now().Unix()
 	in.CookieKey = hex.EncodeToString(x.cookies.keys[in.Stamp/60%2].secret[:])
@@ -150,7 +154,12 @@ func (v v3SetupVector) start(t testing.TB) *setupV3 {
 	a := require.New(t)
 	in := v.Input
 	a.Equal("core.identity", in.Deployment)
-	a.Equal(clientAddrV3, netip.MustParseAddrPort(in.Observed))
+	client, service := clientRouteV3, serverRouteV3
+	if v.ID == "broker.setup.dialer" {
+		client = dialRouteV3()
+		service.remote = client.local
+	}
+	a.Equal(client.local, netip.MustParseAddrPort(in.Observed))
 	a.Equal(serverAddrV3, netip.MustParseAddrPort(in.Broker))
 	now := &clockV3{now: time.Unix(in.Stamp, 0).UTC()}
 	d := deploymentV3(t)
@@ -159,9 +168,9 @@ func (v v3SetupVector) start(t testing.TB) *setupV3 {
 	key := hexV3(t, in.CookieKey)
 	a.Len(key, 32)
 	r.keys[epoch%2] = v3CookieKey{secret: [32]byte(key), born: now.Now(), epoch: epoch}
-	c, err := reserveV3(now, clientRouteV3).reserve()
+	c, err := reserveV3(now, client).reserve()
 	a.NoError(err)
-	c.approval = v3Approval{route: clientRouteV3, pin: d.Identity()}
+	c.approval = v3Approval{route: client, pin: d.Identity()}
 	attempt := hexV3(t, in.Attempt)
 	a.Len(attempt, 16)
 	c.id = v3ID(attempt)
@@ -181,7 +190,7 @@ func (v v3SetupVector) start(t testing.TB) *setupV3 {
 	c.setFlight(v3Cookie, [][]byte{p[:]})
 	channel := hexV3(t, in.Channel)
 	a.Len(channel, 16)
-	sr := reserveV3(now, serverRouteV3)
+	sr := reserveV3(now, service)
 	l := in.Limits
 	sr.limits = v3Limits{l[0], l[1], l[2], l[3]}
 	server, err := awaitV3(sr, c.id, v3ID(channel), r, d.Broker())
@@ -301,7 +310,7 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	x.issueReady(t)
 	check("ready_ad", x.ready[:38])
 	check("ready", x.ready)
-	out, err = x.c.feed(clientRouteV3, x.ready)
+	out, err = x.c.feed(x.c.state.route, x.ready)
 	a.NoError(err)
 	a.Zero(out)
 	a.Equal(x.s.state.limits, x.c.state.limits)
@@ -368,18 +377,18 @@ func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
 	var receiver v3Attempt
 	switch tc.Packet {
 	case "probe":
-		reply, e := x.cookies.issue(clientAddrV3, wire)
+		reply, e := x.cookies.issue(x.s.state.route.remote, wire)
 		a.ErrorIs(e, want)
 		a.Nil(reply)
 		return
 	case "cookie":
 		receiver = x.c
-		out, err = x.c.feed(clientRouteV3, wire)
+		out, err = x.c.feed(x.c.state.route, wire)
 		if err == nil {
 			// The client cannot check the broker's private MAC.
 			receiver = x.s
 			a.Len(out.wire, 2)
-			out, err = x.s.feed(serverRouteV3, out.wire[0])
+			out, err = x.s.feed(x.s.state.route, out.wire[0])
 		}
 	case "client_fragment_0", "client_fragment_1":
 		x.toClientHello(t)

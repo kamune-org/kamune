@@ -57,12 +57,14 @@ func testSetupV3(t testing.TB, d peercred.Deployment, approval v3Approval) *setu
 	a := require.New(t)
 	now := timeV3()
 	r := &v3Cookies{clock: now}
-	c, wire, err := beginV3(reserveV3(now, clientRouteV3), approval)
+	client, service := approval.route, serverRouteV3
+	service.remote = client.local
+	c, wire, err := beginV3(reserveV3(now, client), approval)
 	a.NoError(err)
 	a.Len(wire, 1)
 	channel, err := randomIDV3()
 	a.NoError(err)
-	s, err := awaitV3(reserveV3(now, serverRouteV3), packetV3(t, wire[0]).id, channel, r, d.Broker())
+	s, err := awaitV3(reserveV3(now, service), packetV3(t, wire[0]).id, channel, r, d.Broker())
 	a.NoError(err)
 	x := &setupV3{now: now, cookies: r, d: d, c: c, s: s, p: wire[0]}
 	t.Cleanup(x.close)
@@ -91,10 +93,10 @@ func deliverV3(t testing.TB, to v3Attempt, flight [][]byte) (v3Result, error) {
 func (x *setupV3) toClientHello(t testing.TB) {
 	t.Helper()
 	a := require.New(t)
-	b, err := x.cookies.issue(clientAddrV3, x.p)
+	b, err := x.cookies.issue(x.s.state.route.remote, x.p)
 	a.NoError(err)
 	x.b = b
-	out, err := x.c.feed(clientRouteV3, b)
+	out, err := x.c.feed(x.c.state.route, b)
 	a.NoError(err)
 	a.Len(out.wire, 2)
 	x.client = out.wire
@@ -122,7 +124,7 @@ func (x *setupV3) toConfirm(t testing.TB) {
 
 func (x *setupV3) issueReady(t testing.TB) {
 	t.Helper()
-	out, err := x.s.feed(serverRouteV3, x.f)
+	out, err := x.s.feed(x.s.state.route, x.f)
 	a := require.New(t)
 	a.NoError(err)
 	a.Len(out.wire, 1)
@@ -133,7 +135,7 @@ func (x *setupV3) complete(t testing.TB) {
 	t.Helper()
 	x.toConfirm(t)
 	x.issueReady(t)
-	out, err := x.c.feed(clientRouteV3, x.ready)
+	out, err := x.c.feed(x.c.state.route, x.ready)
 	a := require.New(t)
 	a.NoError(err)
 	a.Zero(out)
