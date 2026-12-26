@@ -15,7 +15,7 @@ var reOpenFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
 
 // ReOpenFile targets the original object. Sharing reads only excludes
 // competing writers and deletion before Bolt releases its read lock.
-func promoteV3(f *os.File) (*os.File, error) {
+func promoteV3(_ *v3Location, f *os.File) (*os.File, error) {
 	defer runtime.KeepAlive(f)
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(

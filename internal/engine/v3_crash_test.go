@@ -1,0 +1,90 @@
+//go:build darwin || linux || windows
+
+package engine
+
+import (
+	"context"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Exit without running any cleanup, with the relevant handles still live.
+func TestV3ReopenProcessExit(t *testing.T) {
+	const stopped = 42
+	pass := []byte("test")
+	a := require.New(t)
+	if args := flag.Args(); len(args) == 3 && args[0] == "v3-exit" {
+		stage, path := args[1], args[2]
+		if stage == "writer" {
+			db, err := reopenV3(path, pass)
+			a.NoError(err)
+			defer runtime.KeepAlive(db)
+			os.Exit(stopped)
+		}
+		_, err := prepareV3(path, pass, func(l *v3Location, f *os.File) (*os.File, error) {
+			if stage == "validated" {
+				os.Exit(stopped)
+			}
+			a.Equal("promoted", stage)
+			w, err := promoteV3(l, f)
+			a.NoError(err)
+			defer runtime.KeepAlive(w)
+			os.Exit(stopped)
+			return w, nil
+		})
+		t.Fatalf("missed exit point: %v", err)
+	}
+
+	exe, err := os.Executable()
+	a.NoError(err)
+	for _, stage := range []string{"validated", "promoted", "writer"} {
+		t.Run(stage, func(t *testing.T) {
+			a := require.New(t)
+			path := filepath.Join(t.TempDir(), "db")
+			id, err := createV3Store(path, pass)
+			a.NoError(err)
+			file := testV3File(path)
+			// File.Stat records the file ID immediately, even on Windows.
+			f, err := os.Open(file)
+			a.NoError(err)
+			before, err := f.Stat()
+			a.NoError(err)
+			a.NoError(f.Close())
+			data, err := os.ReadFile(file)
+			a.NoError(err)
+			check := checkV3ExitMetadata(t, path)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestV3ReopenProcessExit$",
+				"--", "v3-exit", stage, path)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			a.ErrorAs(err, &exit, "%s", out)
+			a.Equal(stopped, exit.ExitCode(), "%s", out)
+
+			check(stage == "writer")
+			after, err := os.Stat(file)
+			a.NoError(err)
+			a.True(os.SameFile(before, after))
+			a.Equal(before.Mode(), after.Mode())
+			got, err := os.ReadFile(file)
+			a.NoError(err)
+			a.Equal(data, got)
+			db, err := reopenV3(path, pass)
+			a.NoError(err)
+			state, err := inspectV3(db, pass)
+			a.NoError(err)
+			a.Equal(id, state.identity)
+			a.NoError(db.Close())
+			check(true)
+		})
+	}
+}

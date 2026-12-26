@@ -42,6 +42,7 @@ func inspectV3(db *bolt.DB, pass []byte) (v3State, error) {
 // A candidate owns a descriptor for the validated file. The caller must
 // finish the handoff or close it. Never reopen the user's path for writing.
 type v3Candidate struct {
+	loc   *v3Location
 	file  *os.File
 	info  os.FileInfo
 	state v3State
@@ -58,35 +59,41 @@ func reopenV3(path string, pass []byte) (*bolt.DB, error) {
 	return c.finish(pass, 5*time.Second)
 }
 
+type v3Promoter func(*v3Location, *os.File) (*os.File, error)
+
 // Hold Bolt's read lock through validation, snapshot and acquisition of
 // a distinct writable descriptor. Only the platform code can promote it.
 func prepareV3(
-	path string, pass []byte, promote func(*os.File) (*os.File, error),
+	path string, pass []byte, promote v3Promoter,
 ) (*v3Candidate, error) {
 	if len(pass) == 0 {
 		return nil, ErrV3Passphrase
 	}
-	f, err := openV3Input(path)
+	loc, err := pinV3(path, false)
 	if err != nil {
 		return nil, err
+	}
+	f, err := loc.open(false)
+	if err != nil {
+		return nil, errors.Join(err, loc.close())
 	}
 	db, err := openV3Reader(f)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, loc.close())
 	}
-	c, err := stageV3(db, f, pass, promote)
+	c, err := loc.stage(db, f, pass, promote)
 	if err = errors.Join(err, db.Close()); err != nil {
 		if c != nil {
 			err = errors.Join(err, c.file.Close())
 		}
-		return nil, err
+		return nil, errors.Join(err, loc.close())
 	}
 	return c, nil
 }
 
-func stageV3(
+func (loc *v3Location) stage(
 	db *bolt.DB, f *os.File, pass []byte,
-	promote func(*os.File) (*os.File, error),
+	promote v3Promoter,
 ) (*v3Candidate, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -99,14 +106,14 @@ func stageV3(
 	if err != nil {
 		return nil, err
 	}
-	if err := checkV3Path(f.Name(), info); err != nil {
+	if err := loc.check(info); err != nil {
 		return nil, err
 	}
 	sum, err := snapshotV3(f, info)
 	if err != nil {
 		return nil, err
 	}
-	w, err := promote(f)
+	w, err := promote(loc, f)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +121,7 @@ func stageV3(
 	if err != nil || !os.SameFile(info, got) {
 		return nil, errors.Join(ErrV3Changed, err, w.Close())
 	}
-	return &v3Candidate{file: w, info: info, state: state, sum: sum}, nil
+	return &v3Candidate{loc: loc, file: w, info: info, state: state, sum: sum}, nil
 }
 
 // Path checks detect stale opens. They never authorize a writable open.
@@ -149,6 +156,19 @@ func snapshotV3(f *os.File, info os.FileInfo) ([32]byte, error) {
 func (c *v3Candidate) finish(
 	pass []byte, wait time.Duration,
 ) (*bolt.DB, error) {
+	db, err := c.openWriter(pass, wait)
+	if closeErr := c.loc.close(); closeErr != nil {
+		if db != nil {
+			err = errors.Join(err, db.Close())
+		}
+		return nil, errors.Join(err, closeErr)
+	}
+	return db, err
+}
+
+func (c *v3Candidate) openWriter(
+	pass []byte, wait time.Duration,
+) (*bolt.DB, error) {
 	f := c.file
 	if err := excludeV3Writers(f, wait); err != nil {
 		return nil, errors.Join(err, f.Close())
@@ -157,7 +177,7 @@ func (c *v3Candidate) finish(
 	if err != nil || sum != c.sum {
 		return nil, errors.Join(ErrV3Changed, err, f.Close())
 	}
-	if err := checkV3Path(f.Name(), c.info); err != nil {
+	if err := c.loc.check(c.info); err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	db, err := bolt.Open(f.Name(), 0, &bolt.Options{
@@ -174,7 +194,7 @@ func (c *v3Candidate) finish(
 	if err != nil || got != c.state {
 		return nil, errors.Join(ErrV3Changed, err, db.Close())
 	}
-	if err := checkV3Path(f.Name(), c.info); err != nil {
+	if err := c.loc.check(c.info); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil

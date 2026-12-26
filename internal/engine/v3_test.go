@@ -14,6 +14,23 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
+// These helpers only address on-disk test fixtures. The engine always
+// receives the public store path.
+func testV3File(path string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(path, "store.bolt")
+	}
+	return path
+}
+
+func newV3Fixture(t *testing.T, path string) string {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		require.New(t).NoError(os.Mkdir(path, 0700))
+	}
+	return testV3File(path)
+}
+
 func TestV3ExclusiveCreation(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "store")
@@ -52,7 +69,7 @@ func TestV3ExclusiveCreation(t *testing.T) {
 		a.Zero(got.id)
 	}
 	a.NotZero(winner)
-	before, err := os.ReadFile(path)
+	before, err := os.ReadFile(testV3File(path))
 	a.NoError(err)
 	wire, err := winner.MarshalBinary()
 	a.NoError(err)
@@ -69,7 +86,7 @@ func TestV3ExclusiveCreation(t *testing.T) {
 	reopened, err := readV3Store(path, pass)
 	a.NoError(err)
 	a.Equal(winner, reopened)
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(testV3File(path))
 	a.NoError(err)
 	a.Equal(before, after)
 }
@@ -81,18 +98,18 @@ func TestV3ReadUsesOriginalHandle(t *testing.T) {
 	pass := []byte("test")
 	id, err := createV3Store(path, pass)
 	a.NoError(err)
-	f, err := os.Open(path)
+	f, err := os.Open(testV3File(path))
 	a.NoError(err)
 	// A change to the name after open cannot change which bytes we validate.
 	if runtime.GOOS != "windows" {
-		a.NoError(os.Rename(path, filepath.Join(dir, "original")))
-		a.NoError(os.WriteFile(path, []byte("replacement"), 0600))
+		a.NoError(os.Rename(testV3File(path), filepath.Join(dir, "original")))
+		a.NoError(os.WriteFile(testV3File(path), []byte("replacement"), 0600))
 	}
 	got, err := readV3File(f, pass)
 	a.NoError(err)
 	a.Equal(id, got)
 	if runtime.GOOS != "windows" {
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(testV3File(path))
 		a.NoError(err)
 		a.Equal("replacement", string(b))
 	}
@@ -103,12 +120,18 @@ func TestV3ReadUsesOriginalHandle(t *testing.T) {
 func checkV3Refusal(t *testing.T, path string, pass []byte, want error) {
 	t.Helper()
 	a := require.New(t)
-	a.NoError(os.Chmod(path, 0644))
-	before, err := os.ReadFile(path)
+	file := path
+	entry, err := os.Stat(path)
 	a.NoError(err)
-	info, err := os.Stat(path)
+	if entry.IsDir() {
+		file = testV3File(path)
+	}
+	a.NoError(os.Chmod(file, 0644))
+	before, err := os.ReadFile(file)
 	a.NoError(err)
-	files, err := os.ReadDir(filepath.Dir(path))
+	info, err := os.Stat(file)
+	a.NoError(err)
+	files, err := os.ReadDir(filepath.Dir(file))
 	a.NoError(err)
 	id, err := readV3Store(path, pass)
 	a.Error(err)
@@ -120,14 +143,14 @@ func checkV3Refusal(t *testing.T, path string, pass []byte, want error) {
 	id, err = createV3Store(path, pass)
 	a.ErrorIs(err, os.ErrExist)
 	a.Zero(id)
-	after, err := os.ReadFile(path)
+	after, err := os.ReadFile(file)
 	a.NoError(err)
 	a.Equal(before, after)
-	end, err := os.Stat(path)
+	end, err := os.Stat(file)
 	a.NoError(err)
 	a.True(os.SameFile(info, end))
 	a.Equal(info.Mode(), end.Mode())
-	remaining, err := os.ReadDir(filepath.Dir(path))
+	remaining, err := os.ReadDir(filepath.Dir(file))
 	a.NoError(err)
 	a.Len(remaining, len(files))
 }
@@ -140,7 +163,7 @@ func TestV3RejectForeignStores(t *testing.T) {
 	a.ErrorIs(err, ErrV3Format)
 	for _, input := range []string{"", "not a database"} {
 		path := filepath.Join(t.TempDir(), "bad")
-		a.NoError(os.WriteFile(path, []byte(input), 0600))
+		a.NoError(os.WriteFile(newV3Fixture(t, path), []byte(input), 0600))
 		checkV3Refusal(t, path, pass, nil)
 	}
 
@@ -164,7 +187,7 @@ func TestV3InterruptedCreation(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "store")
 	pass := []byte("test")
-	db, err := bolt.Open(path, 0600, nil)
+	db, err := bolt.Open(newV3Fixture(t, path), 0600, nil)
 	a.NoError(err)
 	abort := errors.New("abort before commit")
 	err = db.Update(func(tx *bolt.Tx) error {
@@ -186,15 +209,16 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 	a.NoError(err)
 	wire, err := id.MarshalBinary()
 	a.NoError(err)
-	original, err := os.ReadFile(source)
+	original, err := os.ReadFile(testV3File(source))
 	a.NoError(err)
 	mutate := func(name string, want error, fn func(*bolt.Bucket) error) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 			path := filepath.Join(t.TempDir(), "copy")
-			a.NoError(os.WriteFile(path, original, 0600))
-			db, err := bolt.Open(path, 0600, nil)
+			file := newV3Fixture(t, path)
+			a.NoError(os.WriteFile(file, original, 0600))
+			db, err := bolt.Open(file, 0600, nil)
 			a.NoError(err)
 			a.NoError(db.Update(func(tx *bolt.Tx) error {
 				return fn(tx.Bucket([]byte(v3Bucket)))
@@ -273,7 +297,7 @@ func assertNoV3Promotion(t *testing.T, path string, pass []byte) {
 	t.Helper()
 	a := require.New(t)
 	calls := 0
-	c, err := prepareV3(path, pass, func(*os.File) (*os.File, error) {
+	c, err := prepareV3(path, pass, func(*v3Location, *os.File) (*os.File, error) {
 		calls++
 		return nil, ErrV3Reopen
 	})

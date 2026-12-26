@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
@@ -24,12 +25,20 @@ func TestV3ReopenWindowsSharing(t *testing.T) {
 	a.Nil(db)
 	a.NoError(prior.Close())
 
-	db, err = reopenV3(path, pass)
+	// Cover the interval before Bolt acquires its exclusive lock too.
+	checkSharing := func() {
+		t.Helper()
+		other, err := os.OpenFile(path, os.O_RDWR, 0)
+		a.ErrorIs(err, windows.ERROR_SHARING_VIOLATION)
+		a.Nil(other)
+		a.Error(os.Rename(path, path+".moved"))
+	}
+	c, err := prepareV3(path, pass, promoteV3)
 	a.NoError(err)
-	other, err := os.OpenFile(path, os.O_RDWR, 0)
-	a.ErrorIs(err, windows.ERROR_SHARING_VIOLATION)
-	a.Nil(other)
-	a.Error(os.Rename(path, path+".moved"))
+	checkSharing()
+	db, err = c.finish(pass, time.Second)
+	a.NoError(err)
+	checkSharing()
 	a.NoError(db.Close())
 	next, err := reopenV3(path, pass)
 	a.NoError(err)

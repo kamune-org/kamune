@@ -9,9 +9,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Don't block on a FIFO or follow a replacement symlink at the leaf.
+func openV3Input(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+}
+
+// On Linux the group mode bits bound effective ACL grants.
+func v3FileAccess(*os.File) bool { return true }
+
 // Use a kernel magic link in the trusted local procfs. Do not resolve
 // the link to a pathname. Keep the source descriptor live throughout.
-func promoteV3(f *os.File) (*os.File, error) {
+func promoteV3(_ *v3Location, f *os.File) (*os.File, error) {
 	defer runtime.KeepAlive(f)
 	if _, err := v3Source(f); err != nil {
 		return nil, err

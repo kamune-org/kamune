@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -39,29 +37,28 @@ func createV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
 	if len(pass) == 0 {
 		return id, ErrV3Passphrase
 	}
-	db, err := bolt.Open(path, 0600, &bolt.Options{
+	loc, err := pinV3(path, true)
+	if err != nil {
+		return id, err
+	}
+	db, err := bolt.Open(loc.path, 0600, &bolt.Options{
 		Timeout: 5 * time.Second,
-		OpenFile: func(p string, _ int, mode os.FileMode) (*os.File, error) {
-			return os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_RDWR, mode)
+		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
+			return loc.open(true)
 		},
 	})
 	if err != nil {
-		return id, err
+		return id, errors.Join(err, loc.close())
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
 		var err error
 		id, err = initializeV3(tx, pass)
 		return err
 	})
-	err = errors.Join(err, db.Close())
-	if err == nil && runtime.GOOS != "windows" {
-		dir, openErr := os.Open(filepath.Dir(path))
-		if openErr != nil {
-			return attest.PublicIdentity{}, openErr
-		}
-		err = errors.Join(dir.Sync(), dir.Close())
+	if err = errors.Join(err, db.Close()); err == nil {
+		err = loc.sync()
 	}
-	if err != nil {
+	if err = errors.Join(err, loc.close()); err != nil {
 		return attest.PublicIdentity{}, err
 	}
 	return id, nil
@@ -74,18 +71,18 @@ func readV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
 	if len(pass) == 0 {
 		return id, ErrV3Passphrase
 	}
-	info, err := os.Stat(path)
+	loc, err := pinV3(path, false)
 	if err != nil {
 		return id, err
 	}
-	if !info.Mode().IsRegular() {
-		return id, ErrV3Format
+	f, err := loc.open(false)
+	if err == nil {
+		id, err = readV3File(f, pass)
 	}
-	f, err := openV3Input(path)
-	if err != nil {
-		return id, err
+	if err = errors.Join(err, loc.close()); err != nil {
+		return attest.PublicIdentity{}, err
 	}
-	return readV3File(f, pass)
+	return id, nil
 }
 
 // readV3File takes ownership of f.
