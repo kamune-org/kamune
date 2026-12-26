@@ -357,3 +357,50 @@ reopen or deletion, storage failure and retained pins on lost Confirm.
 The synchronous verifier must honor its context. Enforcing admission
 limits and prompt lifetimes, preserving the association through KCP,
 and atomically rechecking current trust at attachment are still required.
+
+### Outcome vectors
+
+The [twelve recordings](testdata/v3/peer-outcomes.json) cover all five
+requests, all outcomes and all five Stop reasons. One case has an
+all-zero ClientHello tag. All use synthetic keys and fresh production
+frame construction. The additional expected fields are the exact 155
+bytes after the initiator identity and the first 132 bytes of Confirm.
+Busy and Stop include the final event hash and omit application secrets
+and the session ID. These cases test wire decisions, without claiming
+that a pairing or ownership record exists for a synthetic request.
+
+The test-only generator requires an explicit request and exclusive file
+creation. A normal run only reads the frozen files. A separate calculation
+from the recorded HPKE exports and event hashes checked the hello hash,
+frame keys, AD, traffic schedule and session IDs for all twelve cases.
+
+### Pin storage design
+
+**Independent design review passed after a lifetime correction.** Checking
+the public identity alone would allow a signer and pin owner from two
+copies of the same store. Bind revisions to the same active credential,
+a new scope per open and a nonzero local contact reference. A general
+inbound listener still needs a contact selection contract after proof.
+ClientHello cannot select a contact.
+
+**Unaffected under §5.0** for pin contents and integrity under the same
+protected endpoint and symmetric storage assumptions as above. The
+reviewed prototype permits enrollment and matching only. Its bounded
+sealed table discloses the count through length. It adds no rollback
+protection. No client or storage migration is approved.
+
+## Peer record design
+
+**Independent design review passed** before isolated implementation.
+The six padding sizes and directional limits remain provisional.
+Charge each authenticated outer record once. Retire both keys on
+exhaustion, uncertain writes or outer failure. Operations rejected
+inside valid extension, capability and pairing frames are separate.
+
+**Unaffected under §5.0** for live confidentiality, integrity, ordering
+and replay checks given fresh authenticated connection keys, an exact
+sequence, correct AEAD context, independent trust and key disposal.
+Sizes and timing remain visible. **Degraded** for separate Ed25519
+authorship evidence. The signature remains mandatory. It grants no
+durable authority. Key installation requires the same verified exchange
+and successful attachment. Carrier and lifetime checks remain open.
