@@ -1355,3 +1355,103 @@ for reusable, one-time listener and one-time dialer respectively.
 Encryption hides the fields but those lengths can disclose use and
 one-time role. Keep the assigned layouts pending clarification.
 No padding or new wire assignment is introduced.
+
+### Single-attempt hybrid proofs and Ready
+
+**Independent design review passed within this reservation.** Broker
+role authentication, key confirmation, recorded key confidentiality
+and the forward secrecy objective are **unaffected** given independent
+full deployment trust, working post-quantum and symmetric primitives,
+fresh randomness, protected endpoints and prompt disposal. Classical
+assurance is **degraded**. Keep both signatures mandatory. An imported
+digest, candidate or Ready alone would **defeat** deployment trust.
+
+- Share one serialized lifetime across aliases. Bind the socket
+  generation, local and remote addresses, role, ID, original P and B
+  and the precise logical events. Reserve one C and one S, at most
+  1,521 and 6,774 wire bytes respectively. Allow at most three sends
+  of each cached flight. Never reset the ten-second test deadline.
+  Bound invalid confirmation work too. Check time again after work
+  before releasing any new or cached result.
+- Require a single encapsulation and signing operation after commitment
+  validation. Replace S prefixes at 3,155 and 6,528. The signer
+  prefixes the digest once. Verify both proofs and Finished. A test
+  driver can supply a prior full identity on the selected endpoint.
+  An unknown candidate stops before F and discards all secrets.
+  Do not authorize discovery or application use in this step.
+- Keep only provisional material after deriving the expected F, final
+  transcript, Ready key and directional keys. Require constant-time
+  equality with complete F before issuing Ready under a reserved
+  nonzero channel ID. Seal once with a zero nonce and the first 38
+  bytes as associated data. Recover only byte-identical cached Ready.
+- Start age and idle on first handoff of F and first issuance of
+  Ready respectively. Clamp four positive limits before conversion.
+  Test caps are one hour, two minutes idle, 2^20 records and 2^30
+  plaintext bytes per direction. Stop at equality. Discard on
+  failure, expiry, cancellation or close. No RID, service derivation
+  callback or installation before a separate manager gate and atomic
+  pin recheck after verified Ready.
+
+### Broker setup evidence
+
+The approved [six flights](testdata/v3/broker-setup.json) cover 13
+datagrams and 20 rejection cases. Each rejection changes the indicated
+byte by XOR at the zero-based offset. No rejected input produces a
+reply at the rejecting step. A client relays an opaque cookie MAC to
+the broker, which checks it on the first piece. An independent Python,
+OpenSSL and PyCryptodome calculation matched all 37 outputs starting
+with the test seeds and ephemeral private input. A fresh broker also
+answered the recorded client flight. Both roles verified the result.
+
+The Go packet fuzzer ran 9,874,181 executions in 60 s. Three package
+race runs and a focused race run with additional credential and
+transcript checks passed. These include source and socket changes,
+malformed KEM input, wrong signing role, changed constraints, expiry
+during work, out-of-order completion, 16 aliased callers, three-send
+limits, duplicate confirmation, delayed Ready and disposal.
+
+Three macOS arm64 runs measured 692–728 µs and about 139 KB allocated
+per two-sided in-memory setup with a preloaded deployment. ClientHello
+assembly including both cookie checks and the commitment took
+2.47–2.58 µs and 3,490 allocated bytes. BrokerHello assembly alone
+took 584–596 ns and 6,784 allocated bytes. These exclude socket I/O,
+retry timing, admission pressure and durable trust checks.
+
+## RFC011 protected records and operation encoding
+
+**Independent design review passed for isolated processing.** Under
+§5.0, record confidentiality, integrity, replay and channel checks
+and operation correlation are **unaffected** assuming independently
+verified deployment trust, both proofs, confirmed fresh hybrid keys,
+working post-quantum and symmetric primitives, protected endpoints and
+prompt disposal. Classical and path assurance are **degraded**.
+Reusing traffic state across recovery, bypassing trust at Ready or
+using a match to authorize a peer would **defeat** required guarantees.
+
+- Only the test driver transfers provisional keys once under the setup
+  lock. Bind the original clocks, socket generation, endpoint pair,
+  channel and final transcript. Serialize each shared channel. Retire
+  on close, rollback, equality or exhaustion. Enforce the clamped
+  Ready limits in both directions. Count only fresh records for idle.
+- Reserve the next send sequence before sealing. Reject empty or
+  oversized local input before reservation. Encrypt at most 1,186
+  bytes. An otherwise valid send beyond the remaining budget retires
+  the channel. Consume the final exact fit once.
+- Authenticate before advancing the 64-record receive window. Invalid
+  input cannot consume budgets or close a live channel. Test gaps
+  at 63 and 64, jumps and reordering at the ceiling. A final sequence
+  alone leaves lower admissible gaps. Retire when no sequence remains,
+  on exact budget exhaustion or when a fresh authenticated record
+  exceeds the remaining bytes. Count an authenticated record even if
+  later operation validation rejects its body.
+- Check all eight bodies independently with strict direction, tuple,
+  role, use, address, credential and suffix rules. Use original
+  registration context for replies. Treat Refused 08 as unknown.
+  Match delivery and acknowledgment use the creation tuple. Permit
+  Matched before Registered without establishing a renewable lease.
+  Validate invitation shortening only on creation. Keep policy clocks,
+  eligibility, registry transitions and dispatch separate.
+- Registered lengths of 97 and 121 bytes and Matched lengths of 116
+  and 140 also expose use through size. Keep the §12.2 clarification
+  open. An independent expiry owner, atomic trust recheck and complete
+  admission remain required before any production transition.
