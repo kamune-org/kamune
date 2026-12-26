@@ -70,6 +70,9 @@ func (p *pairAttempt) end(err error) {
 	p.candidate.discard()
 	p.proofs = [2]verifiedAuthorization{}
 	p.binding.p = nil
+	if err != nil {
+		p.binding = pairBinding{}
+	}
 	p.pending = nil
 	p.prompt = nil
 	p.ended, p.err = true, err
@@ -108,8 +111,8 @@ func (p *pairAttempt) validate(pairOnly bool) (pairStatus, error) {
 	return status, err
 }
 
-// Select only on an eligible channel. The prior-generation check records
-// the choice under the same lock, before any proposal or local prompt.
+// Check available state under the reservation lock before proposing
+// or prompting. The pending generation lives only in this attempt.
 func (l *pairLink) selectPair(
 	intent pairIntent, g generation,
 ) (*pairAttempt, error) {
@@ -134,7 +137,7 @@ func (l *pairLink) selectPair(
 	if pos != l.position {
 		return nil, ErrPairState
 	}
-	if err := l.book.owner.remember(a.pin, g); err != nil {
+	if err := l.book.owner.checkGeneration(a.pin, g); err != nil {
 		return nil, err
 	}
 	if l.request != nil {
@@ -185,9 +188,10 @@ func (q *pairPrompt) decide(approve bool) (*pairWrite, error) {
 	}
 	p.prompt = nil
 	if !approve {
+		g := p.binding.generation
 		p.end(ErrPairRefused)
 		return l.respond(pairPayload{
-			code: pairOutcome, generation: p.binding.generation,
+			code: pairOutcome, generation: g,
 			result: pairDeclined,
 		})
 	}
@@ -273,10 +277,17 @@ func (p *pairAttempt) commit() error {
 	if err != nil {
 		return err
 	}
-	err = l.book.owner.publish(pairPublication{
+	intent := pairPublication{
 		attachment: l.bound, root: p.candidate.root,
 		generation: p.binding.generation,
 		associate:  status.live && status.eligible,
+	}
+	var gen generation
+	if intent.associate {
+		gen = intent.generation
+	}
+	err = l.conn.withRoot(gen, func(borrow rootBorrow) error {
+		return l.book.owner.publish(intent, borrow)
 	})
 	p.end(err)
 	return err

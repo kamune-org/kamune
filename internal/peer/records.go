@@ -44,7 +44,7 @@ const (
 // under owner serialization and run the returned cleanup after unlocking.
 // A failed commit must neither retain nor call invalidate.
 type recordOwner interface {
-	attach(context.Context, attachment, func() func()) error
+	attach(context.Context, attachment, func() func(), rootBorrow) error
 	detach(attachment, ending)
 }
 
@@ -120,7 +120,17 @@ func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
 		clear(r.exporter)
 		return records{}, err
 	}
-	if err := o.attach(v.ctx, intent, r.invalidate); err != nil {
+	// A successful New recheck, ordinary matching New, continuation
+	// or fallback needs a fresh pool. A restricted Recovery never
+	// inherits the initiator's or listener's previous generation.
+	var gen generation
+	if intent.req.generation == intent.result.generation {
+		gen = intent.req.generation
+	}
+	err = r.withRoot(gen, func(borrow rootBorrow) error {
+		return o.attach(v.ctx, intent, r.invalidate, borrow)
+	})
+	if err != nil {
 		clear(r.exporter)
 		return records{}, err
 	}

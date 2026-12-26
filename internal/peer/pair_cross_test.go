@@ -96,8 +96,9 @@ func TestPairContendersAcrossCarriers(t *testing.T) {
 			a.Equal(end, x.deadline)
 			a.Zero(left.book.revision)
 			a.Zero(right.book.revision)
-			a.Len(left.known, 1)
-			a.Len(right.known, 1)
+			a.Equal(x.binding.generation, y.binding.generation)
+			a.Empty(left.commits)
+			a.Empty(right.commits)
 			// The same generation on a different session is unrelated.
 			cancel := pairPayload{code: pairCancellation, generation: x.binding.generation}
 			operation(t, h2, l2, pairing, pairWire(t, cancel), ErrPairStale)

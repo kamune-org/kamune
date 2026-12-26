@@ -33,7 +33,8 @@ func pairOrder(local, remote attest.PublicIdentity) (pairPosition, error) {
 	}
 }
 
-// Reserve under the owner's prior-generation check before proposing.
+// Draw once per new selection. After state is discarded, historical
+// uniqueness is probabilistic. Never restore a generation for a retry.
 func freshGeneration() (generation, error) {
 	var g generation
 	if _, err := io.ReadFull(rand.Reader, g[:]); err != nil {
@@ -52,32 +53,47 @@ type pairBinding struct {
 	generation generation
 }
 
-// RFC010 §7.1. P is a fixed concatenation with no field lengths. The
-// final transcript digest binds C to exactly one verified connection.
+// RFC010 §§7.1 and 7.4 share exactly one encoding of P.
+func pairPrefix(
+	local, remote attest.PublicIdentity, gen generation,
+) ([]byte, pairPosition, error) {
+	if gen == (generation{}) {
+		return nil, 0, ErrPairPayload
+	}
+	pos, err := pairOrder(local, remote)
+	if err != nil {
+		return nil, 0, err
+	}
+	if pos == pairHi {
+		local, remote = remote, local
+	}
+	const size = 1 + 2*attest.PublicIdentitySize + generationSize
+	p := make([]byte, 1, size)
+	p[0] = version
+	for _, id := range [2]attest.PublicIdentity{local, remote} {
+		wire, err := id.MarshalBinary()
+		if err != nil {
+			return nil, 0, err
+		}
+		p = append(p, wire...)
+	}
+	return append(p, gen[:]...), pos, nil
+}
+
+// The final transcript binds C to exactly one verified connection.
 func bindPair(
 	local, remote attest.PublicIdentity, intent pairIntent,
 	gen generation, final [sha512.Size]byte,
 ) (pairBinding, pairPosition, error) {
-	if !intent.valid() || gen == (generation{}) {
+	if !intent.valid() {
 		return pairBinding{}, 0, ErrPairPayload
 	}
-	pos, err := pairOrder(local, remote)
+	p, pos, err := pairPrefix(local, remote, gen)
 	if err != nil {
 		return pairBinding{}, 0, err
 	}
-	b := pairBinding{generation: gen}
+	b := pairBinding{p: p, generation: gen}
 	b.identities[pos-1], b.identities[pos.other()-1] = local, remote
-	const size = 1 + 2*attest.PublicIdentitySize + generationSize
-	b.p = make([]byte, 1, size)
-	b.p[0] = version
-	for _, id := range b.identities {
-		wire, err := id.MarshalBinary()
-		if err != nil {
-			return pairBinding{}, 0, err
-		}
-		b.p = append(b.p, wire...)
-	}
-	b.p = append(b.p, gen[:]...)
 	h := sha512.New()
 	h.Write(domain.PairCommitment.Prefix())
 	h.Write([]byte{byte(intent)})

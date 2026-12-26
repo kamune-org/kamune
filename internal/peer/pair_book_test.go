@@ -45,12 +45,11 @@ func TestPairRejectsOlderStartsAndStaleApprovals(t *testing.T) {
 	}
 	operation(t, h2, l2, pairing, []byte{1, 1}, ErrPairStale)
 	checkChat(t, h3, l3)
-	a.Len(left.known, 1)
-	a.Len(right.known, 1)
+	a.Nil(lo.pair.slot.selected)
+	a.Nil(hi.pair.slot.selected)
+	a.Empty(left.commits)
+	a.Empty(right.commits)
 	l4, h4 := pairConnect(t, left, right, tc, pairPipes)
-	operation(t, l4, h4, pairing, pairWire(t, pairPayload{
-		code: pairProposal, intent: establishPair, generation: first,
-	}), ErrPairStale)
 	x2, y2 := selectBoth(t, l4, h4, establishPair, true)
 	a.NotEqual(first, x2.binding.generation)
 	_, err = prompt.decide(true)
@@ -98,6 +97,51 @@ func TestPairStartBindsOneScopeAndOneHandshake(t *testing.T) {
 	left.book.revision = math.MaxUint64
 	_, err = left.book.start()
 	a.ErrorIs(err, ErrPairStale)
+}
+
+func TestPairCollisionChecksUseAvailableStateOnly(t *testing.T) {
+	a := require.New(t)
+	left, right := pairTestPeers(t)
+	lo, hi := pairConnect(t, left, right, pairingCases()[2], pairPipes)
+	for _, peer := range []records{lo, hi} {
+		l := peer.pair
+		o := l.book.owner.(*pairTestOwner)
+		old := attachment{pin: l.bound.pin, id: exampleID}
+		old.req.generation, old.result.generation = generation{31}, generation{32}
+		o.states[old] = pairStatus{generation: generation{33}, live: true}
+		for _, g := range []generation{
+			{}, l.bound.req.generation, l.bound.result.generation,
+			old.req.generation, old.result.generation, {33},
+		} {
+			l.lock()
+			p, err := l.selectPair(replacePair, g)
+			l.unlock()
+			a.ErrorIs(err, ErrPairStale)
+			a.Nil(p)
+			a.Nil(l.slot.selected)
+			a.Zero(o.book.revision)
+		}
+		delete(o.states, old)
+		a.NoError(o.checkGeneration(l.bound.pin, old.req.generation))
+	}
+	x, y := selectBoth(t, lo, hi, replacePair, true)
+	gen := x.binding.generation
+	a.NotZero(gen)
+	withdraw, err := x.cancel()
+	a.NoError(err)
+	a.True(transmitPair(t, withdraw, hi).canceled)
+	a.Zero(x.binding)
+	a.Zero(y.binding)
+	// A local revision still invalidates the old connection. No
+	// historical generation entry survives just to reject a collision.
+	a.NoError(left.checkGeneration(lo.attached.pin, gen))
+	a.NoError(right.checkGeneration(hi.attached.pin, gen))
+	a.Empty(left.commits)
+	a.Empty(right.commits)
+	a.Len(left.states, 1)
+	a.Len(right.states, 1)
+	a.False(lo.pair.current())
+	a.False(hi.pair.current())
 }
 
 func TestPairSupersededBeforeApprovalOrWrite(t *testing.T) {

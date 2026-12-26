@@ -165,7 +165,7 @@ func checkPayload(t testing.TB, encoded string, want pairPayload) []byte {
 	return wire
 }
 
-func (v *pairingVector) check(t testing.TB, tc pairingCase) {
+func (v *pairingVector) check(t testing.TB, tc pairingCase) (*connectionKeys, [2]peercred.Key, generation) {
 	t.Helper()
 	a := require.New(t)
 	in, out := v.Input, v.Expected
@@ -232,6 +232,7 @@ func (v *pairingVector) check(t testing.TB, tc pairingCase) {
 		a.NoError(err)
 		a.NoError(c.check(&b, pos, inbound))
 	}
+	return keys, roles, gen
 }
 
 func TestPairingVectors(t *testing.T) {

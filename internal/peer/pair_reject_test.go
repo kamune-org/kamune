@@ -165,7 +165,9 @@ func TestPairRejectedBeforeSelection(t *testing.T) {
 	a.Equal(pairDeclined, wrong.result)
 	a.Nil(wrong.send)
 	old := generation{23}
-	right.known[old] = true
+	// A retained ownership record for the same pair, independent of
+	// the current session and its two authenticated generations.
+	right.states[attachment{pin: hi.attached.pin, id: exampleID}] = pairStatus{generation: old}
 	for _, gen := range []generation{old, lo.attached.req.generation, lo.attached.result.generation} {
 		payload := pairPayload{code: pairProposal, intent: replacePair, generation: gen}
 		operation(t, lo, hi, pairing, pairWire(t, payload), ErrPairStale)
@@ -234,8 +236,8 @@ func TestPairPreservesMatchingRecord(t *testing.T) {
 			a.Nil(receiver.pair.slot.selected)
 		}
 	}
-	a.Empty(left.known)
-	a.Empty(right.known)
+	a.Nil(lo.pair.slot.selected)
+	a.Nil(hi.pair.slot.selected)
 	a.Empty(left.commits)
 	a.Empty(right.commits)
 	checkChat(t, hi, lo)

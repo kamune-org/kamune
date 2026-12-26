@@ -21,8 +21,8 @@ type pairTestOwner struct {
 	policy   policy
 	pins     *memoryPins
 	states   map[attachment]pairStatus
-	known    map[generation]bool
 	commits  []pairPublication
+	route    []byte
 	storeErr error
 	before   func()
 }
@@ -34,7 +34,6 @@ func pairTestPeer(t testing.TB, key peercred.Key, peer attest.PublicIdentity) *p
 	o := &pairTestOwner{
 		policy: p, pins: pins,
 		states: make(map[attachment]pairStatus),
-		known:  make(map[generation]bool),
 	}
 	o.book = pairBook{owner: o, scope: pins.state.Scope, key: key, budget: time.Minute}
 	t.Cleanup(func() {
@@ -48,6 +47,7 @@ func pairTestPeer(t testing.TB, key peercred.Key, peer attest.PublicIdentity) *p
 		for _, stored := range o.commits {
 			clear(stored.root)
 		}
+		clear(o.route)
 	})
 	return o
 }
@@ -73,23 +73,48 @@ func (o *pairTestOwner) status(a attachment) (pairStatus, error) {
 	return s, nil
 }
 
-func (o *pairTestOwner) remember(pin peerpin.Revision, gen generation) error {
-	if o.known[gen] || gen == (generation{}) || pin != o.pins.state {
+func (o *pairTestOwner) checkGeneration(pin peerpin.Revision, gen generation) error {
+	if gen == (generation{}) || pin != o.pins.state {
 		return ErrPairStale
 	}
-	o.known[gen] = true
+	for a, s := range o.states {
+		if a.pin.Identity != pin.Identity {
+			continue
+		}
+		if s.generation == gen || s.live && (a.req.generation == gen || a.result.generation == gen) {
+			return ErrPairStale
+		}
+	}
+	for _, c := range o.commits {
+		if c.attachment.pin.Identity == pin.Identity && c.generation == gen {
+			return ErrPairStale
+		}
+	}
 	return nil
 }
 
-func (o *pairTestOwner) publish(c pairPublication) error {
+func (o *pairTestOwner) publish(c pairPublication, borrow rootBorrow) error {
 	if o.before != nil {
 		o.before()
 	}
 	if o.storeErr != nil {
 		return o.storeErr
 	}
-	if len(c.root) != 64 || !o.known[c.generation] {
+	p := o.book.slot(c.attachment.pin.Identity).selected
+	if p == nil || p.link.bound != c.attachment || !p.mutual() ||
+		len(c.root) != 64 || p.binding.generation != c.generation {
 		return ErrPairState
+	}
+	if c.associate != (borrow != nil) {
+		return ErrReconnectRoot
+	}
+	if borrow != nil {
+		if err := borrow(func(root []byte) error {
+			o.route = bytes.Clone(root)
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	c.root = bytes.Clone(c.root)
 	o.commits = append(o.commits, c)
@@ -372,6 +397,14 @@ func TestPairLiveBothOrdersAndIntents(t *testing.T) {
 				a.NotEqual(make([]byte, 64), left.commits[0].root)
 				a.Equal(left.commits[0].root, right.commits[0].root)
 				a.NotEqual(lo.exporter, left.commits[0].root)
+				a.Len(left.route, 64)
+				a.Equal(left.route, right.route)
+				a.NotEqual(lo.exporter, left.route)
+				a.NotEqual(left.commits[0].root, left.route)
+				expected, err := reconnectRoot(lo.exporter, lo.local.Identity(), hi.local.Identity(), g, lo.attached.id)
+				a.NoError(err)
+				a.Equal(expected, left.route)
+				clear(expected)
 				a.Nil(lo.pair.slot.selected)
 				a.Nil(hi.pair.slot.selected)
 				checkChat(t, lo, hi)
@@ -422,7 +455,9 @@ func TestPairCommitFailureAndDrop(t *testing.T) {
 				a.Equal(before, left.states[lo.attached])
 			}
 			a.Equal(make([]byte, 64), root)
+			a.Nil(left.route)
 			a.NoError(y.commit())
+			a.Len(right.route, 64)
 			a.Len(right.commits, 1)
 			a.Equal(y.binding.generation, right.commits[0].generation)
 		})

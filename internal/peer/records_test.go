@@ -24,6 +24,7 @@ type reservation struct {
 	reason            ending
 	fail              error
 	afterCommit       func()
+	route             []byte
 }
 
 func reserve(t testing.TB, v *verified) *reservation {
@@ -37,7 +38,7 @@ func reserve(t testing.TB, v *verified) *reservation {
 	}}
 }
 
-func (o *reservation) attach(ctx context.Context, got attachment, invalidate func() func()) error {
+func (o *reservation) attach(ctx context.Context, got attachment, invalidate func() func(), borrow rootBorrow) error {
 	o.Lock()
 	defer o.Unlock()
 	if got != o.want || o.commits != 0 {
@@ -48,6 +49,18 @@ func (o *reservation) attach(ctx context.Context, got attachment, invalidate fun
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	paired := got.req.generation != (generation{}) && got.req.generation == got.result.generation
+	if paired != (borrow != nil) {
+		return ErrReconnectRoot
+	}
+	if borrow != nil {
+		if err := borrow(func(root []byte) error {
+			o.route = bytes.Clone(root)
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	o.commits++
 	o.invalidate = invalidate

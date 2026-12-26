@@ -36,8 +36,11 @@ type pairPublication struct {
 
 type pairOwner interface {
 	status(attachment) (pairStatus, error)
-	remember(peerpin.Revision, generation) error
-	publish(pairPublication) error
+	// Check only generations already available for these identities,
+	// including live exchanges, retained ownership and check markers.
+	// Never persist proposed generations or a collision history.
+	checkGeneration(peerpin.Revision, generation) error
+	publish(pairPublication, rootBorrow) error
 }
 
 // One book per credential lifetime. The key is the full remote identity,
