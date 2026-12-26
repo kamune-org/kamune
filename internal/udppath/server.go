@@ -436,21 +436,22 @@ func (s *Server) answerInit(src netip.AddrPort, pkt []byte) {
 		s.mu.Unlock()
 		return
 	}
-	victims, ok := s.victimsLocked(nk)
-	if !ok {
-		s.stats.PathsFull.Add(1)
-		s.mu.Unlock()
-		return
-	}
-	for _, v := range victims {
-		s.removeLocked(v)
+	var victim *Path
+	if s.pending >= s.lim.maxPending || len(s.paths) >= s.lim.maxPaths {
+		victim = s.pendingVictimLocked(nk)
+		if victim == nil {
+			s.stats.PathsFull.Add(1)
+			s.mu.Unlock()
+			return
+		}
+		s.removeLocked(victim)
 	}
 	s.insertLocked(p, s.clk.Now())
 	s.mu.Unlock()
 
-	for _, v := range victims {
+	if victim != nil {
 		s.stats.Evicted.Add(1)
-		v.close(reasonEvicted)
+		victim.close(reasonEvicted)
 	}
 	s.send(src, out.pkt)
 }
@@ -466,32 +467,6 @@ func (s *Server) overSourceCapLocked(sk, nk string) bool {
 	perNetwork := l.maxPathsPerNetwork >= 0 &&
 		s.networks[nk] >= l.maxPathsPerNetwork
 	return pending || perSource || perNetwork
-}
-
-// victimsLocked returns the paths that a new INIT from the network nk evicts
-// to fit under the pending and total caps. It removes nothing. ok is false
-// when a cap refuses the INIT, because no path can go. The caller holds mu.
-func (s *Server) victimsLocked(nk string) (victims []*Path, ok bool) {
-	var pending *Path
-	if s.pending >= s.lim.maxPending {
-		pending = s.victimLocked(true, nk, nil)
-		if pending == nil {
-			return nil, false
-		}
-		victims = append(victims, pending)
-	}
-	n := len(s.paths)
-	if pending != nil {
-		n--
-	}
-	if n >= s.lim.maxPaths {
-		v := s.victimLocked(false, nk, pending)
-		if v == nil {
-			return nil, false
-		}
-		victims = append(victims, v)
-	}
-	return victims, true
 }
 
 // freeSIDLocked returns a random server id that no path uses. Only the worker

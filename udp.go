@@ -88,7 +88,8 @@ func UDPWithKnockKey(key []byte) UDPOption {
 
 // UDPPathLimits bounds the paths that a UDP server keeps and admits. A zero
 // field takes its default, and a negative value of a per-source or per-network
-// field means no limit.
+// field means no limit. At MaxPaths or MaxPending a new path can replace
+// one pending path. Paths returned by Accept are never evicted for space.
 type UDPPathLimits struct {
 	// MaxPaths caps the paths in every state, default 4096.
 	MaxPaths int

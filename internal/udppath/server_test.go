@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -783,48 +784,155 @@ func TestServerPendingRefusesWhenNoNetworkHasTwo(t *testing.T) {
 	a.Equal(2, s.pathCount())
 }
 
-func TestServerMaxPathsEvictsOldestOfLargest(t *testing.T) {
+func TestServerPendingReplacementAtEitherCap(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		limits Limits
+	}{
+		{"total", Limits{MaxPaths: 3}},
+		{"pending", Limits{MaxPending: 2}},
+		{"both", Limits{MaxPaths: 3, MaxPending: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := require.New(t)
+			n := udptest.New()
+			s := startServer(t, n, "203.0.113.10:0", Config{
+				Clock: testClock(), Limits: tc.limits,
+			})
+			used := usedIDs{}
+			client := newRawClient(t, n, "198.51.100.1", listenAddr(s))
+			oldest := client.establish(used.next())
+			client.data(oldest, 1, []byte("first"))
+			live := acceptWithin(t, s)
+			t.Cleanup(func() { _ = live.Close() })
+			live.Start()
+			a.Equal(oldest.cid, live.Conv())
+
+			// The later creation queues first. All timestamps coincide.
+			first := client.establish(used.next())
+			second := client.establish(used.next())
+			client.data(second, 1, []byte("q2"))
+			client.data(first, 1, []byte("q1"))
+			eventually(t, func() bool { return s.queuedCount() == 2 }, "not queued")
+
+			other := newRawClient(t, n, "192.0.2.1", listenAddr(s))
+			replacement := other.establish(used.next())
+			for range 2 {
+				pkt, ok := client.next(time.Second)
+				a.True(ok)
+				a.True(isCloseFor(pkt, second))
+			}
+			a.Equal(uint64(1), s.Stats().Evicted)
+			a.Equal(uint64(2), s.Stats().CloseSent)
+			a.Zero(s.Stats().PathsFull)
+			a.Equal(3, s.pathCount())
+			a.Equal(1, s.queuedCount())
+
+			other.data(replacement, 1, []byte("new"))
+			for _, cid := range []uint32{first.cid, replacement.cid} {
+				p := acceptWithin(t, s)
+				t.Cleanup(func() { _ = p.Close() })
+				a.Equal(cid, p.Conv())
+			}
+			write(t, live, []byte("still live"))
+			got, ok := client.recv(oldest, time.Second)
+			a.True(ok)
+			a.Equal([]byte("still live"), got)
+		})
+	}
+}
+
+func TestServerTotalRefusalPreservesQueue(t *testing.T) {
 	a := require.New(t)
 	n := udptest.New()
 	s := startServer(t, n, "203.0.113.10:0", Config{
-		Clock:  testClock(),
-		Limits: Limits{MaxPaths: 3},
+		Clock: testClock(), Limits: Limits{MaxPaths: 4},
 	})
 	used := usedIDs{}
-
-	// The oldest path of network A is ACCEPTED, and its client is a real Dial
-	// on the same network as the second path of A.
-	pcA, err := n.Listen("198.51.100.1:0")
-	a.NoError(err)
-	client, err := Dial(
-		testCtx(t, 5*time.Second), pcA, listenAddr(s), Config{},
-	)
-	a.NoError(err)
-	t.Cleanup(func() { _ = client.Close() })
-	write(t, client, []byte("first"))
-	client.Start()
-	oldest := acceptWithin(t, s)
-	oldest.Start()
-
-	a2 := newRawClient(t, n, "198.51.100.2", listenAddr(s))
-	a2Path := a2.establish(used.next())
-	b := newRawClient(t, n, "203.0.113.1", listenAddr(s))
-	bPath := b.establish(used.next())
-	a.Equal(3, s.pathCount())
-
+	c := newRawClient(t, n, "198.51.100.1", listenAddr(s))
+	for range 2 {
+		p := c.establish(used.next())
+		c.data(p, 1, []byte("live"))
+		live := acceptWithin(t, s)
+		t.Cleanup(func() { _ = live.Close() })
+	}
 	d := newRawClient(t, n, "192.0.2.1", listenAddr(s))
-	dPath := d.establish(used.next())
+	first, second := c.establish(used.next()), d.establish(used.next())
+	c.data(first, 1, []byte("first"))
+	eventually(t, func() bool { return s.queuedCount() == 1 }, "no first path")
+	d.data(second, 1, []byte("second"))
+	eventually(t, func() bool { return s.queuedCount() == 2 }, "no second path")
 
-	res := readWithin(t, client)
-	a.ErrorIs(res.err, ErrPathClosed, "the evicted client path ends")
-	eventually(t, func() bool {
-		return client.Stats().CloseReceived == 2
-	}, "the evicted client did not get two CLOSEs")
-	a.Equal(uint64(1), s.Stats().Evicted)
-	a.Zero(a2.closes(a2Path, 200*time.Millisecond))
-	a.Zero(b.closes(bPath, 200*time.Millisecond))
-	a.NotZero(dPath.sid)
-	a.Equal(3, s.pathCount())
+	probe := newRawClient(t, n, "203.0.113.1", listenAddr(s))
+	for i := range 2 {
+		// One pending per network, then no pending paths at all.
+		cid := used.next()
+		cookie, ok := probe.cookie(cid)
+		a.True(ok)
+		_, ok = probe.initFor(cid, cookie)
+		a.False(ok)
+		a.Equal(uint64(i+1), s.Stats().PathsFull)
+		a.Zero(s.Stats().Evicted)
+		a.Zero(s.Stats().CloseSent)
+		a.Equal(4, s.pathCount())
+		if i == 0 {
+			a.Equal(2, s.queuedCount())
+			for _, id := range []uint32{first.cid, second.cid} {
+				p := acceptWithin(t, s)
+				t.Cleanup(func() { _ = p.Close() })
+				a.Equal(id, p.Conv())
+			}
+		}
+	}
+}
+
+func TestServerAcceptRacesReplacement(t *testing.T) {
+	for i := range 20 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			a := require.New(t)
+			n := udptest.New()
+			s := startServer(t, n, "203.0.113.10:0", Config{
+				Clock: testClock(), Limits: Limits{MaxPaths: 1, MaxPending: 1},
+			})
+			c := newRawClient(t, n, "198.51.100.1", listenAddr(s))
+			queued := c.establish(1)
+			c.data(queued, 1, []byte("q"))
+			eventually(t, func() bool { return s.queuedCount() == 1 }, "not queued")
+			cookie, ok := c.cookie(2)
+			a.True(ok)
+			init := encodeInit(2, cookie, newPrivate(t).PublicKey().Bytes(), nil)
+			type result struct {
+				p   *Path
+				err error
+			}
+			ch := make(chan result, 1)
+			start := make(chan struct{})
+			go func() {
+				<-start
+				p, err := s.Accept()
+				ch <- result{p, err}
+			}()
+			c.send(init)
+			close(start)
+			eventually(t, func() bool {
+				stats := s.Stats()
+				return stats.Evicted+stats.PathsFull == 1
+			}, "no admission decision")
+			// The replacement never sends DATA, so closing unblocks a
+			// losing Accept without making another path eligible.
+			a.NoError(s.Close())
+			r := <-ch
+			if s.Stats().Evicted == 1 {
+				a.ErrorIs(r.err, ErrListenerClosed)
+				a.Nil(r.p)
+				return
+			}
+			a.NoError(r.err)
+			defer r.p.Close()
+			a.Equal(queued.cid, r.p.Conv())
+			a.Zero(s.Stats().CloseSent)
+		})
+	}
 }
 
 func TestServerCapRefusalKeepsPaths(t *testing.T) {

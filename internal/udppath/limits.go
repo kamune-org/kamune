@@ -31,8 +31,8 @@ type Limits struct {
 	// pass [admit.Rate.Validate], and a PerSecond of zero turns the limit off.
 	InitRate admit.Rate
 
-	// MaxPaths caps the paths in every state, default 4096. At the cap, a new
-	// INIT evicts the oldest path of the network with the most paths.
+	// MaxPaths caps all states, default 4096. At either global cap an
+	// INIT can displace one pending path. Accepted paths keep their slots.
 	MaxPaths int
 
 	// MaxPathsPerSource caps the paths of one source address, which for IPv6
@@ -43,8 +43,10 @@ type Limits struct {
 	// or an IPv6 /48. The default is 128.
 	MaxPathsPerNetwork int
 
-	// MaxPending caps the HALF_OPEN and QUEUED paths, default 256. At the
-	// cap, a new INIT evicts a pending path of the network with the most.
+	// MaxPending caps HALF_OPEN and QUEUED paths, default 256. A largest
+	// pending network (including the INIT) must have at least two paths
+	// for admission at either cap. Its oldest HALF_OPEN goes first, then
+	// its oldest QUEUED if none are HALF_OPEN.
 	MaxPending int
 
 	// MaxPendingPerSource caps the HALF_OPEN and QUEUED paths of one source,

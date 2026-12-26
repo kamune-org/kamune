@@ -25,20 +25,6 @@ const udpAttackBurst = 240
 // udpAttackPace is the gap between those datagrams.
 const udpAttackPace = 2 * time.Millisecond
 
-// exhaustionSources is RFC008 §14.3's 64 sources, scaled down by 8.
-// exhaustionPerSource stays 32, so the server holds 256 accepted paths.
-const (
-	exhaustionSources   = 8
-	exhaustionPerSource = 32
-	exhaustionPaths     = exhaustionSources * exhaustionPerSource
-
-	// exhaustionGap is the pause between two dials from one source.
-	// The path layer allows 4 INITs a second per source after a burst of 8,
-	// and 4 pending paths per source. A new dial starts only after this gap,
-	// so neither cap refuses a path while the 256 are filling.
-	exhaustionGap = 300 * time.Millisecond
-)
-
 // validHello is a 1200-byte HELLO for cid with no knock. Bytes after the
 // header are zero, which is the padding parseHello requires.
 func validHello(cid uint32) []byte {
@@ -585,58 +571,35 @@ func TestUDPEndToEnd(t *testing.T) {
 	}
 }
 
-// pathDialCtx dials the path layer from pc. The dial stops when ctx ends.
-// The caller still owns pc when the dial fails.
-func pathDialCtx(ctx context.Context, pc net.PacketConn) DialOption {
-	return DialWithFunc(func(addr string) (Conn, error) {
-		ap, err := netip.ParseAddrPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		dctx, cancel := context.WithTimeout(ctx, udpTimeout)
-		defer cancel()
-		return DialUDP(dctx, pc, ap)
-	})
-}
-
-// TestUDPExhaustionFromManySources is RFC008 §14.3 scaled down by 8.
-// 2,048 accepted kamune sessions would take gigabytes under the race
-// detector. 8 sources in 8 /24s hold 32 paths each, 256 in all.
+// TestUDPExhaustionFromManySources exercises RFC008 §14.3. Both the live
+// chat and the handshake awaiting verification already own ACCEPTED paths.
 func TestUDPExhaustionFromManySources(t *testing.T) {
-	if testing.Short() {
-		t.Skip("holds 256 kamune handshakes")
-	}
 	a := require.New(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	n := udptest.New()
-	pc, err := n.Listen("10.255.0.1:1")
+	listen := func(addr string) net.PacketConn {
+		pc, err := n.Listen(addr)
+		a.NoError(err)
+		t.Cleanup(func() { _ = pc.Close() })
+		return pc
+	}
+	pc := listen("10.255.0.1:1")
+	l, err := ListenUDP(pc, UDPWithPathLimits(UDPPathLimits{MaxPaths: 2}))
 	a.NoError(err)
-	l, err := ListenUDP(pc, UDPWithPathLimits(UDPPathLimits{MaxPaths: 256}))
-	a.NoError(err)
-	serverAddr := udpAddrPort(pc).String()
+	paths := l.(*pathListener).srv
+	serverAddr := udpAddrPort(pc)
 
-	// 32 handshakes from one source would pass the kamune per-source cap
-	// of 16 (defaultMaxPendingPerSource) and the default source rate
-	// (burst 16). Both are off. The path layer's MaxPaths is what fills.
 	serverStore, cleanupServer := newTestStore(t)
 	t.Cleanup(cleanupServer)
-	realStore, cleanupReal := newTestStore(t)
-	t.Cleanup(cleanupReal)
-	realPub, err := realStore.PublicKey()
+	heldStore, cleanupHeld := newTestStore(t)
+	t.Cleanup(cleanupHeld)
+	heldPub, err := heldStore.PublicKey()
 	a.NoError(err)
-	realPub = bytes.Clone(realPub)
+	heldPub = bytes.Clone(heldPub)
 
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	letGo := func() { releaseOnce.Do(func() { close(release) }) }
-	var entered atomic.Int32
 	hold := make(chan struct{})
-	var holdOnce sync.Once
-	releaseHold := func() { holdOnce.Do(func() { close(hold) }) }
-	sessions := make(chan *Transport, 1)
-
+	sessions := make(chan *Transport, 3)
+	entered := make(chan struct{}, 1)
+	expired := make(chan error, 1)
 	server, err := NewServer(
 		"",
 		func(tr *Transport) error {
@@ -645,181 +608,79 @@ func TestUDPExhaustionFromManySources(t *testing.T) {
 			return nil
 		},
 		serverStore,
-		func(
-			vctx context.Context, st *storage.Storage, req VerifyRequest,
-		) error {
-			if bytes.Equal(req.Peer.PublicKey, realPub) {
+		func(ctx context.Context, st *storage.Storage, req VerifyRequest) error {
+			if !bytes.Equal(req.Peer.PublicKey, heldPub) {
 				return st.StorePeer(req.Peer)
 			}
-			entered.Add(1)
-			select {
-			case <-vctx.Done():
-				return vctx.Err()
-			case <-release:
-				if err := vctx.Err(); err != nil {
-					return err
-				}
-				return nil
-			}
+			entered <- struct{}{}
+			<-ctx.Done()
+			expired <- ctx.Err()
+			return ctx.Err()
 		},
 		ServeWithListener(l),
-		ServeWithHandshakeRate(RateLimit{}, RateLimit{}, RateLimit{}),
-		ServeWithMaxPendingPerSource(0),
+		ServeWithVerifyTimeout(2*time.Second),
 	)
 	a.NoError(err)
 	go func() { _ = server.ListenAndServe() }()
 	t.Cleanup(func() {
-		shut, stop := context.WithTimeout(context.Background(), udpTimeout)
+		close(hold)
+		ctx, stop := context.WithTimeout(context.Background(), udpTimeout)
 		defer stop()
-		_ = server.Shutdown(shut)
+		a.NoError(server.Shutdown(ctx))
 	})
 
-	type src struct {
-		store *storage.Storage
-		ip    netip.Addr
-	}
-	sources := make([]src, exhaustionSources)
-	for i := range sources {
-		st, cleanup := newTestStore(t)
-		t.Cleanup(cleanup)
-		_, err = st.PublicKey()
+	dial := func(addr string) (*Transport, *Transport) {
+		tr, err := udpDial(t, listen(addr), serverAddr.String())
 		a.NoError(err)
-		sources[i] = src{
-			store: st,
-			ip:    netip.AddrFrom4([4]byte{10, 0, byte(i), 1}),
+		t.Cleanup(func() { _ = tr.CloseAbort() })
+		return tr, recv(t, sessions)
+	}
+	chat, remote := dial("10.0.1.1:0")
+	sendRecv(t, chat, remote, []byte("before"))
+
+	held := udpDialer(t, heldStore, listen("10.0.2.1:0"), serverAddr.String())
+	heldDone := make(chan error, 1)
+	go func() {
+		tr, err := held.DialContext(t.Context())
+		if tr != nil {
+			_ = tr.CloseAbort()
 		}
-	}
+		heldDone <- err
+	}()
+	recv(t, entered)
 
-	errc := make(chan error, exhaustionPaths)
-	var pacers, dials sync.WaitGroup
-	var started atomic.Int32
-	for i := range sources {
-		pacers.Add(1)
-		go func(i int) {
-			defer pacers.Done()
-			for j := range exhaustionPerSource {
-				if ctx.Err() != nil {
-					return
-				}
-				dials.Add(1)
-				started.Add(1)
-				go func() {
-					defer dials.Done()
-					sock, lerr := n.Listen(net.JoinHostPort(
-						sources[i].ip.String(), "0",
-					))
-					if lerr != nil {
-						select {
-						case errc <- lerr:
-						default:
-						}
-						return
-					}
-					defer func() { _ = sock.Close() }()
-					d, derr := NewDialer(
-						serverAddr, sources[i].store, allowAll,
-						pathDialCtx(ctx, sock),
-					)
-					if derr != nil {
-						select {
-						case errc <- derr:
-						default:
-						}
-						return
-					}
-					tr, derr := d.DialContext(ctx)
-					if tr != nil {
-						_ = tr.CloseAbort()
-					}
-					select {
-					case errc <- derr:
-					default:
-					}
-				}()
-				if j+1 == exhaustionPerSource {
-					return
-				}
-				timer := time.NewTimer(exhaustionGap)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-			}
-		}(i)
-	}
-	// Cancel runs before Wait: cleanups run last-added first, and the
-	// deferred cancel above runs before either of them.
-	t.Cleanup(func() {
-		pacers.Wait()
-		dials.Wait()
-	})
-	t.Cleanup(func() {
-		cancel()
-		_ = server.Close()
-		letGo()
-		releaseHold()
-	})
-
-	deadline := time.NewTimer(45 * time.Second)
-	defer deadline.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for int(entered.Load()) < exhaustionPaths {
-		select {
-		case err := <-errc:
-			t.Fatalf(
-				"attacker dial: %v; entered %d started %d stats %+v",
-				err, entered.Load(), started.Load(),
-				l.(*pathListener).srv.Stats(),
-			)
-		case <-deadline.C:
-			t.Fatalf(
-				"attackers: entered %d started %d stats %+v",
-				entered.Load(), started.Load(),
-				l.(*pathListener).srv.Stats(),
-			)
-		case <-tick.C:
+	before := paths.Stats()
+	probe := listen("10.0.3.1:0")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	probeDone := make(chan error, 1)
+	go func() {
+		p, err := udppath.Dial(ctx, probe, serverAddr, udppath.Config{})
+		if p != nil {
+			_ = p.Close()
 		}
-	}
-	a.Equal(int32(exhaustionPaths), entered.Load())
+		probeDone <- err
+	}()
+	a.Eventually(func() bool {
+		return paths.Stats().PathsFull > before.PathsFull
+	}, time.Second, time.Millisecond)
+	cancel()
+	a.ErrorIs(recv(t, probeDone), context.Canceled)
+	a.NoError(probe.Close())
 
-	before := l.(*pathListener).srv.Stats()
-	a.Zero(before.Evicted)
-	realPC, err := n.Listen("10.0.8.1:1")
-	a.NoError(err)
-	t.Cleanup(func() { _ = realPC.Close() })
-	real, err := udpDialer(t, realStore, realPC, serverAddr).Dial()
-	a.NoError(err, "stats: %+v", l.(*pathListener).srv.Stats())
-	t.Cleanup(func() { _ = real.CloseAbort() })
-	srv := recv(t, sessions)
-	t.Cleanup(func() { _ = srv.CloseAbort() })
-	sendRecv(t, real, srv, []byte("ninth network"))
-	sendRecv(t, srv, real, []byte("ninth network, reply"))
-
-	// One INIT from the new network evicts one accepted path. A retransmit
-	// of that same INIT does not insert another path, so Evicted grows by 1.
-	after := l.(*pathListener).srv.Stats()
-	a.Equal(before.Evicted+1, after.Evicted)
-
-	failWait := time.NewTimer(udpTimeout)
-	defer failWait.Stop()
-	var failed error
+	sendRecv(t, remote, chat, []byte("full"))
+	a.Equal(before.Evicted, paths.Stats().Evicted)
+	a.Equal(before.CloseSent, paths.Stats().CloseSent)
 	select {
-	case failed = <-errc:
-	case <-failWait.C:
-		a.FailNow("no attacker handshake failed")
+	case err := <-expired:
+		t.Fatalf("verification ended before capacity checks: %v", err)
+	default:
 	}
-	a.Error(failed)
-	a.ErrorIs(failed, ErrConnClosed)
+	a.ErrorIs(recv(t, expired), context.DeadlineExceeded)
+	a.Error(recv(t, heldDone))
 
-	// The other 255 dials are still blocked in the handshake.
-	quiet := time.NewTimer(300 * time.Millisecond)
-	defer quiet.Stop()
-	select {
-	case err := <-errc:
-		t.Fatalf("another attacker dial returned: %v", err)
-	case <-quiet.C:
-	}
+	newChat, newRemote := dial("10.0.4.1:0")
+	sendRecv(t, newChat, newRemote, []byte("reused"))
+	sendRecv(t, chat, remote, []byte("still live"))
+	a.Equal(before.Evicted, paths.Stats().Evicted)
 }

@@ -1,84 +1,71 @@
 package udppath
 
 import (
+	"fmt"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestVictimLocked(t *testing.T) {
+func TestPendingVictimLocked(t *testing.T) {
 	type spec struct {
 		network string
 		state   pathState
 	}
 	tests := []struct {
-		name        string
-		paths       []spec
-		exclude     int
-		newNetwork  string
-		pendingOnly bool
-		// want is the index of the expected victim in paths, or -1 for none.
-		want int
+		name       string
+		paths      []spec
+		newNetwork string
+		want       []int // eligible indices, or -1 for refusal
 	}{
 		{
-			name: "one path per network refuses",
-			paths: []spec{
-				{"A", stateHalfOpen}, {"B", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "C", pendingOnly: true, want: -1,
+			"one pending per network",
+			[]spec{{"A", stateHalfOpen}, {"B", stateQueued}},
+			"C", []int{-1},
 		},
 		{
-			name: "largest network, oldest half open",
-			paths: []spec{
+			"largest network prefers the oldest half open",
+			[]spec{
 				{"A", stateQueued}, {"B", stateHalfOpen},
-				{"A", stateHalfOpen}, {"C", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "D", pendingOnly: true, want: 2,
-		},
-		{
-			name: "pending scope skips accepted",
-			paths: []spec{
-				{"A", stateAccepted}, {"A", stateQueued},
-				{"B", stateHalfOpen}, {"B", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "C", pendingOnly: true, want: 2,
-		},
-		{
-			name: "pending scope with only accepted paths refuses",
-			paths: []spec{
-				{"A", stateAccepted}, {"A", stateAccepted},
-				{"B", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "C", pendingOnly: true, want: -1,
-		},
-		{
-			name: "queued when no half open",
-			paths: []spec{
-				{"A", stateQueued}, {"A", stateQueued},
-			},
-			exclude: -1, newNetwork: "B", pendingOnly: true, want: 0,
-		},
-		{
-			name: "all scope takes the oldest of any state",
-			paths: []spec{
-				{"A", stateAccepted}, {"A", stateHalfOpen},
-				{"B", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "C", pendingOnly: false, want: 0,
-		},
-		{
-			name: "the new INIT counts in its own network",
-			paths: []spec{
-				{"A", stateHalfOpen}, {"B", stateHalfOpen},
-			},
-			exclude: -1, newNetwork: "A", pendingOnly: true, want: 0,
-		},
-		{
-			name: "an excluded path is not counted",
-			paths: []spec{
 				{"A", stateHalfOpen}, {"A", stateHalfOpen},
 			},
-			exclude: 0, newNetwork: "C", pendingOnly: false, want: -1,
+			"D", []int{2},
+		},
+		{
+			"largest total network has fewer pending",
+			[]spec{
+				{"A", stateAccepted}, {"A", stateQueued},
+				{"A", stateAccepted}, {"B", stateQueued}, {"B", stateQueued},
+			},
+			"C", []int{3},
+		},
+		{
+			"accepted cannot break the refusal threshold",
+			[]spec{
+				{"A", stateAccepted}, {"A", stateHalfOpen},
+				{"B", stateAccepted}, {"B", stateQueued},
+			},
+			"C", []int{-1},
+		},
+		{
+			"all accepted",
+			[]spec{{"A", stateAccepted}, {"A", stateAccepted}},
+			"A", []int{-1},
+		},
+		{
+			"incoming INIT counts",
+			[]spec{{"A", stateQueued}, {"B", stateHalfOpen}},
+			"A", []int{0},
+		},
+		{
+			"tied largest networks",
+			[]spec{
+				{"A", stateQueued}, {"A", stateHalfOpen},
+				{"B", stateQueued}, {"C", stateHalfOpen},
+			},
+			"B", []int{1, 2},
 		},
 	}
 	for _, tc := range tests {
@@ -86,22 +73,44 @@ func TestVictimLocked(t *testing.T) {
 			a := require.New(t)
 			s := &Server{}
 			for _, sp := range tc.paths {
-				s.paths = append(s.paths, &Path{entry: &serverEntry{
-					network: sp.network,
-					state:   sp.state,
-				}})
+				p := &Path{entry: &serverEntry{network: sp.network, state: sp.state}}
+				s.paths = append(s.paths, p)
+				if sp.state != stateAccepted {
+					s.pending++
+				}
+				if sp.state == stateQueued {
+					s.acceptList = append(s.acceptList, p)
+				}
 			}
-			var exclude *Path
-			if tc.exclude >= 0 {
-				exclude = s.paths[tc.exclude]
+			for range 32 {
+				p := s.pendingVictimLocked(tc.newNetwork)
+				a.Contains(tc.want, slices.Index(s.paths, p))
 			}
-			got := s.victimLocked(tc.pendingOnly, tc.newNetwork, exclude)
-			if tc.want < 0 {
-				a.Nil(got)
-				return
+		})
+	}
+}
+
+func BenchmarkPendingVictim(b *testing.B) {
+	for _, pending := range []int{0, defaultMaxPending} {
+		b.Run(fmt.Sprintf("pending=%d", pending), func(b *testing.B) {
+			s := &Server{pending: pending}
+			for i := range defaultMaxPaths {
+				p := &Path{entry: &serverEntry{
+					network: strconv.Itoa(i / 2),
+					state:   stateAccepted,
+				}}
+				if i >= defaultMaxPaths-pending {
+					p.entry.state = stateQueued
+					s.acceptList = append(s.acceptList, p)
+				}
+				s.paths = append(s.paths, p)
 			}
-			a.NotNil(got)
-			a.Same(s.paths[tc.want], got)
+			b.ReportAllocs()
+			for b.Loop() {
+				if (s.pendingVictimLocked("new") == nil) != (pending == 0) {
+					b.Fatal("unexpected admission decision")
+				}
+			}
 		})
 	}
 }
