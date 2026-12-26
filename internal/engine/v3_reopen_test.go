@@ -4,12 +4,16 @@ package engine
 
 import (
 	"bytes"
+	"crypto/sha512"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
+
+	"github.com/kamune-org/kamune/internal/peercred"
 )
 
 func TestV3WritableReopen(t *testing.T) {
@@ -20,28 +24,28 @@ func TestV3WritableReopen(t *testing.T) {
 	a.NoError(err)
 	before, err := os.Stat(testV3File(path))
 	a.NoError(err)
-	db, err := reopenV3(path, pass)
+	store, err := reopenV3(path, pass)
 	a.NoError(err)
-	a.False(db.IsReadOnly())
+	a.False(store.db.IsReadOnly())
 	var committed int
-	a.NoError(db.Update(func(tx *bolt.Tx) error {
+	a.NoError(store.db.Update(func(tx *bolt.Tx) error {
 		committed = tx.ID()
 		b := tx.Bucket([]byte(v3Bucket))
 		key := []byte("identity")
 		return b.Put(key, bytes.Clone(b.Get(key)))
 	}))
-	a.NoError(db.Close())
+	a.NoError(store.Close())
 	after, err := os.Stat(testV3File(path))
 	a.NoError(err)
 	a.True(os.SameFile(before, after))
 	a.Equal(before.Mode(), after.Mode())
-	db, err = reopenV3(path, pass)
+	store, err = reopenV3(path, pass)
 	a.NoError(err)
-	a.NoError(db.View(func(tx *bolt.Tx) error {
+	a.NoError(store.db.View(func(tx *bolt.Tx) error {
 		a.Equal(committed, tx.ID())
 		return nil
 	}))
-	a.NoError(db.Close())
+	a.NoError(store.Close())
 	got, err := readV3Store(path, pass)
 	a.NoError(err)
 	a.Equal(id, got)
@@ -108,4 +112,66 @@ func BenchmarkV3WritableReopen(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+func TestV3SigningLifetime(t *testing.T) {
+	a := require.New(t)
+	path := filepath.Join(t.TempDir(), "db")
+	pass := []byte("test")
+	id, err := createV3Store(path, pass)
+	a.NoError(err)
+	hash := sha512.Sum512([]byte("synthetic peer checkpoint"))
+	store, err := reopenV3(path, pass)
+	a.NoError(err)
+	key := store.key
+	a.Equal(id, key.Identity())
+	first, err := key.SignResponder(hash)
+	a.NoError(err)
+	a.NoError(peercred.VerifyResponder(id, hash, first))
+	a.NoError(store.Close())
+
+	next, err := reopenV3(path, pass)
+	a.NoError(err)
+	defer func() { a.NoError(next.Close()) }()
+	a.Equal(id, next.key.Identity())
+	proof, err := next.key.SignInitiator(hash)
+	a.NoError(err)
+	a.NoError(peercred.VerifyInitiator(id, hash, proof))
+	stale, err := key.SignInitiator(hash)
+	a.ErrorIs(err, peercred.ErrClosed)
+	a.Nil(stale)
+}
+
+func TestV3FailedHandoffWithholdsCredential(t *testing.T) {
+	a := require.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "db")
+	pass := []byte("test")
+	id, err := createV3Store(path, pass)
+	a.NoError(err)
+	other, err := createV3Store(filepath.Join(dir, "other"), pass)
+	a.NoError(err)
+	for _, failure := range []string{"passphrase", "store", "identity"} {
+		t.Run(failure, func(t *testing.T) {
+			a := require.New(t)
+			c, err := prepareV3(path, pass, promoteV3)
+			a.NoError(err)
+			password := pass
+			switch failure {
+			case "passphrase":
+				password = []byte("incorrect")
+			case "store":
+				c.state.storeID[0] ^= 1
+			case "identity":
+				c.state.identity = other
+			}
+			store, err := c.finish(password, time.Second)
+			a.ErrorIs(err, ErrV3Changed)
+			a.Nil(store)
+		})
+	}
+	store, err := reopenV3(path, pass)
+	a.NoError(err)
+	a.Equal(id, store.key.Identity())
+	a.NoError(store.Close())
 }

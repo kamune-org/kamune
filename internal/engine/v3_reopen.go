@@ -9,6 +9,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -25,18 +26,41 @@ type v3State struct {
 	storeID  [32]byte
 }
 
+// Only the final, validated writer may keep a signing credential.
+type v3Store struct {
+	db  *bolt.DB
+	key peercred.Key
+}
+
+func (s *v3Store) Close() error {
+	s.key.Close()
+	return s.db.Close()
+}
+
 func inspectV3(db *bolt.DB, pass []byte) (v3State, error) {
+	state, key, err := unlockV3(db, pass)
+	key.Close()
+	return state, err
+}
+
+func unlockV3(db *bolt.DB, pass []byte) (v3State, peercred.Key, error) {
 	var state v3State
+	var key peercred.Key
 	err := db.View(func(tx *bolt.Tx) error {
-		id, err := validateV3(tx, pass)
+		var err error
+		key, err = validateV3(tx, pass)
 		if err != nil {
 			return err
 		}
-		state.identity = id
+		state.identity = key.Identity()
 		copy(state.storeID[:], tx.Bucket([]byte(v3Bucket)).Get([]byte("id")))
 		return nil
 	})
-	return state, err
+	if err != nil {
+		key.Close()
+		return v3State{}, peercred.Key{}, err
+	}
+	return state, key, nil
 }
 
 // A candidate owns a descriptor for the validated file. The caller must
@@ -51,7 +75,7 @@ type v3Candidate struct {
 
 // reopenV3 is private to the engine prototype. Replacements, compaction
 // and client entry points still require the coordinated RFC006 §10.4 gate.
-func reopenV3(path string, pass []byte) (*bolt.DB, error) {
+func reopenV3(path string, pass []byte) (*v3Store, error) {
 	c, err := prepareV3(path, pass, promoteV3)
 	if err != nil {
 		return nil, err
@@ -155,20 +179,20 @@ func snapshotV3(f *os.File, info os.FileInfo) ([32]byte, error) {
 // resize, or write a freelist, then verify identity again under Bolt.
 func (c *v3Candidate) finish(
 	pass []byte, wait time.Duration,
-) (*bolt.DB, error) {
-	db, err := c.openWriter(pass, wait)
+) (*v3Store, error) {
+	store, err := c.openWriter(pass, wait)
 	if closeErr := c.loc.close(); closeErr != nil {
-		if db != nil {
-			err = errors.Join(err, db.Close())
+		if store != nil {
+			err = errors.Join(err, store.Close())
 		}
 		return nil, errors.Join(err, closeErr)
 	}
-	return db, err
+	return store, err
 }
 
 func (c *v3Candidate) openWriter(
 	pass []byte, wait time.Duration,
-) (*bolt.DB, error) {
+) (*v3Store, error) {
 	f := c.file
 	if err := excludeV3Writers(f, wait); err != nil {
 		return nil, errors.Join(err, f.Close())
@@ -190,12 +214,13 @@ func (c *v3Candidate) openWriter(
 	if err != nil {
 		return nil, err // Bolt owns f even on failure.
 	}
-	got, err := inspectV3(db, pass)
+	got, key, err := unlockV3(db, pass)
+	store := &v3Store{db: db, key: key}
 	if err != nil || got != c.state {
-		return nil, errors.Join(ErrV3Changed, err, db.Close())
+		return nil, errors.Join(ErrV3Changed, err, store.Close())
 	}
 	if err := c.loc.check(c.info); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return nil, errors.Join(err, store.Close())
 	}
-	return db, nil
+	return store, nil
 }

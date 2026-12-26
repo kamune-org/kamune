@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/kamune-org/kamune/internal/enigma"
+	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -145,22 +145,6 @@ func (h v3Header) ad(key string, identity []byte) []byte {
 	return append(ad, identity...)
 }
 
-func v3Public(ed, ml []byte) (attest.PublicIdentity, error) {
-	if len(ed) != ed25519.SeedSize || len(ml) != mldsa.PrivateKeySize ||
-		bytes.Equal(ed, ml) {
-		return attest.PublicIdentity{}, ErrV3Identity
-	}
-	sk, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), ml)
-	if err != nil {
-		return attest.PublicIdentity{}, fmt.Errorf("%w: %w", ErrV3Identity, err)
-	}
-	key := ed25519.NewKeyFromSeed(ed)
-	defer clear(key)
-	return attest.NewPublicIdentity(
-		key.Public().(ed25519.PublicKey), sk.PublicKey().Bytes(),
-	)
-}
-
 func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	var zero attest.PublicIdentity
 	b, err := tx.CreateBucket([]byte(v3Bucket))
@@ -182,10 +166,12 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	defer clear(ed)
 	ml := randomBytes(mldsa.PrivateKeySize)
 	defer clear(ml)
-	id, err := v3Public(ed, ml)
+	key, err := peercred.FromSeeds(ed, ml)
 	if err != nil {
-		return zero, err
+		return zero, errors.Join(ErrV3Identity, err)
 	}
+	defer key.Close()
+	id := key.Identity()
 	wire, err := id.MarshalBinary()
 	if err != nil {
 		return zero, err
@@ -206,8 +192,8 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	return id, nil
 }
 
-func validateV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
-	var zero attest.PublicIdentity
+func validateV3(tx *bolt.Tx, pass []byte) (peercred.Key, error) {
+	var zero peercred.Key
 	root := tx.Cursor()
 	name, _ := root.First()
 	if string(name) != v3Bucket {
@@ -276,12 +262,13 @@ func validateV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 		return zero, ErrV3Identity
 	}
 	defer clear(ml)
-	derived, err := v3Public(ed, ml)
+	key, err := peercred.FromSeeds(ed, ml)
 	if err != nil {
-		return zero, err
+		return zero, errors.Join(ErrV3Identity, err)
 	}
-	if derived != id {
+	if key.Identity() != id {
+		key.Close()
 		return zero, ErrV3Identity
 	}
-	return id, nil
+	return key, nil
 }
