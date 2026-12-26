@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/kamune-org/kamune/internal/domain"
+	"github.com/kamune-org/kamune/internal/peercred"
 )
 
 type checkpoint struct {
@@ -111,4 +113,98 @@ func TestRecordedHello(t *testing.T) {
 	a.Nil(client.key)
 	a.Equal(fromHex(t, v.Expected.HS), h.secret)
 	a.Equal([64]byte(fromHex(t, v.Expected.Hello)), h.digest())
+}
+
+func (v recording) key(t testing.TB, who string) peercred.Key {
+	t.Helper()
+	a := require.New(t)
+	key, err := peercred.FromSeeds(v.input(t, who+"_ed25519_seed"), v.input(t, who+"_mldsa65_seed"))
+	a.NoError(err)
+	t.Cleanup(key.Close)
+	return key
+}
+
+// Replay the recording from a passive test observer with the captured
+// recipient key. Use the inbound side for each event. Expected values
+// are assertions only, never inputs to the following checkpoint.
+func (v recording) replay(t testing.TB, through byte) *handshake {
+	t.Helper()
+	a := require.New(t)
+	h, err := v.hello(t).complete(v.input(t, "server_hello"))
+	a.NoError(err)
+	t.Cleanup(h.discard)
+	a.Equal(fromHex(t, v.Expected.HS), h.secret)
+	a.Equal([64]byte(fromHex(t, v.Expected.Hello)), h.digest())
+	for _, tc := range []struct {
+		name                 string
+		kind                 byte
+		side                 role
+		size, prefix, finish int
+		want                 checkpoint
+	}{
+		{"responder", 3, dialer, 5465, 1986, 5359, v.Expected.Responder},
+		{"initiator", 4, listener, 5620, 2141, 5514, v.Expected.Initiator},
+		{"confirm", 5, dialer, 238, 132, 132, v.Expected.Confirm},
+	} {
+		if through < tc.kind {
+			break
+		}
+		h.side = tc.side
+		wire := v.input(t, tc.name+"_wire")
+		a.Len(wire, tc.size)
+		a.Equal([]byte{3, tc.kind}, wire[:2])
+		l, err := frameLayout(tc.kind)
+		a.NoError(err)
+		a.Equal(tc.size, l.wireSize())
+		key, ad, err := h.protection(l, wire[:26])
+		a.NoError(err)
+		a.Equal(fromHex(t, tc.want.Key), key)
+		a.Equal(fromHex(t, tc.want.AD), ad)
+		cipher, err := chacha20poly1305.NewX(key)
+		a.NoError(err)
+		clear(key)
+		body, err := cipher.Open(nil, wire[2:26], wire[26:], ad)
+		a.NoError(err)
+		a.Len(body, tc.finish+64)
+		if tc.kind != 5 {
+			signed, err := h.checkpoint(wire[:26], body[:tc.prefix])
+			a.NoError(err)
+			a.Equal(fromHex(t, tc.want.Signature), signed[:])
+		}
+		finished, err := h.checkpoint(wire[:26], body[:tc.finish])
+		a.NoError(err)
+		a.Equal(fromHex(t, tc.want.Finished), finished[:])
+		mac, err := h.finished(l, wire[:26], body[:tc.finish])
+		a.NoError(err)
+		a.Equal(body[tc.finish:], mac)
+		got, err := h.open(tc.kind, wire)
+		a.NoError(err)
+		if tc.kind != 5 {
+			id := v.key(t, tc.name).Identity()
+			a.Equal(id, got.identity)
+			pin, err := id.MarshalBinary()
+			a.NoError(err)
+			a.Equal(pin, body[:1986])
+		}
+		switch tc.kind {
+		case 4:
+			req := request{mode: wantNew, display: display{"Sam", "1.2"}}
+			a.Equal(req, got.request)
+			fields, err := req.encode()
+			a.NoError(err)
+			a.Equal(fields, body[1986:2141])
+		case 5:
+			d := decision{outcome: newSession, display: display{"Robin", ""}}
+			a.Equal(d, got.decision)
+			fields, err := d.encode()
+			a.NoError(err)
+			a.Equal(fields, body[:132])
+		}
+		a.Equal([64]byte(fromHex(t, tc.want.Event)), h.digest())
+	}
+	return h
+}
+
+func TestRecordedAuthenticatedFrames(t *testing.T) {
+	recorded(t).replay(t, confirm)
 }
