@@ -1,5 +1,5 @@
-// Package peercred owns the signing keys for an RFC007 peer. The peer
-// protocol must establish that each checkpoint covers the fresh
+// Package peercred owns separate signing handles for RFC007 peers and
+// RFC009/RFC011 deployments. The caller must bind each checkpoint to the
 // exchange, the complete signer identity and all required prior events.
 // A proof alone confers no trust, pairing or deployment authority.
 package peercred
@@ -21,9 +21,9 @@ import (
 const ProofSize = ed25519.SignatureSize + mldsa.MLDSA65SignatureSize
 
 var (
-	ErrSeeds  = errors.New("invalid peer signing seeds")
-	ErrClosed = errors.New("peer signing credential closed")
-	ErrProof  = errors.New("invalid peer hybrid proof")
+	ErrSeeds  = errors.New("invalid signing seeds")
+	ErrClosed = errors.New("signing credential closed")
+	ErrProof  = errors.New("invalid hybrid proof")
 )
 
 // Key copies share a single lifetime. The zero value cannot sign.
@@ -58,39 +58,50 @@ func Generate() (Key, error) {
 // against the complete recorded identity before publishing the key.
 // The caller retains ownership of the input buffers.
 func FromSeeds(ed, ml []byte) (Key, error) {
+	s, err := newSigner(ed, ml)
+	return Key{state: s}, err
+}
+
+func newSigner(ed, ml []byte) (*signer, error) {
 	if len(ed) != ed25519.SeedSize || len(ml) != mldsa.PrivateKeySize ||
 		subtle.ConstantTimeCompare(ed, ml) == 1 {
-		return Key{}, ErrSeeds
+		return nil, ErrSeeds
 	}
 	pq, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), ml)
 	if err != nil {
-		return Key{}, err
+		return nil, err
 	}
 	s := &signer{ml: pq, ed: ed25519.NewKeyFromSeed(ed)}
-	key := Key{state: s}
 	s.id, err = attest.NewPublicIdentity(
 		s.ed.Public().(ed25519.PublicKey), pq.PublicKey().Bytes(),
 	)
 	if err != nil {
-		key.Close()
-		return Key{}, err
+		s.close()
+		return nil, err
 	}
-	return key, nil
+	return s, nil
 }
 
 // Identity remains public after close.
 func (k Key) Identity() attest.PublicIdentity {
-	if k.state == nil {
+	return k.state.identity()
+}
+
+func (s *signer) identity() attest.PublicIdentity {
+	if s == nil {
 		return attest.PublicIdentity{}
 	}
-	return k.state.id
+	return s.id
 }
 
 // Close waits for active signing operations and disables all aliases.
 // Clear owned key material on a best-effort basis. Copies held by the
 // runtime or cryptographic libraries cannot be reliably erased here.
 func (k Key) Close() {
-	s := k.state
+	k.state.close()
+}
+
+func (s *signer) close() {
 	if s == nil {
 		return
 	}
@@ -105,25 +116,24 @@ func (k Key) Close() {
 }
 
 func (k Key) SignResponder(t [sha512.Size]byte) ([]byte, error) {
-	return k.sign(append(domain.PeerResponderSign.Prefix(), t[:]...))
+	return k.state.sign(append(domain.PeerResponderSign.Prefix(), t[:]...))
 }
 
 func (k Key) SignInitiator(t [sha512.Size]byte) ([]byte, error) {
-	return k.sign(append(domain.PeerInitiatorSign.Prefix(), t[:]...))
+	return k.state.sign(append(domain.PeerInitiatorSign.Prefix(), t[:]...))
 }
 
 // SignPairLo and SignPairHi require the RFC010 commitment after local
 // approval. Identity ordering is independent of the handshake roles.
 func (k Key) SignPairLo(c [sha512.Size]byte) ([]byte, error) {
-	return k.sign(append(domain.PairLoSign.Prefix(), c[:]...))
+	return k.state.sign(append(domain.PairLoSign.Prefix(), c[:]...))
 }
 
 func (k Key) SignPairHi(c [sha512.Size]byte) ([]byte, error) {
-	return k.sign(append(domain.PairHiSign.Prefix(), c[:]...))
+	return k.state.sign(append(domain.PairHiSign.Prefix(), c[:]...))
 }
 
-func (k Key) sign(message []byte) ([]byte, error) {
-	s := k.state
+func (s *signer) sign(message []byte) ([]byte, error) {
 	if s == nil {
 		return nil, ErrClosed
 	}
