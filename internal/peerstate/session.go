@@ -62,8 +62,7 @@ type Binding struct {
 }
 
 func (b Binding) Valid() bool {
-	return b.Version == Version && b.ID.Valid() && b.Local != b.Remote &&
-		b.Local != (attest.PublicIdentity{}) && b.Remote != (attest.PublicIdentity{})
+	return b.ID.Valid() && b.Pair().Valid()
 }
 
 // Missing describes known absence of session data with intact ownership
