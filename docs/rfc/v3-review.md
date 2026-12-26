@@ -602,3 +602,50 @@ The owner supplies a finite deadline and checks prior generations.
 RFC010 does not specify a timeout value or how long retired identifiers
 are retained. Coordination across connections, durable publication and
 integration need further review. Release review remains separate.
+
+### Pairing vector evidence
+
+The [four vectors](testdata/v3/peer-pairing.json) cover both initiator
+positions for each intent. Each includes a synthetic handshake with its
+own seeds, a nonzero generation and both exact randomized authorizations.
+The outcome and cancellation bytes describe alternative paths. Go tests
+replay each handshake and check all six inner codes and the intermediate
+values. The generator refuses to overwrite files. Ordinary tests read
+only. The five earlier fixtures are unchanged.
+
+Starting from the recorded shared secret and final transcript, an
+independent Python calculation reproduced the exporter, ordering, P,
+C, A, pair root, both confirmation keys and MACs, and every payload.
+OpenSSL 4.1.1 derived both component public keys from each seed pair
+and verified all 16 component signatures against the signing inputs.
+The Go tests also check that a different valid randomized authorization
+changes A and the root. The decoder passed 1,431,882 fuzz executions
+in a 20-second sample with four workers.
+
+### In-memory coordination
+
+**Independent design review passed for isolated coordination.**
+**Unaffected under §5.0** for peer authentication, record ordering,
+mutual approval, connection binding and candidate secrecy under the
+assumptions above. **Degraded** for separate Ed25519 authorship evidence.
+The review required these transitions before implementation.
+
+- Capture local order before the handshake, including listener waiting.
+  Reap canceled, expired or detached attempts before taking a new start
+  or evaluating a contender. Older work cannot pair on a later revision.
+- Serialize by local identity lifetime and complete remote identity.
+  Check the exact pin, attachment and active signer on each transition.
+  Allow one selected generation per pair and one request per connection.
+  Bound responses. Keep wire I/O outside the owner and record locks.
+- Ignore repeats and stale contenders without changing the reservation,
+  prompting or signing again. A pre-proposal cancellation crossing a
+  proposal requires a decline for its generation. A busy response
+  belongs only to the originating request.
+- A confirmation can wait for the exact authorization write in progress.
+  Wake on completion, cancellation, retirement or expiry. Recheck
+  ownership at completion. Reap on retirement before a blocking close.
+  Preserve a mutually confirmed pair-only candidate independently of the
+  lost transport until a commit decision, cancellation or expiry.
+
+This gate excludes durable publication, restart, production limits,
+client integration and pre-release implementation review.
