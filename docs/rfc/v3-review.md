@@ -1300,3 +1300,58 @@ candidate alone would **defeat** service authentication.
   registration, all applicable trust and pin commits, timing, refusal
   and handoff checks together. The first record must be correct.
   A successful registration continues the same directional counters.
+
+### Relay record evidence
+
+The approved [record fixtures](testdata/v3/relay-records.json) cover
+four exchanges and 19 records. Two fresh additional handshakes keep
+the refusal and reusable paths separate. A second calculation with
+Python, OpenSSL and PyCryptodome reproduced the exchanges, associated
+data, nonces, ciphertext and tags. It also matched the five previously
+published peer records. All credentials are synthetic.
+
+Both access modes passed loopback TCP, TLS, WS and WSS tests. Tests
+cover fragmented WebSocket messages, registration ordering, the full
+65,447-byte peer frame, limits, cancellation, close races and ambiguous
+writes. Three relayleg race runs passed with 87.2% package coverage.
+The record fuzzer ran 3,351,527 executions in 45 seconds. On macOS
+arm64 three in-memory seal and open runs measured 757–786 ns for a
+ping, 1.88–1.96 µs for a 528-byte payload and 127–163 µs for a
+65,447-byte payload with its envelope. The test driver alone supplies
+the schema examples and phase transition. Registration is still gated.
+
+## RFC011 packets, cookie and reassembly
+
+**Independent design review passed for one reserved attempt.** Under
+§5.0, source validation and the commitment are **unaffected** given
+the symmetric assumptions and independent secret generation. Neither
+authenticates the deployment. Classical and path assurance may be
+**degraded**. Trusting a candidate alone would **defeat** authentication.
+
+- Accept only the assigned exact layouts, IPv4 and a nonzero port
+  and ID. Before source validation, at most a 60-byte stateless reply
+  to an 87-byte Probe is available. Validate the source, layout and
+  cookie on each client fragment before retaining its contents.
+- Rotate independent local secrets every 60 seconds. Reject future
+  stamps, ages of 60 seconds or more and rollback. Keep at most one
+  previous key. Skipped epochs cannot prolong its life.
+- Reserve a single slot per direction before work. Use a fixed
+  positive monotonic setup budget independent of cookie validity and
+  match wait. Start with ten seconds in tests. No retries reset it.
+  Ignore foreign sources, wrong attempts, flights and invalid cookies.
+  Freeze P and B on selection. Reject conflicting validated pieces.
+  Verify the canonical hello and commitment before expensive work.
+- One complete exchange takes 13 datagrams and 8,614 UDP payload
+  bytes before retries. Bound C and S at 1,265 and 6,592 bytes.
+  Bound the cached broker flight at 6,774 bytes and Ready at 86.
+  Admission, independent expiry, bounded duplicate retention and
+  prevention of repeat work after timeout or eviction remain required
+  before multi-attempt handling or a socket switch.
+
+**Metadata clarification needed before integration.** RFC006 §12.2
+allows traffic analysis and lists registration use and role as hidden.
+RFC011 §8 gives Register distinct UDP sizes of 105, 121 and 137 bytes
+for reusable, one-time listener and one-time dialer respectively.
+Encryption hides the fields but those lengths can disclose use and
+one-time role. Keep the assigned layouts pending clarification.
+No padding or new wire assignment is introduced.
