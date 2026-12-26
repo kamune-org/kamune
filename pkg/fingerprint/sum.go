@@ -3,7 +3,8 @@
 // decimal numeric fingerprints, as well as pseudonyms, nicknames derived
 // from a key.
 //
-// For people to verify a key, compare [Numeric], which carries about 132.9
+// [EnglishV1] renders the draft v3 fingerprint digest defined in RFC006.
+// For v2 key verification, compare [Numeric], which carries about 132.9
 // bits. [Emoji] carries about 52.7 bits, too few on its own against an
 // attacker who searches for a key with the same emojis, and [Pseudonym],
 // about 29.6 bits, is no fingerprint at all.

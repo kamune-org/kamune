@@ -1,0 +1,50 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "text": "149 island bakers awkwardly mailed 158 black invitations.\n23 cheery teachers wildly sculpted 195 blue tomatoes.\n154 healthy wizards cheerily recovered 202 messy badges.\n66 practical turkeys noisily wrapped 84 birthday presents."
+      },
+      "id": "english.peer",
+      "input": {
+        "digest_hex": "937a10168c9c0db81536e4fbcbc10fe79870ff0706c87f09409bee9aff52538c"
+      }
+    },
+    {
+      "expected": {
+        "text": "129 honest herons beautifully sanded 149 smooth tables.\n207 striped rhinos smartly unpacked 227 miniature masks.\n4 strong herons precisely shaded 45 unusual balloons.\n221 adventurous thinkers playfully repaired 176 old brooms."
+      },
+      "id": "english.deployment",
+      "input": {
+        "digest_hex": "7f7471194493dce3cdd9c2d119e1ed7d02da71b1d32bef0bdb06e6acbeae9022"
+      }
+    },
+    {
+      "expected": {
+        "text": "12 curious foxes quietly carried 7 golden lanterns.\n43 brave sailors carefully opened 19 wooden boxes.\n86 tiny rabbits happily collected 32 purple flowers.\n24 clever monkeys suddenly discovered 15 hidden caves."
+      },
+      "id": "english.example",
+      "input": {
+        "digest_hex": "0a00000000050000290101010111010154020202021e020216030303030d0303"
+      }
+    },
+    {
+      "expected": {
+        "text": "2 curious foxes quietly carried 2 golden lanterns.\n257 wise wizards wisely wrapped 257 yellow zippers.\n2 wise foxes wisely carried 257 golden zippers.\n257 curious wizards quietly wrapped 2 yellow lanterns."
+      },
+      "id": "english.bounds",
+      "input": {
+        "digest_hex": "0000000000000000ffffffffffffffff00ff00ff00ff00ffff00ff00ff00ff00"
+      }
+    },
+    {
+      "expected": {
+        "text": "14 sly robots still spotted 14 patchy gadgets.\n3 attentive foxes still collected 3 stationary lanterns.\n2 considerate foxes quietly carried 2 soft lanterns.\n4 gifted sailors carefully supplied 5 pocket tools."
+      },
+      "id": "english.distinct",
+      "input": {
+        "digest_hex": "0cd4c5e3de0cd4ba01d800e30201db0000ce00000000ce0002630101e803e8e8"
+      }
+    }
+  ],
+  "format": "kamune-vectors/1"
+}
