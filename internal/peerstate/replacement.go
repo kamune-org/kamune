@@ -9,6 +9,7 @@ type Replacement struct{ private *replacement }
 type replacement struct {
 	run      *epoch
 	first    Handle
+	revision PairRevision
 	prior    Session
 	side     Role
 	mode     Mode

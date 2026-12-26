@@ -224,7 +224,7 @@ func TestAssociateSelectedSession(t *testing.T) {
 	a.ErrorIs(err, ErrTime)
 	a.False(ok)
 	ok, err = live.Associate(wrong, gen, c.last)
-	a.NoError(err)
+	a.ErrorIs(err, ErrOwner)
 	a.False(ok)
 	bad := live
 	bad.Checkpoint.wall++

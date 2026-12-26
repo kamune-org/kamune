@@ -82,14 +82,16 @@ func (s *Session) Evaluate(a Access, now Stamp) (Availability, error) {
 type Mode byte
 type Outcome byte
 
-// Only modes that carry a prior ID belong here.
 const (
+	Fresh         Mode = 0x01
+	Recovery      Mode = 0x02
 	ContinueOrNew Mode = 0x03
 	ContinueOnly  Mode = 0x04
 	Fallback      Mode = 0x05
 
-	NewSession Outcome = 0x01
-	Continued  Outcome = 0x02
+	NewSession      Outcome = 0x01
+	Continued       Outcome = 0x02
+	RecoverySession Outcome = 0x03
 )
 
 // Request is the dialer's choice before flight 3. Fallback still carries

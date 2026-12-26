@@ -147,8 +147,13 @@ func (s *Session) handle() Handle {
 }
 
 func (s *Session) Owns(h Handle) bool {
-	return s.State == Active && h.run != nil && h.lease != nil &&
-		h == s.handle()
+	return s.State == Active && s.sameAttachment(h)
+}
+
+// After a drop the original handle can still identify a mutually
+// confirmed pairing. Only Owns grants rights over a live session.
+func (s *Session) sameAttachment(h Handle) bool {
+	return h.run != nil && h.lease != nil && h == s.handle()
 }
 
 // Stage a new attachment only after reservation of a fresh, collision-
@@ -209,7 +214,6 @@ func (s *Session) Detach(h Handle, end Stamp, closeSession bool) error {
 	if !s.Owns(h) {
 		return ErrOwner
 	}
-	s.lease = nil
 	if closeSession {
 		s.State = Closed
 	} else {
@@ -254,6 +258,9 @@ func (s *Session) Associate(
 	}
 	if err := s.Validate(now.wall); err != nil {
 		return false, err
+	}
+	if !s.sameAttachment(h) {
+		return false, ErrOwner
 	}
 	if !s.Owns(h) {
 		return false, nil
