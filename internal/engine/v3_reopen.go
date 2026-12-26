@@ -1,0 +1,181 @@
+package engine
+
+import (
+	"crypto/sha512"
+	"errors"
+	"io"
+	"os"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+// This bound applies only to the seven-field bootstrap prototype.
+const v3BootstrapLimit = 1 << 20
+
+var (
+	ErrV3Changed = errors.New("v3 store changed during reopen")
+	ErrV3Reopen  = errors.New("same-file writable reopen unavailable")
+)
+
+type v3State struct {
+	identity attest.PublicIdentity
+	storeID  [32]byte
+}
+
+func inspectV3(db *bolt.DB, pass []byte) (v3State, error) {
+	var state v3State
+	err := db.View(func(tx *bolt.Tx) error {
+		id, err := validateV3(tx, pass)
+		if err != nil {
+			return err
+		}
+		state.identity = id
+		copy(state.storeID[:], tx.Bucket([]byte(v3Bucket)).Get([]byte("id")))
+		return nil
+	})
+	return state, err
+}
+
+// A candidate owns a descriptor for the validated file. The caller must
+// finish the handoff or close it. Never reopen the user's path for writing.
+type v3Candidate struct {
+	file  *os.File
+	info  os.FileInfo
+	state v3State
+	sum   [32]byte
+}
+
+// reopenV3 is private to the engine prototype. Replacements, compaction
+// and client entry points still require the coordinated RFC006 §10.4 gate.
+func reopenV3(path string, pass []byte) (*bolt.DB, error) {
+	c, err := prepareV3(path, pass, promoteV3)
+	if err != nil {
+		return nil, err
+	}
+	return c.finish(pass, 5*time.Second)
+}
+
+// Hold Bolt's read lock through validation, snapshot and acquisition of
+// a distinct writable descriptor. Only the platform code can promote it.
+func prepareV3(
+	path string, pass []byte, promote func(*os.File) (*os.File, error),
+) (*v3Candidate, error) {
+	if len(pass) == 0 {
+		return nil, ErrV3Passphrase
+	}
+	f, err := openV3Input(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := openV3Reader(f)
+	if err != nil {
+		return nil, err
+	}
+	c, err := stageV3(db, f, pass, promote)
+	if err = errors.Join(err, db.Close()); err != nil {
+		if c != nil {
+			err = errors.Join(err, c.file.Close())
+		}
+		return nil, err
+	}
+	return c, nil
+}
+
+func stageV3(
+	db *bolt.DB, f *os.File, pass []byte,
+	promote func(*os.File) (*os.File, error),
+) (*v3Candidate, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() <= 0 || info.Size() > v3BootstrapLimit {
+		return nil, ErrV3Format
+	}
+	state, err := inspectV3(db, pass)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkV3Path(f.Name(), info); err != nil {
+		return nil, err
+	}
+	sum, err := snapshotV3(f, info)
+	if err != nil {
+		return nil, err
+	}
+	w, err := promote(f)
+	if err != nil {
+		return nil, err
+	}
+	got, err := w.Stat()
+	if err != nil || !os.SameFile(info, got) {
+		return nil, errors.Join(ErrV3Changed, err, w.Close())
+	}
+	return &v3Candidate{file: w, info: info, state: state, sum: sum}, nil
+}
+
+// Path checks detect stale opens. They never authorize a writable open.
+func checkV3Path(path string, info os.FileInfo) error {
+	now, err := os.Lstat(path)
+	if err != nil || !now.Mode().IsRegular() || !os.SameFile(info, now) {
+		return errors.Join(ErrV3Changed, err)
+	}
+	return nil
+}
+
+// Cover even the free pages. A replacement with identical bytes still
+// fails the separate file identity checks.
+func snapshotV3(f *os.File, info os.FileInfo) ([32]byte, error) {
+	var sum [32]byte
+	now, err := f.Stat()
+	if err != nil || !os.SameFile(info, now) || now.Size() != info.Size() {
+		return sum, errors.Join(ErrV3Changed, err)
+	}
+	h := sha512.New512_256()
+	r := io.NewSectionReader(f, 0, info.Size())
+	if _, err := io.CopyN(h, r, info.Size()); err != nil {
+		return sum, errors.Join(ErrV3Changed, err)
+	}
+	h.Sum(sum[:0])
+	return sum, nil
+}
+
+// finish consumes the candidate. The shared-to-exclusive transition
+// isn't atomic. Detect changes under exclusion before Bolt can initialize,
+// resize, or write a freelist, then verify identity again under Bolt.
+func (c *v3Candidate) finish(
+	pass []byte, wait time.Duration,
+) (*bolt.DB, error) {
+	f := c.file
+	if err := excludeV3Writers(f, wait); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	sum, err := snapshotV3(f, c.info)
+	if err != nil || sum != c.sum {
+		return nil, errors.Join(ErrV3Changed, err, f.Close())
+	}
+	if err := checkV3Path(f.Name(), c.info); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	db, err := bolt.Open(f.Name(), 0, &bolt.Options{
+		Timeout: wait,
+		MaxSize: v3BootstrapLimit,
+		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
+			return f, nil
+		},
+	})
+	if err != nil {
+		return nil, err // Bolt owns f even on failure.
+	}
+	got, err := inspectV3(db, pass)
+	if err != nil || got != c.state {
+		return nil, errors.Join(ErrV3Changed, err, db.Close())
+	}
+	if err := checkV3Path(f.Name(), c.info); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	return db, nil
+}

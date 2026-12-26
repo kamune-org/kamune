@@ -81,20 +81,33 @@ func readV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
 	if !info.Mode().IsRegular() {
 		return id, ErrV3Format
 	}
-	f, err := os.Open(path)
+	f, err := openV3Input(path)
 	if err != nil {
 		return id, err
 	}
 	return readV3File(f, pass)
 }
 
-// readV3File takes ownership of f. Check the handle before handing it to
-// bbolt, which attempts to initialize even a read-only zero-length file.
+// readV3File takes ownership of f.
 func readV3File(f *os.File, pass []byte) (attest.PublicIdentity, error) {
-	var id attest.PublicIdentity
+	db, err := openV3Reader(f)
+	if err != nil {
+		return attest.PublicIdentity{}, err
+	}
+	state, err := inspectV3(db, pass)
+	if err = errors.Join(err, db.Close()); err != nil {
+		return attest.PublicIdentity{}, err
+	}
+	return state.identity, nil
+}
+
+// Check the handle before handing it to bbolt, which attempts to
+// initialize even a read-only zero-length file.
+func openV3Reader(f *os.File) (*bolt.DB, error) {
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return id, errors.Join(ErrV3Format, err, f.Close())
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 ||
+		info.Size() > v3BootstrapLimit {
+		return nil, errors.Join(ErrV3Format, err, f.Close())
 	}
 	db, err := bolt.Open(f.Name(), 0, &bolt.Options{
 		ReadOnly: true,
@@ -104,17 +117,9 @@ func readV3File(f *os.File, pass []byte) (attest.PublicIdentity, error) {
 		},
 	})
 	if err != nil {
-		return id, fmt.Errorf("read v3 store: %w", err)
+		return nil, fmt.Errorf("read v3 store: %w", err)
 	}
-	err = db.View(func(tx *bolt.Tx) error {
-		var err error
-		id, err = validateV3(tx, pass)
-		return err
-	})
-	if err = errors.Join(err, db.Close()); err != nil {
-		return attest.PublicIdentity{}, err
-	}
-	return id, nil
+	return db, nil
 }
 
 // The v3 bootstrap has fixed costs and lengths. No stored input selects

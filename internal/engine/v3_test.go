@@ -116,6 +116,7 @@ func checkV3Refusal(t *testing.T, path string, pass []byte, want error) {
 		a.ErrorIs(err, want)
 	}
 	a.Zero(id)
+	assertNoV3Promotion(t, path, pass)
 	id, err = createV3Store(path, pass)
 	a.ErrorIs(err, os.ErrExist)
 	a.Zero(id)
@@ -266,4 +267,17 @@ func BenchmarkV3ReadStore(b *testing.B) {
 			b.Fatalf("read identity: %v", err)
 		}
 	}
+}
+
+func assertNoV3Promotion(t *testing.T, path string, pass []byte) {
+	t.Helper()
+	a := require.New(t)
+	calls := 0
+	c, err := prepareV3(path, pass, func(*os.File) (*os.File, error) {
+		calls++
+		return nil, ErrV3Reopen
+	})
+	a.Error(err)
+	a.Nil(c)
+	a.Zero(calls)
 }
