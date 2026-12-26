@@ -919,3 +919,104 @@ verified current generation, adopt only its own Recovery revision,
 invalidate on new uncertainty and hold reservations through commit.
 Do not publish provisional handles. Review cancellation, locking,
 carrier I/O and delivery before connecting the private adapter.
+
+### Atomic transition evidence
+
+Five state race runs passed at 97.1% statement coverage. Exercises
+included both sides of one-sided loss, an original chat still active
+after re-pairing, live and retired owners at the seven-day limit,
+late cleanup, exhausted destination capacity and invalid or repeated
+root submissions. Two race runs with actual Bolt transactions verified
+a pool failure leaves no partial pair or session association, preserves
+clock evidence, and a copied witness cannot recover a lost replacement
+after reopen.
+
+## Private owner and direct TCP test adapter
+
+**Independent design review passed with the following conditions.**
+Under §5.0, pin binding, active authentication, recorded confidentiality,
+forward secrecy, continuity, mutual pairing and pool isolation are
+**unaffected** given independent full pins, both proofs, Finished,
+fresh hybrid exchange, reliable time, protected serialized state and
+secret disposal. Separate Ed25519 authorship and UDP path protection
+remain **degraded**. This gate covers a single preselected peer contact
+and explicitly arranged direct TCP only. Leave invitations, shared
+discovery, production policy and release review separate.
+
+- Bind one owner to one open scope. Only a tagged test binary may
+  connect the engine. Capture start order before the dial or listener
+  wait, check again at arm, comparison, success and attachment. Use the
+  actual TCP source for shared admission. Enforce finite setup, first
+  frame and finishing deadlines, including after lock waits. No caller
+  callback or carrier I/O while holding the owner or record locks.
+- Arm a confirmed generation durably before disclosure or comparison.
+  Bind recheck consent to this check's exact prior uncertainty.
+  A current verified difference wins over cancellation. Invalidate
+  even if a Recovery can no longer adopt its own suspension. Fence
+  failed maintenance and uncertain commits before delayed cleanup.
+  A failed startup clock check still permits offline revocation.
+- Hold both reservations through attachment. Verify the exact accepted
+  pin and owner, deadlines and cancellation inside each final decision.
+  Recheck the admission slot even if its timer is delayed. A failed
+  postcommit transfer must interrupt the attachment. Release failed
+  reservations and checks before blocking carrier cleanup.
+- Retain the selected handle across detach until mutual confirmation
+  is resolved. Scope the lazy loan to that connection and transaction.
+  Hold the coordinator lock, then the relevant record locks, then
+  storage. Never reacquire the same lock. Revoke all affected work and
+  retire transports at local commit. Perform cleanup after unlocking.
+  Explicit local close must survive failed or blocked wire delivery.
+
+### Direct TCP evidence
+
+Five focused race runs and two tagged runs passed. Both engine
+backends used actual TCP, signed pairing traffic, mutual confirmation,
+reversed continuation and authenticated close. Additional cases
+covered explicit close during blocked I/O, rejection of late detach,
+pair-only publication after retirement, crossed reservations, refused
+and successful recovery, revocation across chats, and shutdown during
+approval. Shutdown drains drivers and transports before store close.
+The accepting socket remains the private test caller's responsibility.
+
+After losing Confirm with roles reversed, the dialer kept its old
+state. A retry received Busy until listener detach. Only a same-ID
+continuation could retry afterwards. Failing storage before a fallback
+write retained the old ID. Failure after the write kept the listener's
+replacement without publishing a new attachment. With sealed Bolt
+storage a failed suspension left its marker, and a lost acknowledgement
+left a suspension. Both blocked automatic use over two reopens.
+
+Three runs of 30 reversed TCP continuations on macOS arm64 measured
+1.64–1.71 ms in memory and 103–104 ms on sealed storage. These include
+both peers, fresh listener and admission allocation, approval without
+user delay, pool replacement and detach for one session. They exclude
+first setup and storage opening. Allocation was about 1.64 MB and
+2.94 MB per exchange respectively. Do not extrapolate to shared
+listeners, relays or loaded stores. Tagged tests cross-compiled for
+macOS, Linux and Windows on amd64 and arm64.
+
+## RFC010 routing calculations
+
+**Independent design review passed for private derivations and
+vectors.** Under §5.0, live and recorded routing confidentiality
+against outsiders, purpose separation and role, direction, generation
+and session binding are **unaffected**. This assumes complete
+independently trusted identities, both proofs, a fresh hybrid exporter,
+eligible committed roots or a fresh secret invitation, protected state,
+secure symmetric operations and disposal. Stable routes remain linkable
+at their service. No match, RID or knock grants trust or continuity.
+Standalone Ed25519 evidence and UDP path protection remain **degraded**.
+
+- Use separate role and purpose inputs, full identity ordering and one
+  length-prefixed context of 34 or two bytes. RID uses the whole
+  token and the raw service ID without a context length. Reject
+  invalid or zero credentials. Avoid implicit serialization and logs.
+- Check the two existing routing examples alongside both listener
+  directions, both service roles, all three indices, direct knock and
+  one-time RID. Change each deployment key independently and test
+  peers with matching classical keys. Distinguish paired stability
+  from fresh reconnect pools.
+- No registration, new storage, service adapter or cache in this step.
+  Before live use require role proof and confirmation, current trust,
+  service selection, provenance and eligibility checks on every attempt,
+  revocation and the applicable RFC008 admission gate.
