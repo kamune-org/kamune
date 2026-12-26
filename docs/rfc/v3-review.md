@@ -134,24 +134,48 @@ sharing only. Incompatible prior access prevents acquisition. The new
 handle denies write and delete sharing through the handoff and remains
 open until Bolt closes it.
 
-**macOS.** [Darwin descriptor duplication][fd] cannot add write access.
-[Opening by ID][xnu] requires a private entitlement or platform binary.
-[Volume paths][vol] translate back to ordinary paths. Use a fresh 0700
-directory under the trusted root-owned sticky `/private/tmp`. Check
-local ownership support, device, ownership, permissions and absence of
-ACLs. Pin both directories by descriptor. Link the validated source into
-the private directory and check the alias without following symlinks.
-Require the same live device and inode and two links before opening
-that alias. Remove the alias immediately. Require one link again and
-fail on cleanup errors. Other volumes are unavailable in this prototype.
+### macOS directory and crash recovery
 
-**Open macOS question.** A replacement in the interval between the last
-source check and `linkat` can acquire a temporary extra link and a changed
-inode status timestamp. The alias check prevents a writable open of that
-replacement. Its contents and mode stay unchanged. A crash can leave a
-private hard link behind. Reopening then fails until explicit recovery.
-No stale alias is automatically removed. Resolve whether §5.1 permits
-this metadata effect and establish recovery before client integration.
+**Independent design review passed for this isolated revision.** Before
+implementation a separate high-effort reviewer checked the directory
+layout, locking, failure cases and native CI plan against §5.0 and §6.4.
+The verdict depends on exclusive control of the private namespace.
+The §5.0 classification above is unchanged. This replaces the temporary
+hard link design, which could change a replacement's link count and
+status timestamp and leave an extra name after process exit.
+
+[Darwin descriptor duplication][fd] cannot add write access.
+[Opening by ID][xnu] requires a private entitlement or platform binary.
+[Volume paths][vol] translate back to ordinary paths. On macOS the
+prototype store path names a 0700 directory containing a 0600
+`store.bolt`. Linux and Windows still use a file. This physical layout
+is internal to the prototype under §6.4.
+
+- For creation pin a trusted, owner-controlled parent directory. Require
+  a local volume with ownership enforcement, no extended ACL and no
+  group or other write permission. Create the directory exclusively,
+  open the leaf exclusively and sync both directories after commit and
+  close. Retain an interrupted directory or incomplete file. Refuse
+  reinitialization and never invent a replacement identity.
+- Pin and lock the directory before reading the leaf. Require local
+  ownership enforcement, the expected owner and permissions and no
+  extended ACL on the directory. Check the private file's owner,
+  permissions, ACL and single link before promotion and again under
+  exclusion. Verify the fixed leaf's device and inode relative to the
+  locked directory before opening it writable with `openat`. Refuse
+  symlinks at either final component. Recheck the directory and file
+  identities and hold the directory lock through final Bolt checks.
+- Public path changes cannot redirect the descriptor-relative open.
+  [Directory locking][xnu-lock] is advisory. All writers that change
+  this private namespace must take the same lock. A process with the
+  same account ignoring the lock could replace the private leaf between
+  `fstatat` and `openat`. The design assumes a trusted local account.
+  Future rewrite and replacement support must also coordinate with
+  open Bolt writers for their full lifetime.
+- Reopening adds no link, temporary directory or lock file. After a
+  process exit the OS releases the handles and locks. Retry normal
+  validation without cleanup. Refuse pre-existing extra links, including
+  leftovers from the superseded prototype. Never unlink them by guess.
 
 [flock]: https://man7.org/linux/man-pages/man2/flock.2.html
 [bolt]: https://github.com/etcd-io/bbolt/blob/v1.5.0/db.go
@@ -162,20 +186,38 @@ this metadata effect and establish recovery before client integration.
 [fd]: https://man.freebsd.org/cgi/man.cgi?query=fd&manpath=macOS+26.7&sektion=4
 [xnu]:
  https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_syscalls.c
+[xnu-lock]:
+https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_descrip.c
 [vol]:
  https://github.com/apple-oss-distributions/xnu/blob/main/bsd/vfs/vfs_lookup.c
 
 ### Evidence and integration gate
 
-The darwin/arm64 tests cover a real write and reopen, refusal before
-promotion, a stale extra alias, swapping in a byte-identical copy, a
-different file, a symlink or a missing path, and replacement after
-linking. They also cover same-inode truncation, growth and same-size
-changes between locks, lock contention and reacquisition after failure.
-The engine test binary cross-compiles without cgo for amd64 and arm64
-on Darwin, Linux and Windows. Native Linux and Windows tests, macOS
-crash recovery and filesystem-specific limits remain open. Run
-`go test -race -count=1 -run '^TestV3' ./internal/engine` on each target.
+The darwin/arm64 tests cover writes, refusal before promotion, stale
+links, replacement by a clone, a foreign file, a symlink or a missing
+path, and replacement of the public directory. They cover truncation,
+growth and same-size changes between locks, unsafe modes, contention
+and lock reacquisition after failure.
+
+Subprocess tests exit after validation, after promotion with both handles
+live and with the Bolt writer open. On darwin/arm64 each retry preserved
+the directory entries, bytes, inode, mode, link count and local identity.
+The tests also check change time through promotion and on rejected legacy
+files. Reads can update access time. On this Mac, unmapping a shared
+mapping on a validated writable descriptor can update change time even
+without a transaction. This was reproducible outside Bolt. The tests
+allow that change only once a writer has opened. Process exit tests do
+not simulate power loss.
+
+The engine tests cross-compile without cgo for amd64 and arm64 on
+Darwin, Linux and Windows. The [native workflow][ci] runs the engine
+storage tests with the race detector on Ubuntu, Windows and macOS.
+Linux must promote the original descriptor even after a rename and
+then reject the stale path. Windows must deny competing writes and
+renames during the handoff and while Bolt owns the handle. Native
+Linux and Windows results and filesystem coverage remain pending.
+
+[ci]: ../../.github/workflows/v3-storage.yml
 
 Keep the production guard in one merge unit under §10.4. Include the
 root default, explicit paths, `KAMUNE_DB_PATH`, injected backends,
@@ -190,9 +232,9 @@ merged as a standalone production guard.
 
 On Go 1.27.5, darwin/arm64, Apple M4 Pro, a local sample measured
 11.9 µs and 8,596 allocated bytes per parse plus peer fingerprint.
-Across three consecutive engine benchmark runs, read-only validation
-took 27.7–32.0 ms with about 64 MiB allocated per operation. Writable
-reopen took 82.8–129.0 ms with about 129 MiB allocated per operation.
+Across three runs with the private directory layout, read-only validation
+took 25.9–26.0 ms with about 64 MiB allocated per operation. Writable
+reopen took 52.0–52.6 ms with about 129 MiB allocated per operation.
 Both validations run Argon2id on writable reopen. Peak memory and
 admission limits still need measurement. Run from the repository root.
 
