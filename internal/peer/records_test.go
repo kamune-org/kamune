@@ -20,6 +20,8 @@ type reservation struct {
 	sync.Mutex
 	want              attachment
 	invalidate        func() func()
+	done              <-chan struct{}
+	end               time.Time
 	commits, releases int
 	reason            ending
 	fail              error
@@ -38,7 +40,7 @@ func reserve(t testing.TB, v *verified) *reservation {
 	}}
 }
 
-func (o *reservation) attach(ctx context.Context, got attachment, invalidate func() func(), borrow rootBorrow) error {
+func (o *reservation) attach(ctx context.Context, got attachment, life recordLifetime, borrow rootBorrow) error {
 	o.Lock()
 	defer o.Unlock()
 	if got != o.want || o.commits != 0 {
@@ -63,20 +65,21 @@ func (o *reservation) attach(ctx context.Context, got attachment, invalidate fun
 		}
 	}
 	o.commits++
-	o.invalidate = invalidate
+	o.invalidate, o.done = life.invalidate, life.done
 	if o.afterCommit != nil {
 		o.afterCommit()
 	}
 	return nil
 }
 
-func (o *reservation) detach(got attachment, why ending) {
+func (o *reservation) detach(got attachment, why ending, end time.Time) {
 	o.Lock()
 	defer o.Unlock()
 	if got != o.want || o.commits != 1 || o.releases != 0 {
 		panic("detached wrong attachment")
 	}
 	o.releases++
+	o.end = end
 	o.reason = why
 	o.invalidate = nil
 }

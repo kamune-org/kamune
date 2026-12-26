@@ -228,3 +228,29 @@ func TestPairRetirementPrecedesBlockingClose(t *testing.T) {
 		hi.interrupt()
 	}
 }
+
+func TestSessionEndIsRetirementTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		dial, _ := confirmedNew(t, t.Context())
+		left, _ := pipe(t)
+		w := &blockedPairClose{stream{left}, make(chan struct{}), make(chan struct{})}
+		r, owner := install(t, dial, w)
+		end := time.Now()
+		cleanup := r.invalidate()
+		select {
+		case <-owner.done:
+		default:
+			t.Fatal("checkpoint gate open after retirement")
+		}
+		time.Sleep(5 * time.Minute)
+		stopped := asyncSend(func() error { cleanup(); return nil })
+		<-w.entered
+		a.Equal(1, owner.releases)
+		a.Equal(end, owner.end)
+		time.Sleep(time.Hour)
+		close(w.resume)
+		a.NoError(<-stopped)
+		a.Equal(end, owner.end)
+	})
+}

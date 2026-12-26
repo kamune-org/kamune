@@ -98,7 +98,7 @@ type rootTestOwner struct {
 	install func(rootBorrow) error
 }
 
-func (o rootTestOwner) attach(ctx context.Context, got attachment, invalidate func() func(), borrow rootBorrow) error {
+func (o rootTestOwner) attach(ctx context.Context, got attachment, life recordLifetime, borrow rootBorrow) error {
 	o.Lock()
 	defer o.Unlock()
 	if got != o.want || o.commits != 0 {
@@ -111,7 +111,7 @@ func (o rootTestOwner) attach(ctx context.Context, got attachment, invalidate fu
 		return err
 	}
 	o.commits++
-	o.invalidate = invalidate
+	o.invalidate, o.done = life.invalidate, life.done
 	return nil
 }
 

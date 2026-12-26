@@ -38,14 +38,21 @@ const (
 	peerClose
 )
 
+// A checkpoint must still belong to this exact open connection. Stop
+// scheduling it on done, even when cleanup has yet to acquire the owner.
+type recordLifetime struct {
+	done       <-chan struct{}
+	invalidate func() func()
+}
+
 // Only tests implement this contract. The owner must hold the matching
 // reservation and recheck the pin, ownership, pair generation, eligibility
 // and cancellation atomically with commit. On revocation, invalidate
 // under owner serialization and run the returned cleanup after unlocking.
 // A failed commit must neither retain nor call invalidate.
 type recordOwner interface {
-	attach(context.Context, attachment, func() func(), rootBorrow) error
-	detach(attachment, ending)
+	attach(context.Context, attachment, recordLifetime, rootBorrow) error
+	detach(attachment, ending, time.Time)
 }
 
 // Copies share both serial queues, the retirement gate and all counters.
@@ -128,7 +135,8 @@ func (v *verified) activate(w carrier, o recordOwner) (_ records, err error) {
 		gen = intent.req.generation
 	}
 	err = r.withRoot(gen, func(borrow rootBorrow) error {
-		return o.attach(v.ctx, intent, r.invalidate, borrow)
+		life := recordLifetime{done: r.done, invalidate: r.invalidate}
+		return o.attach(v.ctx, intent, life, borrow)
 	})
 	if err != nil {
 		clear(r.exporter)
@@ -156,6 +164,7 @@ func (r records) retireLocked(why ending) func() {
 	if r.out == nil {
 		return func() {}
 	}
+	end := time.Now()
 	close(r.done)
 	r.out.aead, r.in.aead = nil, nil
 	r.out, r.in = nil, nil
@@ -168,8 +177,8 @@ func (r records) retireLocked(why ending) func() {
 	r.owner, r.attached = nil, attachment{}
 	return func() {
 		r.pair.retired()
+		o.detach(intent, why, end)
 		_ = r.wire.Close()
-		o.detach(intent, why)
 	}
 }
 
