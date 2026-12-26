@@ -17,8 +17,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/kamune-org/kamune/internal/clock"
 	"github.com/kamune-org/kamune/internal/udppath"
 	"github.com/kamune-org/kamune/pkg/storage"
@@ -2875,16 +2873,7 @@ func TestServer_F1FloodDoesNotBlock(t *testing.T) {
 	// cap of 256, so eviction runs throughout.
 	const floodN = 2000
 	a := require.New(t)
-	var lim unix.Rlimit
-	a.NoError(unix.Getrlimit(unix.RLIMIT_NOFILE, &lim))
-	need := uint64(floodN + 2048)
-	if lim.Cur < need {
-		if lim.Max < need {
-			t.Skipf("file limit %d cannot hold %d connections", lim.Max, floodN)
-		}
-		lim.Cur = need
-		a.NoError(unix.Setrlimit(unix.RLIMIT_NOFILE, &lim))
-	}
+	ensureFloodFileLimit(t, floodN)
 
 	clientStore, cleanupClient := newTestStore(t)
 	t.Cleanup(cleanupClient)

@@ -18,6 +18,8 @@ jobs:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -38,10 +40,14 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $bin
       - name: Run native storage tests under the race detector
-        env:
-          CGO_ENABLED: '1'
         run: |
           go version
           go test -race -count=1 -v -run '^TestV3' ./internal/engine
-          go test -race -count=1 ./internal/peerstate
-          go test -race -count=1 -tags kamune_v3_integration ./internal/peer
+      - name: Check durable transitions and UDP admission
+        run: go test -race -count=1 ./internal/peerstate ./internal/udppath
+      - name: Check peer ownership against both backends
+        run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
+      - name: Check live UDP chat and verifier capacity
+        run: >-
+          go test -race -count=1
+          -run '^TestUDP(EndToEnd|ExhaustionFromManySources)$' .
