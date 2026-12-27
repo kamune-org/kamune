@@ -266,10 +266,11 @@ type V3TestBrokerGrant struct {
 }
 
 type testBrokerBinding struct {
-	store   *v3Store
-	grant   *v3Grant
-	target  v3ServiceTarget
-	channel V3TestBrokerChannel
+	store     *v3Store
+	grant     *v3Grant
+	target    v3ServiceTarget
+	channel   V3TestBrokerChannel
+	activated bool // protected by the store lock
 }
 
 func (c V3TestBrokerConfirm) Ready(
@@ -324,17 +325,22 @@ func (g V3TestBrokerGrant) ServiceID(
 	if !testing.Testing() || b == nil || b.channel != ch {
 		return [32]byte{}, ErrV3Grant
 	}
-	end := ch.First.Add(time.Duration(ch.Idle) * time.Second)
-	if !time.Now().Before(end) {
-		g.Close()
+	b.store.mu.Lock()
+	defer b.store.mu.Unlock()
+	return b.initialID(ctx)
+}
+
+func (b *testBrokerBinding) initialID(ctx context.Context) ([32]byte, error) {
+	if b.activated {
 		return [32]byte{}, ErrV3Grant
 	}
-	id, err := b.store.brokerServiceID(ctx, b.grant, b.target)
+	end := b.channel.First.Add(time.Duration(b.channel.Idle) * time.Second)
+	id, err := b.store.brokerIDLocked(ctx, b.grant, b.target)
 	if err != nil {
 		return [32]byte{}, err
 	}
 	if !time.Now().Before(end) {
-		g.Close()
+		b.store.retireGrant(b.grant)
 		return [32]byte{}, ErrV3Grant
 	}
 	return id, nil

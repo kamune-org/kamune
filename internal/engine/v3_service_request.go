@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/serviceaddr"
@@ -135,6 +136,9 @@ type v3Pending struct {
 type v3Trust struct {
 	pending map[*v3Ticket]*v3Pending
 	live    map[*v3Grant]*v3Authorization
+	// Protect only the batch of irrevocable grant signals. Writers
+	// already hold the store lock. Readers never enter that lock.
+	gate sync.RWMutex
 }
 
 func (s *v3Context) retireRequest(t *v3Ticket) {
@@ -152,9 +156,11 @@ func (s *v3Context) retireServices() {
 	for t := range s.trust.pending {
 		s.retireRequest(t)
 	}
+	s.trust.gate.Lock()
 	for g := range s.trust.live {
 		s.retireGrant(g)
 	}
+	s.trust.gate.Unlock()
 }
 
 func (s *v3Context) cancelRequest(t *v3Ticket) {
@@ -172,13 +178,6 @@ func (s *v3Context) serviceChanged(
 		return
 	}
 	changed := before.Number() != after.Number()
-	if changed {
-		for g, active := range s.trust.live {
-			if active.current.Installation() == after.Installation() {
-				s.retireGrant(g)
-			}
-		}
-	}
 	for ticket, p := range s.trust.pending {
 		if ticket == winner {
 			continue
@@ -189,6 +188,15 @@ func (s *v3Context) serviceChanged(
 				p.want.constrained && p.want.matches(after.Identity())) {
 			s.retireRequest(ticket)
 		}
+	}
+	if changed {
+		s.trust.gate.Lock()
+		for g, active := range s.trust.live {
+			if active.current.Installation() == after.Installation() {
+				s.retireGrant(g)
+			}
+		}
+		s.trust.gate.Unlock()
 	}
 }
 

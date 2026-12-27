@@ -236,6 +236,12 @@ func (s *v3Store) brokerServiceID(
 ) ([32]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.brokerIDLocked(ctx, g, target)
+}
+
+func (s *v3Context) brokerIDLocked(
+	ctx context.Context, g *v3Grant, target v3ServiceTarget,
+) ([32]byte, error) {
 	if target.role != serviceaddr.Broker {
 		return [32]byte{}, ErrV3Grant
 	}

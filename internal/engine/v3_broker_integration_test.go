@@ -291,3 +291,161 @@ func TestV3BrokerReadyLimits(t *testing.T) {
 	}
 	a.Zero(serviceReadV3(t, b.store, target.Installation, target.Address.Key()).Number())
 }
+
+func TestV3BrokerAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		b := portV3(t)
+		goal, route := brokerTestPath(t)
+		id := syntheticV3Peer(t, 32)
+		setup, err := b.Begin(t.Context(), goal, id)
+		a.NoError(err)
+		lost := make(chan struct{})
+		c, ch := brokerTestProof(t, setup, route, lost, id)
+		ch.Idle, ch.Age = 1, 5
+		g, err := c.Ready(ch)
+		a.NoError(err)
+		wrong := ch
+		wrong.Socket++
+		_, empty, err := g.Activate(t.Context(), wrong)
+		a.ErrorIs(err, ErrV3Grant)
+		a.Zero(empty)
+		type result struct {
+			owner V3TestBrokerAuthority
+			id    [32]byte
+			err   error
+		}
+		results := make(chan result, 2)
+		for range 2 {
+			alias := g
+			go func() {
+				owner, id, err := alias.Activate(t.Context(), ch)
+				results <- result{owner, id, err}
+			}()
+		}
+		winner, loser := <-results, <-results
+		if winner.err != nil {
+			winner, loser = loser, winner
+		}
+		a.NoError(winner.err)
+		a.ErrorIs(loser.err, ErrV3Grant)
+		a.Zero(loser.owner)
+		a.Zero(loser.id)
+		expected, err := id.BrokerServiceID()
+		a.NoError(err)
+		a.Equal(expected, winner.id)
+		_, err = winner.owner.Decide(wrong, expected)
+		a.ErrorIs(err, ErrV3Grant)
+		_, err = winner.owner.Decide(ch, [32]byte{})
+		a.ErrorIs(err, ErrV3Grant)
+		_, err = loser.owner.Decide(ch, expected)
+		a.ErrorIs(err, ErrV3Grant)
+		time.Sleep(2 * time.Second)
+		// The original idle cutoff is now past. The protocol
+		// owner independently checks its latest record activity.
+		empty, err = g.ServiceID(t.Context(), ch)
+		a.ErrorIs(err, ErrV3Grant)
+		a.Zero(empty)
+		at, err := winner.owner.Decide(ch, expected)
+		a.NoError(err)
+		a.Equal(time.Now(), at)
+		time.Sleep(3 * time.Second)
+		_, err = winner.owner.Decide(ch, expected)
+		a.ErrorIs(err, ErrV3Grant)
+		<-g.Done()
+	})
+}
+
+type activeBrokerV3 struct {
+	owner   V3TestBrokerAuthority
+	grant   V3TestBrokerGrant
+	channel V3TestBrokerChannel
+	service [32]byte
+	lost    chan struct{}
+}
+
+func (x activeBrokerV3) check() error {
+	_, err := x.owner.Decide(x.channel, x.service)
+	return err
+}
+
+func activeBrokerTestV3(t *testing.T, b V3TestBrokers, ref, attempt byte) activeBrokerV3 {
+	t.Helper()
+	a := require.New(t)
+	goal, route := brokerTestPath(t)
+	goal.Installation[0] = ref
+	if ref != 1 {
+		var err error
+		goal.Address, err = serviceaddr.Parse("udp://192.0.2.2:9000", serviceaddr.Broker, serviceaddr.Manual)
+		a.NoError(err)
+		route.Remote = netip.MustParseAddrPort("192.0.2.2:9000")
+	}
+	route.Socket = uint64(attempt)
+	route.Attempt[0] = attempt
+	id := syntheticV3Peer(t, ref)
+	setup, err := b.Begin(t.Context(), goal, id)
+	a.NoError(err)
+	lost := make(chan struct{})
+	c, ch := brokerTestProof(t, setup, route, lost, id)
+	ch.Channel[0] = attempt
+	g, err := c.Ready(ch)
+	a.NoError(err)
+	owner, service, err := g.Activate(t.Context(), ch)
+	a.NoError(err)
+	return activeBrokerV3{owner, g, ch, service, lost}
+}
+
+func TestV3BrokerAuthorityBatch(t *testing.T) {
+	a := require.New(t)
+	b := portV3(t)
+	first := activeBrokerTestV3(t, b, 1, 1)
+	second := activeBrokerTestV3(t, b, 1, 2)
+	unrelated := activeBrokerTestV3(t, b, 2, 3)
+	s := b.store
+	// A storage wait on its own cannot block an active decision.
+	s.mu.Lock()
+	err := first.check()
+	s.mu.Unlock()
+	a.NoError(err)
+	// Hold the batch between two retirements. Once the first
+	// signal is observable a later decision cannot admit the sibling.
+	s.mu.Lock()
+	s.trust.gate.Lock()
+	s.retireGrant(first.grant.binding.grant)
+	<-first.grant.Done()
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		close(started)
+		result <- second.check()
+	}()
+	<-started
+	s.retireGrant(second.grant.binding.grant)
+	s.trust.gate.Unlock()
+	s.mu.Unlock()
+	a.ErrorIs(<-result, ErrV3Grant)
+	a.ErrorIs(first.check(), ErrV3Grant)
+	a.NoError(unrelated.check())
+	close(unrelated.lost)
+	a.ErrorIs(unrelated.check(), ErrV3Grant)
+}
+
+func TestV3BrokerAuthorityReplacement(t *testing.T) {
+	b := portV3(t)
+	a := require.New(t)
+	first := activeBrokerTestV3(t, b, 1, 1)
+	second := activeBrokerTestV3(t, b, 1, 2)
+	unrelated := activeBrokerTestV3(t, b, 2, 3)
+	goal, _ := brokerTestPath(t)
+	old := serviceReadV3(t, b.store, goal.Installation, goal.Address.Key())
+	serviceEditV3(t, b.store, old, servicepin.Replace, syntheticV3Peer(t, 27))
+	for _, g := range []activeBrokerV3{first, second} {
+		a.ErrorIs(g.check(), ErrV3Grant)
+		<-g.grant.Done()
+	}
+	a.NoError(unrelated.check())
+	b.store.key.Close()
+	a.ErrorIs(unrelated.check(), ErrV3Grant)
+	a.NoError(b.store.Close())
+	<-unrelated.grant.Done()
+}
