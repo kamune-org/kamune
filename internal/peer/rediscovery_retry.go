@@ -13,7 +13,7 @@ const (
 	searchCommitted               // local attachment transaction succeeded
 	searchBusy                    // busy session owner
 	searchTransport               // independent failure before cancellation
-	searchElapsed                 // timeout, including timer-induced close
+	searchElapsed                 // discovery timeout and induced close
 	searchMissing                 // relay dial only
 	searchOccupied                // listener requires a known stale occupied slot
 )
