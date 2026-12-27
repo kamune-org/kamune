@@ -43,6 +43,7 @@ func (c *v3Channel) owned() bool {
 // Revoke one registration by cancelling that exact handle.
 type v3ClientOwner struct {
 	v3Redacted
+	results  *v3Results
 	c        *v3Channel
 	live     map[uint64]*v3Task
 	late     map[uint64]*list.Element
@@ -87,6 +88,7 @@ type v3Intent struct {
 // channel reports remote uncertainty even on silence or channel loss.
 type v3Handle struct {
 	v3Redacted
+	report  *v3Report
 	done    chan struct{}
 	settled chan error
 	cause   error
@@ -144,6 +146,12 @@ func (c *v3Channel) own(
 }
 
 func (o *v3ClientOwner) signal() {
+	if o.results != nil {
+		select {
+		case o.results.alarm <- struct{}{}:
+		default:
+		}
+	}
 	select {
 	case o.wake <- struct{}{}:
 	default:
@@ -192,8 +200,12 @@ func (o *v3ClientOwner) retire() {
 	}
 	for _, t := range o.live {
 		t.change.reg.stop()
-		t.handle.finish(errV3Uncertain)
-		t.handle.settled <- errV3Uncertain
+		t.settle(errV3Uncertain)
+	}
+	if o.results != nil {
+		for h := range o.results.waiting {
+			o.abandon(h)
+		}
 	}
 	clear(o.live)
 	clear(o.late)
@@ -303,7 +315,7 @@ func (o *v3ClientOwner) beginWrite(
 			!req.inviter.consistent()) {
 		return nil, v3Handoff{}, errV3Trust
 	}
-	if len(o.live) >= v3HandleLimit || o.role == v3Dial && o.ids.create > 0 {
+	if o.full() || o.role == v3Dial && o.ids.create > 0 {
 		return nil, v3Handoff{}, errV3Limit
 	}
 	req.permit.original = v3Intent{}
@@ -328,6 +340,13 @@ func (o *v3ClientOwner) beginWrite(
 	h := &v3Handle{
 		done: make(chan struct{}), settled: make(chan error, 1), create: op.create,
 	}
+	if o.results != nil {
+		h.report = &v3Report{
+			book: o.results, self: h, changed: make(chan struct{}),
+			published: c.binding.authority == nil,
+		}
+	}
+	r.report = h.report
 	r.offer = req.offer
 	t := &v3Task{handle: h, change: newMutationV3(r, o.loss), inviter: req.inviter}
 	t.watch = o.active.PushBack(t)
@@ -345,8 +364,12 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 	if err := o.check(); err != nil {
 		return err
 	}
-	if h == nil {
+	if h == nil || o.results != nil && (!o.tracks(h) || !h.report.published) {
 		return errV3Association
+	}
+	if o.abandon(h) {
+		h.report.canceled = true
+		return nil
 	}
 	t := o.live[h.create]
 	if t == nil || t.handle != h || t.change.closing {
@@ -354,7 +377,11 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 	}
 	now := c.clock.Now()
 	t.change.reg.unshare()
+	if h.report != nil {
+		h.report.canceled = true
+	}
 	h.finish(context.Canceled)
+	h.notify()
 	if !t.change.cancel(now) {
 		o.finish(t, now, errV3Uncertain, true)
 		return errV3Uncertain
@@ -371,8 +398,8 @@ func (o *v3ClientOwner) finish(
 	r.stop()
 	o.active.Remove(t.watch)
 	delete(o.live, h.create)
-	h.finish(cause)
-	h.settled <- cause
+	t.settle(cause)
+	o.signal()
 	if remember {
 		o.remember(r.assoc, now)
 	}

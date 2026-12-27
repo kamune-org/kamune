@@ -96,7 +96,7 @@ func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder) 
 	if err := ctx.Err(); err != nil {
 		return v3Intent{}, err
 	}
-	if len(o.live) >= v3HandleLimit || o.role == v3Dial && o.ids.create > 0 {
+	if o.full() || o.role == v3Dial && o.ids.create > 0 {
 		return v3Intent{}, errV3Limit
 	}
 	use, err := a.auth.Use(a.channel, o.service, order)

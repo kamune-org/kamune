@@ -43,6 +43,7 @@ func (i *v3Inviter) consistent() bool {
 // cancellation or loss of eligibility calls stop in that order too.
 type v3Registration struct {
 	v3Redacted
+	report             *v3Report
 	offer              v3OfferOwner
 	link               invitation.Window
 	hard, discovery    time.Time
@@ -113,6 +114,9 @@ func (r *v3Registration) unshare() {
 }
 
 func (r *v3Registration) endLease() {
+	if r.report != nil && !r.lease.IsZero() {
+		r.report.self.notify()
+	}
 	r.unshare()
 	r.assoc.register.rid, r.assoc.current.rid = v3RID{}, v3RID{}
 	r.sent, r.lease, r.renew = time.Time{}, time.Time{}, time.Time{}

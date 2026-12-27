@@ -68,6 +68,7 @@ func (o *v3ClientOwner) receipt(op v3Operation) *v3Acknowledgment {
 	a.ref, a.match, a.peer = op.ref, op.match, op.peer
 	a.instance, a.expiry = op.instance, op.expiry
 	v.pending = &v3Acknowledgment{create: op.create}
+	o.signal()
 	return v.pending
 }
 
@@ -174,6 +175,7 @@ func (o *v3ClientOwner) receiveLocked(
 			if t.change.check(now) != nil {
 				o.finish(t, now, errV3Uncertain, true)
 			} else if !t.change.reg.sent.IsZero() {
+				t.handle.answer(v3Operation{kind: v3Refused, reason: raw[v3Prefix]})
 				o.finish(t, now, errV3Operation, false)
 			}
 		}
@@ -204,6 +206,7 @@ func (o *v3ClientOwner) deliver(
 		d, err := m.reg.matched(now, o.c.id, op)
 		if err == nil {
 			d.inviter = t.inviter
+			o.retain(t.handle, op, d)
 			event.handle, event.response, event.delivery = t.handle, op, d
 		} else if errors.Is(err, errV3Expired) ||
 			errors.Is(err, invitation.ErrExpired) {
@@ -232,6 +235,7 @@ func (o *v3ClientOwner) resolve(
 		return v3Event{}, err
 	}
 	if m.reg.wait.IsZero() {
+		t.handle.answer(op)
 		var cause error
 		remember := false
 		if op.kind == v3Refused {
@@ -242,7 +246,9 @@ func (o *v3ClientOwner) resolve(
 			}
 		}
 		o.finish(t, now, cause, remember)
+	} else {
+		t.handle.notify()
+		o.signal()
 	}
-	o.signal()
 	return v3Event{handle: t.handle, response: op, decision: d}, nil
 }
