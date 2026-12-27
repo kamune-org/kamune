@@ -68,6 +68,7 @@ type pairStart struct {
 	revision uint64
 	used     atomic.Bool
 	adopted  bool
+	chatOnly bool
 }
 
 func (b *pairBook) start() (*pairStart, error) {
@@ -179,6 +180,12 @@ func (s *pairStart) link(r records) (*pairLink, error) {
 	if b == nil || !s.used.Load() || r.attached.pin.Scope != b.scope ||
 		!b.key.SameActive(r.local) || !r.attached.pin.ValidFor(b.key) {
 		return nil, ErrPairStale
+	}
+	if s.chatOnly {
+		if !r.attached.firstChat() {
+			return nil, ErrOutcome
+		}
+		return nil, nil
 	}
 	id := r.attached.pin.Identity
 	pos, err := pairOrder(b.key.Identity(), id)

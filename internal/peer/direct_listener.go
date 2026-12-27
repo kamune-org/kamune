@@ -83,6 +83,14 @@ func (w *directWait) accept(
 			result = directResult{}
 		}
 	}()
+	return x.acceptPeer(s, p)
+}
+
+// Admission has already bound the actual carrier and its policy. Never
+// reconstruct an untrusted path from the direct connection options.
+func (x *setup) acceptPeer(
+	s *slot, p directOptions,
+) (result directResult, err error) {
 	v, err := s.accept()
 	if err != nil {
 		return result, err
@@ -92,7 +100,7 @@ func (w *directWait) accept(
 	if err != nil {
 		return result, err
 	}
-	approved := p.approveFor(v, blocked) == nil
+	approved := !x.start.chatOnly && p.approveFor(v, blocked) == nil
 	// Even refusal or cancellation during the prompt cannot erase a
 	// verified disagreement. Resolve it before any result or cleanup.
 	res, err := x.compare(v, approved)

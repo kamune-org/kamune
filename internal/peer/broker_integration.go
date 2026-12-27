@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kamune-org/kamune/internal/invitation"
 	"github.com/kamune-org/kamune/internal/udppath"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
@@ -27,6 +28,8 @@ const (
 
 type V3TestBrokerMatch struct {
 	routingSecret
+	owner                               *byte
+	Attempt                             invitation.Attempt
 	Expected                            attest.PublicIdentity
 	Create                              uint64
 	Channel, Reference, Match, Instance [16]byte
@@ -37,6 +40,7 @@ type V3TestBrokerMatch struct {
 
 func (m V3TestBrokerMatch) association(side role) (association, error) {
 	if !testing.Testing() || m.Role != V3TestBrokerRole(side) ||
+		m.owner != nil && m.Attempt == (invitation.Attempt{}) ||
 		m.Create == 0 || m.Channel == [16]byte{} || m.Reference == [16]byte{} ||
 		m.Match == [16]byte{} || m.Instance == [16]byte{} {
 		return association{}, ErrAssociation
@@ -55,9 +59,15 @@ func (m V3TestBrokerMatch) association(side role) (association, error) {
 			}
 		}
 	case listener:
-		if m.HasInviter || m.Inviter != [32]byte{} ||
-			m.Expected != (attest.PublicIdentity{}) {
+		if m.HasInviter || m.Inviter != [32]byte{} {
 			return association{}, ErrAssociation
+		}
+		if m.Expected != (attest.PublicIdentity{}) {
+			// Only the local peer order can add a listener expectation.
+			if m.owner == nil {
+				return association{}, ErrAssociation
+			}
+			e = e.withPeers(m.Expected)
 		}
 	default:
 		return association{}, ErrAssociation
@@ -65,6 +75,7 @@ func (m V3TestBrokerMatch) association(side role) (association, error) {
 	return association{
 		side: side, expected: e, registration: m.Reference, match: m.Match,
 		origin: brokerOrigin{
+			owner: m.owner, attempt: m.Attempt,
 			create: m.Create, channel: m.Channel, instance: m.Instance,
 		},
 	}, nil
@@ -74,6 +85,7 @@ func (m V3TestBrokerMatch) association(side role) (association, error) {
 type V3TestBrokerListener struct {
 	routingSecret
 	listener *udppath.BrokerListener[association]
+	dispatch *brokerDispatcher
 }
 
 func V3TestListenBroker(pc net.PacketConn) (V3TestBrokerListener, error) {
@@ -84,14 +96,23 @@ func V3TestListenBroker(pc net.PacketConn) (V3TestBrokerListener, error) {
 	if err != nil {
 		return V3TestBrokerListener{}, err
 	}
-	return V3TestBrokerListener{listener: l}, nil
+	return V3TestBrokerListener{listener: l, dispatch: new(brokerDispatcher)}, nil
 }
 
 func (l V3TestBrokerListener) Close() error {
 	if l.listener == nil {
 		return ErrAssociation
 	}
-	return l.listener.Close()
+	d := l.dispatch
+	d.mu.Lock()
+	d.closed = true
+	done := d.done
+	d.mu.Unlock()
+	err := l.listener.Close()
+	if done != nil {
+		<-done
+	}
+	return err
 }
 
 // Each invitation is independent. There is no reusable route here.
@@ -117,17 +138,26 @@ func (l V3TestBrokerListener) Install(
 type V3TestBrokerStream struct {
 	routingSecret
 	stream *brokerStream
+	spent  *atomic.Bool
 }
 
 func (l V3TestBrokerListener) Accept() (V3TestBrokerStream, error) {
 	if l.listener == nil {
 		return V3TestBrokerStream{}, ErrAssociation
 	}
+	d := l.dispatch
+	d.mu.Lock()
+	if d.done != nil {
+		d.mu.Unlock()
+		return V3TestBrokerStream{}, ErrAssociation
+	}
+	d.manual = true
+	d.mu.Unlock()
 	s, err := acceptBrokerKCP(l.listener)
 	if err != nil {
 		return V3TestBrokerStream{}, err
 	}
-	return V3TestBrokerStream{stream: &s}, nil
+	return V3TestBrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
 }
 
 // Validate constraints before starting any network work. This value
@@ -174,11 +204,11 @@ func (d V3TestBrokerDialer) Open(
 	if err != nil {
 		return V3TestBrokerStream{}, err
 	}
-	return V3TestBrokerStream{stream: &s}, nil
+	return V3TestBrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
 }
 
 func (s V3TestBrokerStream) Close() error {
-	if s.stream == nil {
+	if s.stream == nil || s.spent == nil || !s.spent.CompareAndSwap(false, true) {
 		return ErrAssociation
 	}
 	return s.stream.wire.Close()
@@ -214,7 +244,9 @@ func (s V3TestBrokerStream) Captured(
 
 // A fixed transport test only. Do not expose the untrusted stream.
 func (s V3TestBrokerStream) Probe(write bool, deadline time.Time) error {
-	if s.stream == nil || deadline.IsZero() {
+	if s.stream == nil || s.spent == nil || s.spent.Load() ||
+		s.stream.path.match == nil || s.stream.path.match.origin.owner != nil ||
+		deadline.IsZero() {
 		return ErrAssociation
 	}
 	w := s.stream.wire

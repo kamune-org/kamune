@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/netip"
 
+	"github.com/kamune-org/kamune/internal/invitation"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -107,6 +108,8 @@ type path struct {
 // reference and the invitation's public instance. No live owner,
 // endpoint, credentials or capability survives in this value.
 type brokerOrigin struct {
+	owner             *byte
+	attempt           invitation.Attempt
 	create            uint64
 	channel, instance [16]byte
 }
@@ -128,6 +131,7 @@ type association struct {
 func (a association) bound(side role) bool {
 	return a.side == side && a.registration != [16]byte{} &&
 		a.match != [16]byte{} && a.origin.channel != [16]byte{} &&
+		(a.origin.owner == nil || a.origin.attempt != (invitation.Attempt{})) &&
 		a.origin.create != 0 &&
 		(a.origin.instance != [16]byte{} || a.required != (generation{}))
 }

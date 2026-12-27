@@ -132,9 +132,18 @@ func (s *slot) accept() (*verified, error) {
 	}
 	defer pending.discard()
 	pending.slot = s
-	for _, frame := range [][]byte{second, proof} {
+	for i, frame := range [][]byte{second, proof} {
 		if err := s.live(helloStage); err != nil {
 			return nil, err
+		}
+		if pending.path.broker && i == 1 {
+			err := checkRevision(s.ctx, pending.pins, pending.before, pending.key)
+			if err != nil {
+				return nil, err
+			}
+			if err := s.live(helloStage); err != nil {
+				return nil, err
+			}
 		}
 		if err := writeFrame(s.wire, frame); err != nil {
 			return nil, err

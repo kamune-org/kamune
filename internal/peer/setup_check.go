@@ -144,6 +144,10 @@ func (x *setup) request(recoveryApproved bool) (request, error) {
 	if err := x.live(); err != nil {
 		return request{}, err
 	}
+	if x.start.chatOnly && (x.plan.Requested != "" || recoveryApproved ||
+		x.plan.Before.Generation != (peerstate.Generation{})) {
+		return request{}, ErrOutcome
+	}
 	r := request{mode: wantNew, generation: generation(x.plan.Before.Generation)}
 	if x.plan.Requested != "" {
 		r.id = sessionID(x.plan.Requested)
@@ -189,6 +193,10 @@ func (x *setup) respond(
 	case result == peerstate.Disagreement:
 		d.outcome, d.reason = stop, pairingMismatch
 	case result == peerstate.Restricted:
+		d.outcome, d.reason = stop, policyRefusal
+	case x.start.chatOnly && (req.mode != wantNew || req.id != "" ||
+		result != peerstate.Agreement || d.generation != (generation{}) ||
+		req.generation != (generation{})):
 		d.outcome, d.reason = stop, policyRefusal
 	case req.mode == wantNew:
 		d.outcome = newSession
