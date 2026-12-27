@@ -15,6 +15,7 @@ type pinWorkV3 struct {
 	scheduled *pinRunV3
 	register  *v3Intent
 	ack       *v3Acknowledgment
+	transfer  *pinStandingTransferV3
 }
 
 // Select an upper bound before queuing, not an operation. Refreshes,
@@ -43,6 +44,9 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 		}
 		if err := o.checkOrder(r, now); err != nil {
 			return time.Time{}, err
+		}
+		if work.transfer != nil {
+			limit(work.transfer.until)
 		}
 		if r.pair != nil {
 			limit(r.pair.watch.Deadline())
@@ -87,6 +91,9 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 func (work pinWorkV3) seal(o *v3ClientOwner, w *v3BrokerWriter) (*v3Handle, v3Handoff, time.Time, error) {
 	switch {
 	case work.register != nil:
+		if err := work.transfer.check(time.Now()); err != nil {
+			return nil, v3Handoff{}, time.Time{}, err
+		}
 		h, p, err := o.beginWrite(w, *work.register)
 		return h, p, time.Time{}, err
 	case work.ack != nil:
@@ -104,7 +111,10 @@ func (work pinWorkV3) seal(o *v3ClientOwner, w *v3BrokerWriter) (*v3Handle, v3Ha
 // An error after committing a new request must leave no unclaimed
 // handle which can retry, renew or deliver a match. An existing
 // handle retains its own ordered mutation and uncertainty clocks.
-func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err error) error {
+func (p *pinnedV3) sent(
+	ctx context.Context, h *v3Handle, until time.Time, err error,
+	transfer *pinStandingTransferV3,
+) error {
 	o := p.owner
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
@@ -124,6 +134,9 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 		}
 		if err == nil {
 			err = h.pair.check(o, now)
+		}
+		if err == nil {
+			err = transfer.publish(now)
 		}
 		t := o.live[h.create]
 		if t == nil || t.handle != h {
@@ -203,13 +216,23 @@ func (p *pinnedV3) dispatchOne(ctx context.Context, work pinWorkV3, until time.T
 		w.release()
 		return nil, next, err
 	}
-	err = w.send(packet.wire)
+	err = work.write(w, packet.wire)
 	clear(packet.wire)
 	w.release()
-	if err = p.sent(wait, h, w.until, err); err != nil {
+	if err = p.sent(wait, h, w.until, err, work.transfer); err != nil {
 		return nil, time.Time{}, err
 	}
 	return h, next, nil
+}
+
+// Sealing can wait on both channel and path ownership. Check the
+// original transfer synchronously again before giving bytes to UDP.
+// The caller still retires a withheld handoff through sent.
+func (work pinWorkV3) write(w *v3BrokerWriter, wire []byte) error {
+	if err := work.transfer.check(time.Now()); err != nil {
+		return err
+	}
+	return w.send(wire)
 }
 
 func (p *pinnedV3) begin(ctx context.Context, req v3Intent) (*v3Handle, error) {

@@ -28,6 +28,9 @@ type pinStandingResultV3 struct {
 // Its error (including uncertainty) belongs to err alone.
 type pinStandingV3 struct {
 	v3Redacted
+	self          *pinStandingV3
+	origin        pinStandingChoiceV3
+	control       *pinStandingControlV3
 	stop          context.CancelFunc
 	done          chan struct{}
 	results       chan pinStandingResultV3
@@ -68,14 +71,22 @@ func (s *pinStandingV3) next(ctx context.Context) (pinStandingResultV3, error) {
 	}
 }
 
-type pinStandingRunV3 struct {
+// Kept by the caller only. No peer or verifier reference belongs
+// to the broker socket, channel, registration or UDP path table.
+type pinStandingChoiceV3 struct {
 	v3Redacted
+	caller context.Context
+	route  peer.V3TestBrokerRoute
+	local  peer.V3TestBrokerPeers
+	verify peer.V3TestBrokerVerifier
+}
+
+type pinStandingRunV3 struct {
+	pinStandingChoiceV3
 	listener *pinStandingV3
 	p        *pinnedV3
 	ctx      context.Context
-	route    peer.V3TestBrokerRoute
-	local    peer.V3TestBrokerPeers
-	verify   peer.V3TestBrokerVerifier
+	cancel   context.CancelFunc
 	seat     *pinStandingSeatV3
 	workers  sync.WaitGroup
 	jitter   uint8
@@ -89,19 +100,29 @@ func (p *pinnedV3) startStanding(
 	caller context.Context, route peer.V3TestBrokerRoute,
 	local peer.V3TestBrokerPeers, verify peer.V3TestBrokerVerifier,
 ) (*pinStandingV3, error) {
-	if p.owner.role != v3Listen || verify == nil {
+	return p.startChoice(pinStandingChoiceV3{
+		caller: caller, route: route, local: local, verify: verify,
+	}, make(chan struct{}, standingWindowV3), nil)
+}
+
+func (p *pinnedV3) startChoice(
+	choice pinStandingChoiceV3, window chan struct{}, transfer *pinStandingTransferV3,
+) (*pinStandingV3, error) {
+	if p.owner.role != v3Listen || choice.verify == nil {
 		return nil, errV3Association
 	}
-	ctx, cancel := context.WithCancel(caller)
-	r := &pinStandingRunV3{p: p, ctx: ctx, route: route, local: local, verify: verify}
-	s, err := r.begin(cancel)
+	ctx, cancel := context.WithCancel(choice.caller)
+	r := &pinStandingRunV3{pinStandingChoiceV3: choice, p: p, ctx: ctx, cancel: cancel}
+	s, err := r.begin(window, transfer)
 	if err != nil {
 		cancel()
 	}
 	return s, err
 }
 
-func (r *pinStandingRunV3) begin(cancel context.CancelFunc) (*pinStandingV3, error) {
+func (r *pinStandingRunV3) begin(
+	window chan struct{}, transfer *pinStandingTransferV3,
+) (*pinStandingV3, error) {
 	order, err := r.route.Order(r.ctx)
 	if err != nil {
 		return nil, err
@@ -128,10 +149,17 @@ func (r *pinStandingRunV3) begin(cancel context.CancelFunc) (*pinStandingV3, err
 	default:
 		return nil, errV3Limit
 	}
+	select {
+	case window <- struct{}{}:
+	default:
+		<-book.credits
+		return nil, errV3Limit
+	}
 	o := p.owner
 	o.c.mu.Lock()
 	if _, err = p.authorityLocked(); err != nil {
 		o.c.mu.Unlock()
+		<-window
 		<-book.credits
 		return nil, err
 	}
@@ -139,21 +167,27 @@ func (r *pinStandingRunV3) begin(cancel context.CancelFunc) (*pinStandingV3, err
 	ended := o.results.ended
 	r.jitter = o.loss
 	o.c.mu.Unlock()
+	control := &pinStandingControlV3{stopped: make(chan struct{})}
+	cancel := r.cancel
 	s := &pinStandingV3{
-		done: make(chan struct{}), stop: cancel, total: book.credits,
-		window:  make(chan struct{}, standingWindowV3),
+		done: make(chan struct{}), origin: r.pinStandingChoiceV3, control: control,
+		stop:  func() { control.stop(); cancel() },
+		total: book.credits, window: window,
 		results: make(chan pinStandingResultV3, standingWindowV3),
 	}
-	s.window <- struct{}{}
+	s.self = s
 	r.listener = s
 	r.held = true
-	seat := &pinStandingSeatV3{book: book, watch: watch, stopped: make(chan struct{}), lost: make(chan struct{})}
+	seat := &pinStandingSeatV3{
+		control: control, book: book, watch: watch,
+		stopped: make(chan struct{}), lost: make(chan struct{}),
+	}
 	r.seat = seat
 	go func() {
 		watch.WaitForDispatch(seat.stopped, ended)
 		close(seat.lost)
 	}()
-	h, err := p.registerPrepared(r.ctx, prep, seat)
+	h, err := p.registerPrepared(r.ctx, prep, seat, transfer)
 	if err != nil {
 		seat.release()
 		s.giveBack()
@@ -176,7 +210,7 @@ func (r *pinStandingRunV3) serve(h *v3Handle) {
 	// Channel retirement must not wait for or cancel an RFC007
 	// verifier. A listener's own suspension may still send Stop.
 	r.workers.Wait()
-	s.stop()
+	r.cancel()
 	close(s.results)
 }
 

@@ -82,8 +82,10 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 		grant.Close()
 		return nil, err
 	}
+	p.driver.mu.Lock()
 	policy := p.driver.policy
 	policy.broadcasts = maps.Clone(policy.broadcasts)
+	p.driver.mu.Unlock()
 	trust := &pinAuthorityV3{auth: auth, channel: ready.channel, policy: policy}
 	records, err := p.transfer(ready, &v3ClientBinding{service: id, authority: trust})
 	if err != nil {

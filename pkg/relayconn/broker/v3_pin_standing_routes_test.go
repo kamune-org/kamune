@@ -34,6 +34,7 @@ func newListenerBookV3() pinListenerBookV3 {
 type pinStandingSeatV3 struct {
 	v3Redacted
 	book    *pinListenerBookV3
+	control *pinStandingControlV3
 	stopped chan struct{}
 	lost    chan struct{}
 	watch   peer.V3TestBrokerRouteWatch

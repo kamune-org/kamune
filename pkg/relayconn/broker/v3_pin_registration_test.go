@@ -25,11 +25,12 @@ func (p *pinnedV3) registerForSeat(
 		return nil, err
 	}
 	defer prep.finish()
-	return p.registerPrepared(caller, prep, seat)
+	return p.registerPrepared(caller, prep, seat, nil)
 }
 
 func (p *pinnedV3) registerPrepared(
 	caller context.Context, prep *pinRoutePrepV3, seat *pinStandingSeatV3,
+	transfer *pinStandingTransferV3,
 ) (*v3Handle, error) {
 	use, err := prep.take()
 	if err != nil {
@@ -90,7 +91,10 @@ func (p *pinnedV3) registerPrepared(
 		path.releaseSingle()
 		return nil, err
 	}
-	h, err := p.run.send(ctx, pinWorkV3{register: &req})
+	if transfer != nil {
+		defer transfer.interrupt(ctx, cancel)()
+	}
+	h, err := p.run.send(ctx, pinWorkV3{register: &req, transfer: transfer})
 	if err != nil {
 		o.c.mu.Lock()
 		g.release()
