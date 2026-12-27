@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -194,15 +195,11 @@ func recordStepsV3(t testing.TB, v v3SetupVector, dial bool, want []v3RecordVect
 	if want != nil {
 		a.Len(want, len(steps))
 	}
-	var assoc v3Association
-	policy, err := (v3AddressConfig{}).bind(client.ch.route.remote, nil)
-	a.NoError(err)
+	var registration *v3Registration
+	deliveries := 0
 	for i, tc := range steps {
-		if tc.op.kind == v3Register {
-			assoc = v3Association{
-				channel: client.ch.id, self: readAddressV3(client.ch.observed[:]), addresses: policy,
-				register: tc.op, current: tc.op,
-			}
+		if tc.op.kind == v3Register && tc.use == v3Once {
+			registration = timingV3(t, client.ch, client.ch.clock.Now(), tc.op, time.Time{})
 		}
 		src, dst := client, server
 		if tc.dir == 2 {
@@ -250,12 +247,25 @@ func recordStepsV3(t testing.TB, v v3SetupVector, dial bool, want []v3RecordVect
 				a.ErrorIs(err, errV3Operation)
 			}
 		}
-		if tc.op.kind == v3Matched {
-			result, err := dst.openReply(dst.ch.route, wire, &assoc)
+		if tc.use == v3Once && tc.dir == v3S2C {
+			result, err := dst.openReply(dst.ch.route, wire, &registration.assoc)
 			a.NoError(err)
 			a.Equal(tc.op, result)
-			assoc.ref, assoc.match, assoc.peer = result.ref, result.match, result.peer
-			assoc.instance, assoc.expiry = result.instance, result.expiry
+			at := dst.ch.clock.Now()
+			switch result.kind {
+			case v3Registered:
+				a.NoError(registration.registered(at, dst.ch.id, result, 0))
+			case v3Matched:
+				got, err := registration.matched(at, dst.ch.id, result)
+				if deliveries == 0 {
+					a.NoError(err)
+					a.Equal(at, got.accepted)
+					deliveries++
+				} else {
+					a.ErrorIs(err, errV3Closed)
+					a.Zero(got)
+				}
+			}
 		} else {
 			openedV3(t, dst, wire, plain)
 		}
@@ -265,6 +275,7 @@ func recordStepsV3(t testing.TB, v v3SetupVector, dial bool, want []v3RecordVect
 		refusedV3(t, dst, dst.ch.route, wire, errV3Replay)
 		records = append(records, rec)
 	}
+	a.Equal(1, deliveries)
 	a.Equal(client.ch.tx, server.ch.rx)
 	a.Equal(client.ch.rx, server.ch.tx)
 	return records

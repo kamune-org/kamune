@@ -14,6 +14,9 @@ import (
 type clockV3 struct {
 	mu  sync.Mutex
 	now time.Time
+	// Endpoint tests use time.Now inside the synctest bubble from
+	// setup onward. All other fixtures advance the clock explicitly.
+	source func() time.Time
 }
 
 func timeV3() *clockV3 {
@@ -21,12 +24,18 @@ func timeV3() *clockV3 {
 }
 
 func (c *clockV3) Now() time.Time {
+	if c.source != nil {
+		return c.source()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
 }
 
 func (c *clockV3) move(d time.Duration) {
+	if c.source != nil {
+		panic("cannot move a shared test clock")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)

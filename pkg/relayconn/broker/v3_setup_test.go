@@ -60,8 +60,12 @@ func testSetupV3(t testing.TB, d peercred.Deployment, approval v3Approval) *setu
 
 func mappedSetupV3(t testing.TB, d peercred.Deployment, approval v3Approval, observed netip.AddrPort) *setupV3 {
 	t.Helper()
+	return setupAtV3(t, d, approval, observed, timeV3())
+}
+
+func setupAtV3(t testing.TB, d peercred.Deployment, approval v3Approval, observed netip.AddrPort, now *clockV3) *setupV3 {
+	t.Helper()
 	a := require.New(t)
-	now := timeV3()
 	r := &v3Cookies{clock: now}
 	client, service := approval.route, serverRouteV3
 	service.remote = observed

@@ -11,9 +11,14 @@ import (
 // different client socket and make the simulated broker see the NAT.
 func mappedRecordsV3(t testing.TB, route v3Route, observed netip.AddrPort) (v3Records, v3Records) {
 	t.Helper()
+	return recordsAtV3(t, route, observed, timeV3())
+}
+
+func recordsAtV3(t testing.TB, route v3Route, observed netip.AddrPort, now *clockV3) (v3Records, v3Records) {
+	t.Helper()
 	a := require.New(t)
 	d := deploymentV3(t)
-	x := mappedSetupV3(t, d, v3Approval{route: route, pin: d.Identity()}, observed)
+	x := setupAtV3(t, d, v3Approval{route: route, pin: d.Identity()}, observed, now)
 	x.toConfirm(t)
 	pending := x.c.state.pending
 	a.Equal(observed, readAddressV3(pending.observed[:]))
