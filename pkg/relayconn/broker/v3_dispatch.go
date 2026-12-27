@@ -53,8 +53,7 @@ func (r *v3Registry) enqueue(
 		r.release(notice.pending)
 	}
 	r.expireReplies(now)
-	if len(a.pending) >= r.limits.channelQueue ||
-		r.outbound.Len() >= r.limits.outbound {
+	if !r.takeRoom(a, reply.result.body.create, reply.class) {
 		return v3Reply{}
 	}
 	reply.ticket = new(v3Ticket)
@@ -71,9 +70,10 @@ func (r *v3Registry) enqueue(
 }
 
 func (r *v3Registry) release(p *v3Dispatch) {
-	if p == nil {
+	if p == nil || p.owner.pending[p.reply.ticket] != p {
 		return
 	}
+	r.giveRoom(p)
 	if p.unsolicited != nil && p.unsolicited.pending == p {
 		p.unsolicited.pending = nil
 	}
@@ -172,6 +172,10 @@ func (r *v3Registry) seal(reply v3Reply) (v3Handoff, error) {
 	}
 	body, err := reply.result.body.encode(v3S2C, reply.result.use)
 	if err != nil {
+		return v3Handoff{}, err
+	}
+	if err := r.payReply(p, now, len(body)+v3RecordCost); err != nil {
+		clear(body)
 		return v3Handoff{}, err
 	}
 	active := c.active

@@ -16,7 +16,7 @@ func TestV3DispatchOneHandoff(t *testing.T) {
 	reg := registerV3(1, v3Listen, v3Reuse)
 	reply := p.submit(t, reg).sender
 	a.NotNil(reply.ticket)
-	for _, change := range []string{"ticket", "channel", "body", "time", "class"} {
+	for _, change := range []string{"ticket", "channel", "body", "time", "class", "queue"} {
 		bad := reply
 		switch change {
 		case "ticket":
@@ -29,6 +29,8 @@ func TestV3DispatchOneHandoff(t *testing.T) {
 			bad.result.committed = bad.result.committed.Add(1)
 		case "class":
 			bad.result.use = v3Once
+		case "queue":
+			bad.class = v3Maintenance
 		}
 		got, err := r.seal(bad)
 		a.ErrorIs(err, errV3Association)
@@ -113,7 +115,7 @@ func TestV3DispatchStaleGrant(t *testing.T) {
 func TestV3DispatchQueuePressure(t *testing.T) {
 	a := require.New(t)
 	cfg := registryCapsV3()
-	cfg.outbound, cfg.channelQueue = 2, 1
+	cfg.outbound, cfg.channelQueue = 4, 2
 	r, now := registryV3(t, cfg)
 	p := joinRegistryV3(t, r, now, clientAddrV3)
 	q := joinRegistryV3(t, r, now, otherAddrV3)

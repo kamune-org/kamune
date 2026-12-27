@@ -11,6 +11,7 @@ import (
 
 type v3RegistryLimits struct {
 	history                                v3HistoryLimits
+	requests                               v3RequestLimits
 	lease                                  v3LeasePolicy
 	channels, entries, perChannel, matches int
 	perIP, perNetwork                      int
@@ -20,7 +21,7 @@ type v3RegistryLimits struct {
 
 func registryCapsV3() v3RegistryLimits {
 	return v3RegistryLimits{
-		history:  historyCapsV3(),
+		history: historyCapsV3(), requests: requestCapsV3(),
 		lease:    v3LeasePolicy{interval: time.Minute, invitation: 24 * time.Hour},
 		channels: 4096, entries: 100000, perChannel: 256, matches: 32768,
 		perIP: 256, perNetwork: 2048,
@@ -36,6 +37,7 @@ type v3Registry struct {
 	v3Redacted
 	clock                       clock.Clock
 	wake                        chan struct{}
+	rates                       *v3Meters
 	history                     *v3History
 	byID                        map[v3ID]*v3Account
 	waiting                     map[v3RID]*v3Slot
@@ -46,6 +48,7 @@ type v3Registry struct {
 	networks                    map[netip.Prefix]int
 	channels, entries, outbound list.List
 	retries                     v3RetryHeap
+	ordinary                    int
 	limits                      v3RegistryLimits
 	mu                          sync.Mutex
 	running, closed             bool
@@ -53,12 +56,15 @@ type v3Registry struct {
 
 type v3Account struct {
 	v3Redacted
-	journal *v3Journal
-	slots   map[uint64]*v3Slot
-	pending map[*v3Ticket]*v3Dispatch
-	watch   *list.Element
-	addr    netip.AddrPort
-	network netip.Prefix
+	journal      *v3Journal
+	slots        map[uint64]*v3Slot
+	pending      map[*v3Ticket]*v3Dispatch
+	work, queued map[uint64]v3ClassCounts
+	watch        *list.Element
+	addr         netip.AddrPort
+	network      netip.Prefix
+	meter        v3Meter
+	ordinary     int
 }
 
 // A slot either waits under a renewable lease or retains one immutable
@@ -88,8 +94,9 @@ func newRegistryV3(
 	c clock.Clock, l v3RegistryLimits,
 ) (*v3Registry, error) {
 	if c == nil || !l.lease.valid() || l.jitter > 20 ||
+		l.outbound < 2 || l.channelQueue < 2 ||
 		min(l.channels, l.entries, l.perChannel, l.matches,
-			l.perIP, l.perNetwork, l.outbound, l.channelQueue) <= 0 {
+			l.perIP, l.perNetwork) <= 0 {
 		return nil, errV3Limit
 	}
 	h, err := newHistoryV3(l.history)
@@ -98,7 +105,8 @@ func newRegistryV3(
 	}
 	return &v3Registry{
 		clock: c, limits: l, history: h, wake: make(chan struct{}, 1),
-		byID: make(map[v3ID]*v3Account), waiting: make(map[v3RID]*v3Slot),
+		rates: newMetersV3(c.Now()),
+		byID:  make(map[v3ID]*v3Account), waiting: make(map[v3RID]*v3Slot),
 		refs: make(map[v3Ref]bool), instances: make(map[v3Instance]bool),
 		matches: make(map[v3Match]int), ips: make(map[netip.Addr]int),
 		networks: make(map[netip.Prefix]int),
@@ -140,7 +148,8 @@ func (r *v3Registry) attachLocked(c *v3Channel) error {
 	a := &v3Account{
 		journal: j, slots: make(map[uint64]*v3Slot), addr: addr,
 		pending: make(map[*v3Ticket]*v3Dispatch),
-		network: netip.PrefixFrom(addr.Addr(), 24).Masked(),
+		queued:  make(map[uint64]v3ClassCounts),
+		network: networkV3(addr.Addr()),
 	}
 	a.watch = r.channels.PushBack(a)
 	r.byID[c.id] = a
@@ -273,6 +282,7 @@ func (r *v3Registry) sweep() error {
 		c := a.journal.channel
 		c.mu.Lock()
 		if r.current(a, now) {
+			r.advanceWindow(a, now)
 			r.channels.MoveToBack(first)
 		}
 		c.mu.Unlock()

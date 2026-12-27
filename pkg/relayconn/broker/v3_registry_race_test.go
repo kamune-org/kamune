@@ -170,19 +170,20 @@ func TestV3RegistryCommitTime(t *testing.T) {
 			case "dial channel":
 				d.service.ch.limits.age = 60
 			}
-			// The service samples receipt, checks the record twice,
+			// The service samples receipt and candidate admission,
+			// checks the record twice,
 			// validates it and locks both owners. Advance exactly at
 			// the next sample, after the fresh IDs have been drawn.
 			calls := 0
 			now.source = func() time.Time {
 				calls++
-				if calls >= 6 {
+				if calls >= 7 {
 					return start.Add(time.Minute)
 				}
 				return start.Add(time.Minute - 1)
 			}
 			out, err := r.receive(d.service.ch, d.service.ch.route, raw)
-			a.GreaterOrEqual(calls, 6)
+			a.GreaterOrEqual(calls, 7)
 			if event == "dial channel" {
 				a.ErrorIs(err, errV3Closed)
 				a.Zero(out)

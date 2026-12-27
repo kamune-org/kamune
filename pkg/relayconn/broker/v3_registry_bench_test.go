@@ -19,6 +19,12 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 		b.Run(mode, func(b *testing.B) {
 			a := require.New(b)
 			cfg := registryCapsV3()
+			// Fill at a single instant for the retention measurement.
+			// Scale shared rates only. Per-channel quotas still apply.
+			for _, scope := range []*v3Cost{&cfg.requests.global, &cfg.requests.ip, &cfg.requests.subnet} {
+				scope[v3CandidateWork] = uint32(cfg.entries)
+				scope[v3RegisterWork] = uint32(cfg.entries)
+			}
 			n := cfg.entries
 			if mode == "matched" {
 				n = cfg.matches * 2
@@ -92,7 +98,7 @@ func measureDeliveryV3(b *testing.B, r *v3Registry, now *clockV3, n int) {
 	a := require.New(b)
 	a.Len(r.retries, n)
 	before := heldHistoryV3()
-	out := make(chan v3Reply, r.limits.outbound)
+	out := make(chan v3Reply, r.limits.outbound/2)
 	for e := r.entries.Front(); e != nil && len(out) < cap(out); e = e.Next() {
 		s := e.Value.(*v3Slot)
 		reply := v3Reply{channel: s.owner.journal.channel, result: s.notice.result}

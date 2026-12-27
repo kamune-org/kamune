@@ -26,6 +26,7 @@ type v3Reply struct {
 	ticket  *v3Ticket
 	channel *v3Channel
 	result  v3Outcome
+	class   v3OpClass
 }
 
 type v3Replies struct {
@@ -41,14 +42,50 @@ func (r *v3Registry) receive(
 	if c == nil {
 		return v3Replies{}, errV3Closed
 	}
+	return r.ingest(c, route, wire)
+}
+
+// Select the account on this specific service and socket generation.
+// Only authenticated record handling can expose an operation.
+func (s *v3SetupService) record(
+	route v3Route, wire []byte,
+) (v3Replies, error) {
+	if route.socket != s.socket || route.local != s.local {
+		return v3Replies{}, errV3Source
+	}
+	return s.registry.ingest(nil, route, wire)
+}
+
+func (r *v3Registry) ingest(
+	expected *v3Channel, route v3Route, wire []byte,
+) (v3Replies, error) {
 	receipt := r.clock.Now()
+	p, err := parseV3(wire)
+	if err != nil {
+		return v3Replies{}, err
+	}
+	if p.kind != v3Record {
+		return v3Replies{}, errV3Flight
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return v3Replies{}, errV3Closed
+	}
+	cost := v3Cost{v3CandidateWork: 1}
+	err = r.spend(r.clock.Now(), route.remote.Addr(), cost)
+	if err != nil {
+		return v3Replies{}, err
+	}
+	a := r.byID[p.id]
+	if a == nil || expected != nil && a.journal.channel != expected {
+		return v3Replies{}, errV3Closed
+	}
+	c := a.journal.channel
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	a := r.byID[c.id]
-	if a == nil || a.journal.channel != c {
-		return v3Replies{}, errV3Closed
+	if c.route != route {
+		return v3Replies{}, errV3Source
 	}
 	raw, err := c.openLocked(route, wire)
 	defer clear(raw)
@@ -66,11 +103,18 @@ func (r *v3Registry) receive(
 		return v3Replies{}, err
 	}
 	now := r.clock.Now()
-	if err := r.history.sweep(now); err != nil {
+	if now.Before(receipt) {
+		r.history.failed = true
+		return v3Replies{}, errV3Clock
+	}
+	if !r.current(a, now) {
+		return v3Replies{}, errV3Closed
+	}
+	if err := r.admit(a, now, op); err != nil {
 		return v3Replies{}, err
 	}
-	if now.Before(receipt) || !r.current(a, now) {
-		return v3Replies{}, errV3Closed
+	if err := r.history.sweep(now); err != nil {
+		return v3Replies{}, err
 	}
 	s := a.slots[op.create]
 	if s != nil && r.check(s, now) != nil {
@@ -82,6 +126,7 @@ func (r *v3Registry) receive(
 			if err == nil && op.kind == v3Ack {
 				r.stopDelivery(s)
 			}
+			out.sender.class = classV3(op)
 			out.sender = r.enqueue(out.sender, now, false)
 			return out, err
 		}
@@ -101,7 +146,7 @@ func (r *v3Registry) receive(
 	if err != nil {
 		return v3Replies{}, err
 	}
-	primary := v3Reply{channel: c, result: result}
+	primary := v3Reply{channel: c, result: result, class: classV3(op)}
 	issued := r.history.last
 	return v3Replies{
 		sender:  r.enqueue(primary, issued, other.channel != nil),

@@ -264,11 +264,11 @@ func TestV3DeliveryWakeAndBacklog(t *testing.T) {
 func TestV3DeliveryDriverFailure(t *testing.T) {
 	a := require.New(t)
 	cfg := registryCapsV3()
-	cfg.outbound = 2
+	cfg.outbound = 4
 	r, now := registryV3(t, cfg)
 	l, d := deliveryPairV3(t, r, now)
 	first := matchPairV3(t, l, d, 1)
-	a.ErrorIs(r.run(t.Context(), make(chan v3Reply, 3)), errV3Limit)
+	a.ErrorIs(r.run(t.Context(), make(chan v3Reply, 5)), errV3Limit)
 	a.Len(r.retries, 2)
 	a.Equal(2, r.outbound.Len())
 	// The independent owner must invalidate both scheduled work and
