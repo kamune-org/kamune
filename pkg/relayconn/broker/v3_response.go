@@ -142,7 +142,10 @@ func (o *v3ClientOwner) receive(
 		return v3Event{}, errV3Association
 	}
 	op, err := a.check(c.id, raw, v3S2C)
-	now := c.clock.Now()
+	now, authErr := o.authorize(c.clock.Now(), c.active)
+	if authErr != nil {
+		return v3Event{}, authErr
+	}
 	if !c.limits.live(c.start, c.active, now) {
 		c.retire()
 		return v3Event{}, errV3Closed

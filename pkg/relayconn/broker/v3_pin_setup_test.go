@@ -22,6 +22,7 @@ import (
 type pinDriverV3 struct {
 	v3Redacted
 	endpoint *v3Endpoint
+	policy   v3AddressPolicy
 	role     engine.V3TestBrokerRole
 	mu       sync.Mutex
 	busy     bool

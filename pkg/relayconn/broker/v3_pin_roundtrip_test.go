@@ -44,7 +44,9 @@ func pinEndpointV3(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role 
 	e, err := openEndpointV3(pc, remote, pauseV3)
 	require.New(t).NoError(err)
 	t.Cleanup(func() { _ = e.Close() })
-	return &pinDriverV3{endpoint: e, role: role}
+	policy, err := (v3AddressConfig{}).bind(remote, nil)
+	require.New(t).NoError(err)
+	return &pinDriverV3{endpoint: e, role: role, policy: policy}
 }
 
 func pinOpenV3(t testing.TB, d *pinDriverV3, setup engine.V3TestBrokerSetup) *pinnedV3 {
@@ -130,8 +132,6 @@ func TestV3PinnedDiscoveryAndLostReady(t *testing.T) {
 		}()
 		// No handshake budget is being renewed while verifying.
 		time.Sleep(20 * time.Second)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
 		fresh, err := b.Approve(q, id)
 		a.NoError(err)
 		live = pinOpenV3(t, d, fresh)
@@ -165,11 +165,10 @@ func TestV3PinnedDiscoveryAndLostReady(t *testing.T) {
 		}()
 		want, err := id.BrokerServiceID()
 		a.NoError(err)
-		got, err := live.grant.ServiceID(ctx, live.channel)
+		got, err := live.serviceID()
 		a.NoError(err)
 		a.Equal(want, got)
 		a.Equal(want, live.records.ch.binding.service)
-		cancel()
 		_, _, err = d.connect(discovery)
 		a.ErrorIs(err, errV3Flight)
 		time.Sleep(time.Until(live.channel.First.Add(120*time.Second)) - 1)
@@ -284,13 +283,13 @@ func TestV3PinnedReplacement(t *testing.T) {
 	a.NoError(err)
 	setup, err := b.Approve(q, fresh.Identity())
 	a.NoError(err)
-	_, err = old.grant.ServiceID(t.Context(), old.channel)
+	_, err = old.serviceID()
 	a.NoError(err)
 	current := pinOpenV3(t, next, setup)
 	<-old.done
 	a.Nil(old.records.ch.keys)
-	_, err = old.grant.ServiceID(t.Context(), old.channel)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	_, err = old.serviceID()
+	a.ErrorIs(err, errV3Closed)
 	a.Equal(fresh.Identity(), current.channel.Identity)
 	_, err = b.Begin(t.Context(), goal, s.signer.Identity())
 	a.ErrorIs(err, engine.ErrV3ServiceTrust)
@@ -304,7 +303,7 @@ func TestV3PinnedReplacement(t *testing.T) {
 		receivedV3(t, pc, netip.MustParseAddrPort("192.0.2.7:6001"), payload)
 	}
 	old.close()
-	_, err = current.grant.ServiceID(t.Context(), current.channel)
+	_, err = current.serviceID()
 	a.NoError(err)
 }
 
@@ -354,7 +353,7 @@ func TestV3PinnedStaleReady(t *testing.T) {
 		a.NotEqual(next.channel.Channel, [16]byte(stale[v3Header:38]))
 		a.NotEqual(next.channel.Attempt, win.channel.Attempt)
 		a.NotEqual(next.channel.Channel, win.channel.Channel)
-		_, err = win.grant.ServiceID(t.Context(), win.channel)
+		_, err = win.serviceID()
 		a.NoError(err)
 	})
 }

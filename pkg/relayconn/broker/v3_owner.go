@@ -17,12 +17,20 @@ var (
 	errV3Denied    = errors.New("broker registration refused")
 )
 
-// The private test driver sets this binding from the proven identity
-// after Ready. Live pin recheck and installation remain a separate gate.
+// Only the tagged adapter implements this private check. It samples
+// the decision instant and irrevocable loss signals. It must never
+// enter a store transaction or call out to application code.
+type v3ClientAuthority interface {
+	decide(*v3ClientOwner) (time.Time, error)
+}
+
+// Static fixtures have no active authority. The tagged owner installs
+// one before any record can be used.
 type v3ClientBinding struct {
 	v3Redacted
-	owner   *v3ClientOwner
-	service [32]byte
+	authority v3ClientAuthority
+	owner     *v3ClientOwner
+	service   [32]byte
 }
 
 func (c *v3Channel) owned() bool {
@@ -39,6 +47,7 @@ type v3ClientOwner struct {
 	live     map[uint64]*v3Task
 	late     map[uint64]*list.Element
 	wake     chan struct{}
+	ended    chan struct{}
 	active   list.List
 	receipts list.List
 	policy   v3AddressPolicy
@@ -119,9 +128,15 @@ func (c *v3Channel) own(
 	o := &v3ClientOwner{
 		c: c, route: c.route, policy: policy, service: service, role: role,
 		live: make(map[uint64]*v3Task), late: make(map[uint64]*list.Element),
-		wake: make(chan struct{}, 1), loss: 20, renewal: 10,
+		wake: make(chan struct{}, 1), ended: make(chan struct{}),
+		loss: 20, renewal: 10,
 	}
 	c.binding.owner = o
+	if c.binding.authority != nil {
+		if err := o.check(); err != nil {
+			return nil, err
+		}
+	}
 	return o, nil
 }
 
@@ -141,12 +156,37 @@ func (o *v3ClientOwner) check() error {
 		c.retire()
 		return errV3Trust
 	}
-	return c.check(false)
+	if err := c.check(false); err != nil {
+		return err
+	}
+	_, err := o.authorize(c.active, c.active)
+	return err
+}
+
+// Recheck under the channel lock at the release or delivery decision.
+// A pending seal cannot renew an idle deadline before that decision.
+func (o *v3ClientOwner) authorize(at, previous time.Time) (time.Time, error) {
+	c := o.c
+	if c.binding.authority == nil {
+		return at, nil
+	}
+	now, err := c.binding.authority.decide(o)
+	if err != nil || now.Before(at) || !c.limits.live(c.start, previous, now) {
+		c.retire()
+		return time.Time{}, errV3Trust
+	}
+	return now, nil
 }
 
 // Called only by channel retirement. A lost channel cannot confirm
 // a withdrawal or prove that a previous request did not commit.
 func (o *v3ClientOwner) retire() {
+	select {
+	case <-o.ended:
+		return
+	default:
+		close(o.ended)
+	}
 	for _, t := range o.live {
 		t.change.reg.stop()
 		t.handle.finish(errV3Uncertain)
@@ -186,7 +226,12 @@ func (o *v3ClientOwner) seal(
 	if c.keys == nil {
 		err = errV3Closed
 	} else {
-		err = commit(c.active)
+		var at time.Time
+		at, err = o.authorize(c.active, active)
+		if err == nil {
+			err = commit(at)
+			c.active = at
+		}
 	}
 	if err != nil {
 		clear(wire)

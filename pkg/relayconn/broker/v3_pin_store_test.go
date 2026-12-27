@@ -46,13 +46,13 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	a.NoError(err)
 	live := pinOpenV3(t, d, retry)
 	cancel()
-	_, err = live.grant.ServiceID(t.Context(), live.channel)
+	_, err = live.serviceID()
 	a.NoError(err)
 	a.NoError(o.Close())
 	<-live.done
 	a.Nil(live.records.ch.keys)
-	_, err = live.grant.ServiceID(t.Context(), live.channel)
-	a.ErrorIs(err, engine.ErrV3Closed)
+	_, err = live.serviceID()
+	a.ErrorIs(err, errV3Closed)
 	next, err := engine.V3TestReopen(path, pass)
 	a.NoError(err)
 	defer func() { a.NoError(next.Close()) }()
@@ -132,7 +132,7 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 				pc := socketV3(b, n, sourceV3((i%128)*256+1))
 				e, err := openEndpointV3(pc, s.local, pauseV3)
 				a.NoError(err)
-				driver := pinDriverV3{endpoint: e, role: goal.Role}
+				driver := pinDriverV3{endpoint: e, role: goal.Role, policy: prime.policy}
 				i++
 				b.StartTimer()
 				setup, err := pins.Begin(b.Context(), goal, attest.PublicIdentity{})

@@ -4,6 +4,8 @@ package broker
 
 import (
 	"context"
+	"maps"
+	"sync"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
@@ -36,7 +38,7 @@ func (p *pinFlightV3) readyLocked(s *v3Setup) (pinReadyV3, error) {
 	}, nil
 }
 
-func (p *pinFlightV3) transfer(ready pinReadyV3, id [32]byte) (v3Records, error) {
+func (p *pinFlightV3) transfer(ready pinReadyV3, binding *v3ClientBinding) (v3Records, error) {
 	s := p.timer.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -47,7 +49,7 @@ func (p *pinFlightV3) transfer(ready pinReadyV3, id [32]byte) (v3Records, error)
 	if still != ready {
 		return v3Records{}, errV3Trust
 	}
-	return transferRecordsV3(s, &v3ClientBinding{service: id}), nil
+	return transferRecordsV3(s, binding), nil
 }
 
 func (p *pinFlightV3) adopt() (*pinnedV3, error) {
@@ -66,18 +68,23 @@ func (p *pinFlightV3) adopt() (*pinnedV3, error) {
 	// deadline through delivery without attaching it to the channel.
 	ctx, cancel := context.WithDeadline(context.Background(), ready.until)
 	defer cancel()
-	id, err := grant.ServiceID(ctx, ready.channel)
+	auth, id, err := grant.Activate(ctx, ready.channel)
 	if err != nil {
 		grant.Close()
 		return nil, err
 	}
-	records, err := p.transfer(ready, id)
+	policy := p.driver.policy
+	policy.broadcasts = maps.Clone(policy.broadcasts)
+	trust := &pinAuthorityV3{auth: auth, channel: ready.channel, policy: policy}
+	records, err := p.transfer(ready, &v3ClientBinding{service: id, authority: trust})
 	if err != nil {
 		grant.Close()
 		return nil, err
 	}
-	check, err := grant.ServiceID(ctx, ready.channel)
-	if err != nil || check != id || !time.Now().Before(ready.until) {
+	// Never publish raw, unowned record keys. There is one owner
+	// for this entire channel, even through an idle interval.
+	owner, err := records.ch.own(trust.role(), id, policy)
+	if err != nil || !time.Now().Before(ready.until) {
 		records.close()
 		grant.Close()
 		if err == nil {
@@ -85,37 +92,111 @@ func (p *pinFlightV3) adopt() (*pinnedV3, error) {
 		}
 		return nil, err
 	}
+	life, stop := context.WithCancel(context.Background())
 	o := &pinnedV3{
-		driver: p.driver, records: records, grant: grant,
-		channel: ready.channel, done: make(chan struct{}),
+		driver: p.driver, records: records, grant: grant, owner: owner,
+		channel: ready.channel, done: make(chan struct{}), life: life, stop: stop,
 	}
 	go o.retire()
 	return o, nil
 }
 
-// No registration API in this stage. With no record activity the
-// initial idle deadline remains fixed. Do not close the shared socket
-// when a service channel loses authorization.
-type pinnedV3 struct {
+type pinAuthorityV3 struct {
 	v3Redacted
-	driver  *pinDriverV3
-	records v3Records
-	grant   engine.V3TestBrokerGrant
+	auth    engine.V3TestBrokerAuthority
 	channel engine.V3TestBrokerChannel
-	done    chan struct{}
+	policy  v3AddressPolicy
 }
 
-func (o *pinnedV3) retire() {
-	end := o.channel.First.Add(time.Duration(o.channel.Idle) * time.Second)
-	idle := time.NewTimer(time.Until(end))
-	defer idle.Stop()
-	select {
-	case <-o.grant.Done():
-	case <-o.driver.endpoint.stop:
-	case <-idle.C:
+func (p *pinAuthorityV3) role() byte {
+	switch p.channel.Role {
+	case engine.V3TestListen:
+		return v3Listen
+	case engine.V3TestDial:
+		return v3Dial
+	default:
+		return 0
 	}
-	o.records.close()
+}
+
+func (p *pinAuthorityV3) decide(o *v3ClientOwner) (time.Time, error) {
+	c, expected := o.c, p.channel
+	if !c.client || o.role != p.role() || c.route.socket != expected.Socket ||
+		c.route.local != expected.Local || c.route.remote != expected.Remote ||
+		c.id != expected.Channel || c.start != expected.First ||
+		readAddressV3(c.observed[:]) != expected.Observed ||
+		c.limits != (v3Limits{age: expected.Age, idle: expected.Idle, records: expected.Records, bytes: expected.Bytes}) ||
+		o.policy.broker != p.policy.broker || o.policy.private != p.policy.private ||
+		o.policy.broadcasts == nil || !maps.Equal(o.policy.broadcasts, p.policy.broadcasts) {
+		return time.Time{}, errV3Trust
+	}
+	return p.auth.Decide(expected, o.service)
+}
+
+type pinnedV3 struct {
+	v3Redacted
+	driver         *pinDriverV3
+	records        v3Records
+	grant          engine.V3TestBrokerGrant
+	channel        engine.V3TestBrokerChannel
+	owner          *v3ClientOwner
+	life           context.Context
+	stop           context.CancelFunc
+	done           chan struct{}
+	reader, writer sync.Mutex
+}
+
+func (o *pinnedV3) serviceID() ([32]byte, error) {
+	c := o.owner.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := o.owner.check(); err != nil {
+		return [32]byte{}, err
+	}
+	return o.owner.service, nil
+}
+
+func (o *pinnedV3) remaining() time.Duration {
+	c := o.owner.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if o.owner.check() != nil {
+		return 0
+	}
+	return min(time.Until(c.start.Add(time.Duration(c.limits.age)*time.Second)),
+		time.Until(c.active.Add(time.Duration(c.limits.idle)*time.Second)))
+}
+
+// Resample after every alarm. An old idle timer cannot retire a
+// channel with newer activity. Cancellation interrupts only broker
+// operations. Join them before releasing the listener reservation.
+func (o *pinnedV3) retire() {
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+wait:
+	for {
+		left := o.remaining()
+		if left <= 0 {
+			break
+		}
+		timer.Reset(left)
+		select {
+		case <-o.grant.Done():
+			break wait
+		case <-o.driver.endpoint.stop:
+			break wait
+		case <-o.owner.ended:
+			break wait
+		case <-timer.C:
+		}
+	}
+	o.stop()
+	o.owner.close()
 	o.grant.Close()
+	o.reader.Lock()
+	defer o.reader.Unlock()
+	o.writer.Lock()
+	defer o.writer.Unlock()
 	o.driver.release()
 	close(o.done)
 }
@@ -123,4 +204,47 @@ func (o *pinnedV3) retire() {
 func (o *pinnedV3) close() {
 	o.grant.Close()
 	<-o.done
+}
+
+// Independent of caller cancellation. Retiring the grant must
+// interrupt both the read and any wait for the shared writer.
+func (o *pinnedV3) interruptOnRetirement(cancel context.CancelFunc) func() bool {
+	return context.AfterFunc(o.life, cancel)
+}
+
+// Only one in-flight broker reader per endpoint. The packet path is
+// still served by its independent queue and has separate deadlines.
+func (o *pinnedV3) read(ctx context.Context) (v3Event, error) {
+	if !o.reader.TryLock() {
+		return v3Event{}, errV3Flight
+	}
+	defer o.reader.Unlock()
+	wait, cancel := context.WithCancel(ctx)
+	stop := o.interruptOnRetirement(cancel)
+	defer func() { stop(); cancel() }()
+	e := o.driver.endpoint
+	for {
+		if err := ctx.Err(); err != nil {
+			return v3Event{}, err
+		}
+		if _, err := o.serviceID(); err != nil {
+			return v3Event{}, err
+		}
+		packet, err := e.readBroker(wait)
+		if err != nil {
+			if ctx.Err() != nil {
+				return v3Event{}, ctx.Err()
+			}
+			if o.life.Err() != nil {
+				return v3Event{}, errV3Closed
+			}
+			return v3Event{}, err
+		}
+		if packet.data[5] != v3Record {
+			continue
+		}
+		route := e.route
+		route.remote = packet.from
+		return o.owner.receive(route, packet.data)
+	}
 }
