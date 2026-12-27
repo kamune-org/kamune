@@ -80,7 +80,7 @@ func (r *v3Registry) receive(
 	if s != nil && s.notice != nil {
 		if out, handled, err := s.terminal(op); handled {
 			if err == nil && op.kind == v3Ack {
-				r.release(s.notice.pending)
+				r.stopDelivery(s)
 			}
 			out.sender = r.enqueue(out.sender, now, false)
 			return out, err
@@ -361,9 +361,10 @@ func (r *v3Registry) match(
 			match: id, ref: s.serial.ref, self: s.owner.addr, peer: peer.owner.addr,
 			instance: waiting.grant.instance, expiry: waiting.grant.expiry,
 		}
-		s.notice = &v3Notice{result: v3Outcome{
+		s.notice = &v3Notice{index: -1, result: v3Outcome{
 			body: m, committed: now, use: op.use,
 		}}
+		r.schedule(s, now)
 	}
 	r.stopWaiting(waiting)
 	r.add(fresh)

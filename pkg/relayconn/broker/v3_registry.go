@@ -15,6 +15,7 @@ type v3RegistryLimits struct {
 	channels, entries, perChannel, matches int
 	perIP, perNetwork                      int
 	outbound, channelQueue                 int
+	jitter                                 uint8
 }
 
 func registryCapsV3() v3RegistryLimits {
@@ -23,7 +24,7 @@ func registryCapsV3() v3RegistryLimits {
 		lease:    v3LeasePolicy{interval: time.Minute, invitation: 24 * time.Hour},
 		channels: 4096, entries: 100000, perChannel: 256, matches: 32768,
 		perIP: 256, perNetwork: 2048,
-		outbound: 8192, channelQueue: 64,
+		outbound: 8192, channelQueue: 64, jitter: 20,
 	}
 }
 
@@ -34,6 +35,7 @@ func registryCapsV3() v3RegistryLimits {
 type v3Registry struct {
 	v3Redacted
 	clock                       clock.Clock
+	wake                        chan struct{}
 	history                     *v3History
 	byID                        map[v3ID]*v3Account
 	waiting                     map[v3RID]*v3Slot
@@ -43,8 +45,10 @@ type v3Registry struct {
 	ips                         map[netip.Addr]int
 	networks                    map[netip.Prefix]int
 	channels, entries, outbound list.List
+	retries                     v3RetryHeap
 	limits                      v3RegistryLimits
 	mu                          sync.Mutex
+	running, closed             bool
 }
 
 type v3Account struct {
@@ -72,15 +76,18 @@ type v3Slot struct {
 
 type v3Notice struct {
 	v3Redacted
-	pending *v3Dispatch
-	result  v3Outcome
-	acked   bool
+	pending  *v3Dispatch
+	due      time.Time
+	result   v3Outcome
+	index    int
+	attempts uint8
+	acked    bool
 }
 
 func newRegistryV3(
 	c clock.Clock, l v3RegistryLimits,
 ) (*v3Registry, error) {
-	if c == nil || !l.lease.valid() ||
+	if c == nil || !l.lease.valid() || l.jitter > 20 ||
 		min(l.channels, l.entries, l.perChannel, l.matches,
 			l.perIP, l.perNetwork, l.outbound, l.channelQueue) <= 0 {
 		return nil, errV3Limit
@@ -90,7 +97,7 @@ func newRegistryV3(
 		return nil, err
 	}
 	return &v3Registry{
-		clock: c, limits: l, history: h,
+		clock: c, limits: l, history: h, wake: make(chan struct{}, 1),
 		byID: make(map[v3ID]*v3Account), waiting: make(map[v3RID]*v3Slot),
 		refs: make(map[v3Ref]bool), instances: make(map[v3Instance]bool),
 		matches: make(map[v3Match]int), ips: make(map[netip.Addr]int),
@@ -113,7 +120,8 @@ func (r *v3Registry) attach(c *v3Channel) error {
 	if r.channels.Len() >= r.limits.channels {
 		return errV3Limit
 	}
-	if r.byID[c.id] != nil || !c.limits.live(c.start, c.active, now) {
+	if r.closed || r.byID[c.id] != nil ||
+		!c.limits.live(c.start, c.active, now) {
 		return errV3Closed
 	}
 	addr := readAddressV3(c.observed[:])
@@ -221,7 +229,7 @@ func (r *v3Registry) remove(s *v3Slot) {
 		r.stopWaiting(s)
 		delete(r.instances, s.grant.instance)
 	} else {
-		r.release(s.notice.pending)
+		r.stopDelivery(s)
 		body := s.notice.result.body
 		if releaseV3(r.matches, body.match) {
 			delete(r.instances, body.instance)

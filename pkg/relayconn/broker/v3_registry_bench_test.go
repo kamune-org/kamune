@@ -13,7 +13,7 @@ import (
 // Include real hybrid channel preparation in the fixture. Measure
 // steady retained state separately from the setup and cleanup drivers.
 // Run with -benchtime=1x. The simulated service clock does not advance
-// during the fill. A busy socket and scheduler must be measured later.
+// during the fill. This excludes socket traffic and timer contention.
 func BenchmarkV3RegistryCapacity(b *testing.B) {
 	for _, mode := range []string{"waiting", "matched"} {
 		b.Run(mode, func(b *testing.B) {
@@ -22,6 +22,7 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 			n := cfg.entries
 			if mode == "matched" {
 				n = cfg.matches * 2
+				cfg.jitter = 0
 			}
 			for b.Loop() {
 				b.StopTimer()
@@ -64,6 +65,9 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 				b.ReportMetric(float64(held)/1048576, "held-MiB")
 				b.ReportMetric(float64(held)/float64(n), "held-B/slot")
 				b.ReportMetric(float64(n), "slots")
+				if mode == "matched" {
+					measureDeliveryV3(b, r, now, n)
+				}
 				now.move(time.Minute)
 				start := time.Now()
 				for r.entries.Len() != 0 || r.history.recent.Len() != 0 {
@@ -79,4 +83,55 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Saturate both the internal handoff tickets and a downstream queue.
+// Then time seven simultaneous full-heap rounds, dropping each retry
+// immediately. The controlled service clock advances between rounds.
+func measureDeliveryV3(b *testing.B, r *v3Registry, now *clockV3, n int) {
+	a := require.New(b)
+	a.Len(r.retries, n)
+	before := heldHistoryV3()
+	out := make(chan v3Reply, r.limits.outbound)
+	for e := r.entries.Front(); e != nil && len(out) < cap(out); e = e.Next() {
+		s := e.Value.(*v3Slot)
+		reply := v3Reply{channel: s.owner.journal.channel, result: s.notice.result}
+		if sent := r.enqueue(reply, now.Now(), true); sent.ticket != nil {
+			out <- sent
+		}
+	}
+	a.Len(out, cap(out))
+	b.ReportMetric(float64(heldHistoryV3()-before)/1048576, "queued-MiB")
+	for len(out) > 0 {
+		r.discard(<-out)
+	}
+	var batch [v3SweepBatch]v3Reply
+	var total, slowest time.Duration
+	for attempt := range uint8(v3MaxRetries) {
+		now.move(retryDelayV3(attempt, 0))
+		start := time.Now()
+		count := 0
+		for {
+			got, next, err := r.due(&batch)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for i := range got {
+				r.discard(batch[i])
+				batch[i] = v3Reply{}
+			}
+			count += got
+			if next.IsZero() || next.After(now.Now()) {
+				break
+			}
+		}
+		elapsed := time.Since(start)
+		total += elapsed
+		slowest = max(slowest, elapsed)
+		a.Equal(n, count)
+	}
+	a.Empty(r.retries)
+	a.Zero(r.outbound.Len())
+	b.ReportMetric(float64(total.Microseconds())/1000, "all-retries-ms")
+	b.ReportMetric(float64(slowest.Microseconds())/1000, "slowest-round-ms")
 }
