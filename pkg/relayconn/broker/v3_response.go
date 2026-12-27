@@ -203,6 +203,7 @@ func (o *v3ClientOwner) deliver(
 	} else {
 		d, err := m.reg.matched(now, o.c.id, op)
 		if err == nil {
+			d.inviter = t.inviter
 			event.handle, event.response, event.delivery = t.handle, op, d
 		} else if errors.Is(err, errV3Expired) ||
 			errors.Is(err, invitation.ErrExpired) {

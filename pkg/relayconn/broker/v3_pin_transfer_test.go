@@ -52,12 +52,15 @@ func (p *pinFlightV3) transfer(ready pinReadyV3, binding *v3ClientBinding) (v3Re
 	return transferRecordsV3(s, binding), nil
 }
 
-func (p *pinFlightV3) adopt() (*pinnedV3, error) {
+func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 	s := p.timer.attempt.state
 	s.mu.Lock()
 	ready, err := p.readyLocked(s)
 	s.mu.Unlock()
 	if err != nil {
+		return nil, err
+	}
+	if err := caller.Err(); err != nil {
 		return nil, err
 	}
 	grant, err := p.permit.Ready(ready.channel)
@@ -66,7 +69,7 @@ func (p *pinFlightV3) adopt() (*pinnedV3, error) {
 	}
 	// The setup context ended at adoption. Preserve its absolute
 	// deadline through delivery without attaching it to the channel.
-	ctx, cancel := context.WithDeadline(context.Background(), ready.until)
+	ctx, cancel := context.WithDeadline(caller, ready.until)
 	defer cancel()
 	auth, id, err := grant.Activate(ctx, ready.channel)
 	if err != nil {
@@ -84,6 +87,9 @@ func (p *pinFlightV3) adopt() (*pinnedV3, error) {
 	// Never publish raw, unowned record keys. There is one owner
 	// for this entire channel, even through an idle interval.
 	owner, err := records.ch.own(trust.role(), id, policy)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil || !time.Now().Before(ready.until) {
 		records.close()
 		grant.Close()

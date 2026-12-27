@@ -5,11 +5,36 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/invitation"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 const v3MatchWait = 30 * time.Second
 
 var errV3Lease = errors.New("no applicable broker lease")
+
+// A local share capability only. The sole tagged implementation
+// clears the invitation in memory without I/O or application code.
+type v3OfferOwner interface{ discard() }
+
+// Presence is separate from the digest value. An explicit complete
+// expectation is an additional constraint. Neither travels on KBRK.
+type v3Inviter struct {
+	v3Redacted
+	expected attest.PublicIdentity
+	digest   [32]byte
+	present  bool
+}
+
+func (i *v3Inviter) consistent() bool {
+	if !i.present {
+		return false
+	}
+	if i.expected == (attest.PublicIdentity{}) {
+		return true
+	}
+	fp, err := i.expected.PeerFingerprint()
+	return err == nil && fp == i.digest
+}
 
 // One client registration, serialized by its owner. No independent
 // timer or packet reader. The owner must open and correlate replies,
@@ -18,6 +43,7 @@ var errV3Lease = errors.New("no applicable broker lease")
 // cancellation or loss of eligibility calls stop in that order too.
 type v3Registration struct {
 	v3Redacted
+	offer              v3OfferOwner
 	link               invitation.Window
 	hard, discovery    time.Time
 	last, sent         time.Time
@@ -79,7 +105,16 @@ func (r *v3Registration) stop() {
 	r.endLease()
 }
 
+func (r *v3Registration) unshare() {
+	if r.offer != nil {
+		r.offer.discard()
+		r.offer = nil
+	}
+}
+
 func (r *v3Registration) endLease() {
+	r.unshare()
+	r.assoc.register.rid, r.assoc.current.rid = v3RID{}, v3RID{}
 	r.sent, r.lease, r.renew = time.Time{}, time.Time{}, time.Time{}
 }
 
@@ -223,6 +258,9 @@ func (r *v3Registration) registered(
 	duration := time.Duration(o.lease) * time.Second
 	lease := origin.Add(duration)
 	if !now.Before(lease) {
+		if r.lease.IsZero() {
+			r.endLease()
+		}
 		return errV3Lease
 	}
 	if err := r.bind(now, o); err != nil {
@@ -243,6 +281,7 @@ func (r *v3Registration) registered(
 // invitation deadlines do not apply to an already accepted path.
 type v3Delivery struct {
 	v3Redacted
+	inviter             v3Inviter
 	accepted, discovery time.Time
 }
 

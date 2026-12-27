@@ -72,6 +72,8 @@ type v3Permit struct {
 
 type v3Intent struct {
 	v3Redacted
+	offer     v3OfferOwner
+	inviter   v3Inviter
 	permit    *v3Permit
 	link      invitation.Window
 	discovery time.Time
@@ -102,9 +104,10 @@ func (h *v3Handle) finish(err error) {
 
 type v3Task struct {
 	v3Redacted
-	handle *v3Handle
-	change *v3Mutation
-	watch  *list.Element
+	inviter v3Inviter
+	handle  *v3Handle
+	change  *v3Mutation
+	watch   *list.Element
 }
 
 func (c *v3Channel) own(
@@ -295,6 +298,11 @@ func (o *v3ClientOwner) beginWrite(
 		req != req.permit.original {
 		return nil, v3Handoff{}, errV3Trust
 	}
+	if req.offer != nil && (op.use != v3Once || o.role != v3Listen) ||
+		req.inviter != (v3Inviter{}) && (op.use != v3Once || o.role != v3Dial ||
+			!req.inviter.consistent()) {
+		return nil, v3Handoff{}, errV3Trust
+	}
 	if len(o.live) >= v3HandleLimit || o.role == v3Dial && o.ids.create > 0 {
 		return nil, v3Handoff{}, errV3Limit
 	}
@@ -320,7 +328,8 @@ func (o *v3ClientOwner) beginWrite(
 	h := &v3Handle{
 		done: make(chan struct{}), settled: make(chan error, 1), create: op.create,
 	}
-	t := &v3Task{handle: h, change: newMutationV3(r, o.loss)}
+	r.offer = req.offer
+	t := &v3Task{handle: h, change: newMutationV3(r, o.loss), inviter: req.inviter}
 	t.watch = o.active.PushBack(t)
 	o.live[op.create] = t
 	o.signal()
@@ -344,6 +353,7 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 		return errV3Association
 	}
 	now := c.clock.Now()
+	t.change.reg.unshare()
 	h.finish(context.Canceled)
 	if !t.change.cancel(now) {
 		o.finish(t, now, errV3Uncertain, true)

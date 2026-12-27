@@ -39,7 +39,7 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	defer cancel()
 	discovery, err := b.Begin(ctx, goal, attest.PublicIdentity{})
 	a.NoError(err)
-	_, q, err := d.connect(discovery)
+	_, q, err := d.connect(t.Context(), discovery)
 	a.ErrorIs(err, engine.ErrV3ApprovalRequired)
 	a.Equal(s.signer.Identity(), q.Candidate())
 	retry, err := b.Approve(q, q.Candidate())
@@ -139,7 +139,7 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
-				live, _, err := driver.connect(setup)
+				live, _, err := driver.connect(b.Context(), setup)
 				if err != nil {
 					b.Fatal(err)
 				}

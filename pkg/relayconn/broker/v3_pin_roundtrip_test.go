@@ -52,7 +52,7 @@ func pinEndpointV3(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role 
 func pinOpenV3(t testing.TB, d *pinDriverV3, setup engine.V3TestBrokerSetup) *pinnedV3 {
 	t.Helper()
 	a := require.New(t)
-	live, q, err := d.connect(setup)
+	live, q, err := d.connect(t.Context(), setup)
 	a.NoError(err)
 	t.Cleanup(live.close)
 	a.Zero(q)
@@ -117,7 +117,7 @@ func TestV3PinnedDiscoveryAndLostReady(t *testing.T) {
 			return 1
 		})
 		discovery := pinBeginV3(t, b, goal, attest.PublicIdentity{})
-		live, q, err := d.connect(discovery)
+		live, q, err := d.connect(t.Context(), discovery)
 		a.ErrorIs(err, engine.ErrV3ApprovalRequired)
 		a.Nil(live)
 		a.Equal(id, q.Candidate())
@@ -169,7 +169,7 @@ func TestV3PinnedDiscoveryAndLostReady(t *testing.T) {
 		a.NoError(err)
 		a.Equal(want, got)
 		a.Equal(want, live.records.ch.binding.service)
-		_, _, err = d.connect(discovery)
+		_, _, err = d.connect(t.Context(), discovery)
 		a.ErrorIs(err, errV3Flight)
 		time.Sleep(time.Until(live.channel.First.Add(120*time.Second)) - 1)
 		synctest.Wait()
@@ -245,13 +245,13 @@ func TestV3PinnedWireRejection(t *testing.T) {
 				}
 				return 1
 			})
-			live, q, err := d.connect(setup)
+			live, q, err := d.connect(t.Context(), setup)
 			a.ErrorIs(err, tc.want)
 			a.Nil(live)
 			a.Zero(q)
 			a.Equal(tc.confirm, confirms.Load())
 			a.Zero(records.Load())
-			_, _, err = d.connect(setup)
+			_, _, err = d.connect(t.Context(), setup)
 			a.ErrorIs(err, errV3Flight)
 			goal.Automatic = true
 			_, err = b.Begin(t.Context(), goal, id)
@@ -275,7 +275,7 @@ func TestV3PinnedReplacement(t *testing.T) {
 	next := pinEndpointV3(t, socketV3(t, n, otherAddrV3), alternate, replace.Role)
 	// A valid proof for a different identity is never an implicit
 	// request to change the selected installation.
-	out, q, err := next.connect(pinBeginV3(t, b, replace, attest.PublicIdentity{}))
+	out, q, err := next.connect(t.Context(), pinBeginV3(t, b, replace, attest.PublicIdentity{}))
 	a.ErrorIs(err, engine.ErrV3ServiceTrust)
 	a.Nil(out)
 	a.Zero(q)
@@ -334,7 +334,7 @@ func TestV3PinnedStaleReady(t *testing.T) {
 		second := pinBeginV3(t, b, goal, id)
 		result := make(chan error, 1)
 		go func() {
-			live, _, err := left.connect(first)
+			live, _, err := left.connect(t.Context(), first)
 			if live != nil {
 				live.close()
 			}
@@ -346,7 +346,7 @@ func TestV3PinnedStaleReady(t *testing.T) {
 		a.ErrorIs(<-result, context.Canceled)
 		n.SetFilter(nil)
 		n.Inject(s.local, clientAddrV3, stale)
-		_, _, err := left.connect(first)
+		_, _, err := left.connect(t.Context(), first)
 		a.ErrorIs(err, engine.ErrV3Request)
 		next := pinOpenV3(t, left, pinBeginV3(t, b, goal, attest.PublicIdentity{}))
 		a.NotEqual(next.channel.Attempt, [16]byte(stale[6:v3Header]))
@@ -374,13 +374,13 @@ func TestV3PinnedEndpointBinding(t *testing.T) {
 		pinTargetV3(t, otherAddrV3, engine.V3TestListen),
 	} {
 		setup := pinBeginV3(t, b, goal, s.signer.Identity())
-		_, _, err := d.connect(setup)
+		_, _, err := d.connect(t.Context(), setup)
 		a.ErrorIs(err, engine.ErrV3ServiceTrust)
 	}
 	goal := pinTargetV3(t, s.local, d.role)
 	setup := pinBeginV3(t, b, goal, s.signer.Identity())
 	a.NoError(d.endpoint.Close())
-	_, _, err := d.connect(setup)
+	_, _, err := d.connect(t.Context(), setup)
 	a.ErrorIs(err, engine.ErrV3ServiceTrust)
 	a.Zero(attempts.Load())
 }

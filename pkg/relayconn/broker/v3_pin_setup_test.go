@@ -3,6 +3,7 @@
 package broker
 
 import (
+	"context"
 	"net/netip"
 	"sync"
 	"testing"
@@ -36,7 +37,7 @@ func (d *pinDriverV3) release() {
 	}
 }
 
-func (d *pinDriverV3) connect(setup engine.V3TestBrokerSetup) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
+func (d *pinDriverV3) connect(caller context.Context, setup engine.V3TestBrokerSetup) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
 	var none engine.V3TestBrokerQuestion
 	d.mu.Lock()
 	if d.busy {
@@ -65,6 +66,11 @@ func (d *pinDriverV3) connect(setup engine.V3TestBrokerSetup) (*pinnedV3, engine
 		return nil, none, err
 	}
 	defer setup.Cancel()
+	if err := caller.Err(); err != nil {
+		return nil, none, err
+	}
+	stop := context.AfterFunc(caller, setup.Cancel)
+	defer stop()
 	ctx := p.exchange.WireContext()
 	deadline, ok := ctx.Deadline()
 	if !ok || !time.Now().Before(deadline) {
@@ -81,7 +87,7 @@ func (d *pinDriverV3) connect(setup engine.V3TestBrokerSetup) (*pinnedV3, engine
 	if err := driveFlightV3(ctx, e, x, wire, p.recheck); err != nil {
 		return nil, none, err
 	}
-	owner, err := p.adopt()
+	owner, err := p.adopt(caller)
 	if err != nil {
 		return nil, none, err
 	}
@@ -215,7 +221,7 @@ func TestV3PinnedExclusiveTransfer(t *testing.T) {
 	ctx := p.exchange.WireContext()
 	a.NoError(driveFlightV3(ctx, e, x, probe, nil))
 	a.True(x.paused)
-	_, err = p.adopt()
+	_, err = p.adopt(t.Context())
 	a.ErrorIs(err, errV3Ready)
 	wire, _, err := p.confirm()
 	a.NoError(err)
@@ -229,12 +235,12 @@ func TestV3PinnedExclusiveTransfer(t *testing.T) {
 	_, err = takeRecordsV3(x.attempt)
 	a.ErrorIs(err, errV3Trust)
 	a.NotNil(s.pending.keys)
-	live, err := p.adopt()
+	live, err := p.adopt(t.Context())
 	a.NoError(err)
 	defer live.close()
 	a.Nil(s.pending)
 	a.Zero(s.peer)
-	_, err = p.adopt()
+	_, err = p.adopt(t.Context())
 	a.ErrorIs(err, errV3Closed)
 	_, err = takeRecordsV3(x.attempt)
 	a.ErrorIs(err, errV3Closed)
