@@ -271,6 +271,10 @@ func (tc newWriteFault) run(t *testing.T, self brokerPeerFixture) *peerstate.Led
 			a.EqualValues(1, entry.Owner)
 			a.Equal(localRole(tc.side), entry.LastRole)
 			a.True(entry.Generation == r.Generation && entry.Pool != (peerstate.Root{}))
+			a.True(entry.Pool != r.Root)
+			for _, old := range before.Sessions {
+				a.True(entry.Pool != old.Pool)
+			}
 			a.True(entry.DenyFallback && entry.Created == entry.Attached && entry.Checkpoint == entry.Created)
 			a.Zero(entry.Ended)
 		}

@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xtaci/kcp-go/v5"
+
 	"github.com/kamune-org/kamune/internal/invitation"
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/udppath"
@@ -189,6 +191,13 @@ func (q *brokerPeerOrder) accept(
 		return V3TestBrokerChat{}, err
 	}
 	r, err := x.acceptPeer(slot, directOptions{})
+	// Only a fully written terminal Confirm returns Busy or Stop.
+	// A KCP write queues the frame. Immediate close can discard it.
+	if r.outcome == busy || r.outcome == stop {
+		if k, ok := s.wire.Conn.(*kcp.UDPSession); ok {
+			slot.lingerRefusal(k.GetSRTT())
+		}
+	}
 	if err == nil {
 		err = s.wire.SetDeadline(time.Time{})
 	}
@@ -203,6 +212,31 @@ func (q *brokerPeerOrder) accept(
 		return V3TestBrokerChat{}, err
 	}
 	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
+}
+
+// Retain the original bounded slot, with no owner or admission lock
+// held during the wait. Never extend a deadline or assume delivery.
+func (s *slot) lingerRefusal(srtt int32) {
+	s.pool.mu.Lock()
+	end := s.deadline
+	live := s.liveLocked(finishing, time.Now()) == nil
+	s.pool.mu.Unlock()
+	if !live {
+		return
+	}
+	if d, ok := s.ctx.Deadline(); ok && d.Before(end) {
+		end = d
+	}
+	delay := min(time.Until(end), udppath.CloseLinger(srtt))
+	if delay <= 0 {
+		return
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-s.ctx.Done():
+	}
 }
 
 // Compare the verified session without exporting its identifier.

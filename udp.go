@@ -18,15 +18,6 @@ import (
 // udpKnockKeyLen is the size of a knock key.
 const udpKnockKeyLen = 32
 
-// Bounds of the linger that [kcpPath.Close] waits before it ends a session
-// whose reads and writes have not failed. The wait is three times the smoothed
-// round-trip time of the session, within these bounds, so that the close frame
-// still queued in kcp-go reaches the peer before the path sends CLOSE.
-const (
-	minCloseLinger = 50 * time.Millisecond
-	maxCloseLinger = time.Second
-)
-
 // UDPOption configures [ListenUDP], [DialUDP], [ServeWithUDP] and
 // [DialWithUDP]. An option that returns an error makes the call that applies
 // it fail.
@@ -279,7 +270,7 @@ func (c *kcpPath) Close() error {
 		return net.ErrClosed
 	}
 	if !c.failed.Load() {
-		time.Sleep(closeLinger(c.GetSRTT()))
+		time.Sleep(udppath.CloseLinger(c.GetSRTT()))
 	}
 	return c.UDPSession.Close()
 }
@@ -298,11 +289,4 @@ func (c *kcpPath) check(err error) error {
 		return fmt.Errorf("%w: %w", ErrConnClosed, err)
 	}
 	return err
-}
-
-// closeLinger returns how long a session whose smoothed round-trip time is srtt
-// milliseconds waits before it ends.
-func closeLinger(srtt int32) time.Duration {
-	d := 3 * time.Duration(srtt) * time.Millisecond
-	return min(max(d, minCloseLinger), maxCloseLinger)
 }

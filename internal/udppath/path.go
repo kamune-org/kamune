@@ -198,6 +198,14 @@ func (p *Path) WriteTo(b []byte, _ net.Addr) (int, error) {
 	return len(b), nil
 }
 
+// CloseLinger gives a healthy KCP session time to send a queued
+// terminal frame before path CLOSE. RFC008 section 8.5 uses three
+// smoothed round trips in milliseconds. Delivery remains best effort.
+func CloseLinger(srtt int32) time.Duration {
+	d := 3 * time.Duration(srtt) * time.Millisecond
+	return min(max(d, 50*time.Millisecond), time.Second)
+}
+
 // Close closes the path and sends CLOSE to the peer. A client path also
 // closes its socket. Close is safe to call more than once.
 func (p *Path) Close() error {

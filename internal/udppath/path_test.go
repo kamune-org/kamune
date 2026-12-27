@@ -3,6 +3,7 @@ package udppath
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"sync"
@@ -14,6 +15,23 @@ import (
 
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
+
+func TestCloseLinger(t *testing.T) {
+	a := require.New(t)
+	for _, tc := range []struct {
+		srtt int32
+		want time.Duration
+	}{
+		{0, 50 * time.Millisecond},
+		{16, 50 * time.Millisecond},
+		{17, 51 * time.Millisecond},
+		{333, 999 * time.Millisecond},
+		{334, time.Second},
+		{math.MaxInt32, time.Second},
+	} {
+		a.Equal(tc.want, CloseLinger(tc.srtt))
+	}
+}
 
 // pathPair is an established client path and the responder's server path.
 type pathPair struct {
