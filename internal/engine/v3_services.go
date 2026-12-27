@@ -116,17 +116,25 @@ func (s *v3Store) servicePin(
 	return v3ServiceRevision{Snapshot: view, scope: s.scope}, nil
 }
 
-// Only private tests supply mutations. A live coordinator must first
-// authorize this exact operation and serialize retirement and adoption
-// with the decision. Cancellation after that decision never undoes it.
+// Test-only mutation without a winning channel. It must still retire
+// conflicting approvals and existing channels under this same lock.
 func (s *v3Store) commitService(
 	ctx context.Context, before v3ServiceRevision,
 	action servicepin.Action, id attest.PublicIdentity,
 ) (v3ServiceRevision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.commitServiceLocked(ctx, before, action, id, &v3Decision{})
+}
+
+// Keep the winning attempt alive through the last recheck. Even late
+// cancellation cannot undo a durable decision or retain stale channels.
+func (s *v3Context) commitServiceLocked(
+	ctx context.Context, before v3ServiceRevision,
+	action servicepin.Action, id attest.PublicIdentity, d *v3Decision,
+) (v3ServiceRevision, error) {
 	var zero v3ServiceRevision
-	if err := s.serviceCheck(ctx); err != nil {
+	if err := s.checkDecision(ctx, d); err != nil {
 		return zero, err
 	}
 	if before.scope != s.scope {
@@ -142,21 +150,24 @@ func (s *v3Store) commitService(
 		if err := s.checkServiceImage(ctx); err != nil {
 			return zero, err
 		}
+		if err := s.checkDecision(ctx, d); err != nil {
+			return zero, err
+		}
 	default:
-		if err := s.writeServices(ctx, next); err != nil {
+		if err := s.writeServices(ctx, next, d); err != nil {
 			return zero, err
 		}
 	}
 	s.services = next
-	s.serviceChanged(before.Snapshot, after)
-	if err := s.serviceCheck(ctx); err != nil {
+	s.serviceChanged(before.Snapshot, after, d.winner)
+	if err := s.checkDecision(ctx, d); err != nil {
 		return zero, err
 	}
 	return v3ServiceRevision{Snapshot: after, scope: s.scope}, nil
 }
 
 func (s *v3Context) writeServices(
-	ctx context.Context, next servicepin.Book,
+	ctx context.Context, next servicepin.Book, d *v3Decision,
 ) error {
 	var image [32]byte
 	committing := false
@@ -168,14 +179,14 @@ func (s *v3Context) writeServices(
 		if err := s.checkLedger(table, s.ledger); err != nil {
 			return err
 		}
-		if err := s.serviceCheck(ctx); err != nil {
+		if err := s.checkDecision(ctx, d); err != nil {
 			return err
 		}
 		if err := s.pins.saveServices(b, s.key.Identity(), next); err != nil {
 			return err
 		}
 		image = v3Image(b)
-		if err := s.serviceCheck(ctx); err != nil {
+		if err := s.checkDecision(ctx, d); err != nil {
 			return err
 		}
 		committing = true

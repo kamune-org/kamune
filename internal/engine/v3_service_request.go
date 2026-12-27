@@ -105,6 +105,7 @@ const (
 	v3Handshake v3Phase = iota + 1
 	v3Prompt
 	v3Proven
+	v3Released
 )
 
 // Membership by pointer is authoritative. A ticket identifies one
@@ -119,6 +120,7 @@ type v3ServicePlan struct {
 }
 
 type v3Pending struct {
+	permit v3Permit
 	root   context.Context
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -131,6 +133,7 @@ type v3Pending struct {
 // fields and phase changes with v3Context.mu. No network callbacks.
 type v3Trust struct {
 	pending map[*v3Ticket]*v3Pending
+	live    map[*v3Grant]*v3Authorization
 }
 
 func (s *v3Context) retireRequest(t *v3Ticket) {
@@ -148,6 +151,9 @@ func (s *v3Context) retireServices() {
 	for t := range s.trust.pending {
 		s.retireRequest(t)
 	}
+	for g := range s.trust.live {
+		s.retireGrant(g)
+	}
 }
 
 func (s *v3Context) cancelRequest(t *v3Ticket) {
@@ -159,13 +165,23 @@ func (s *v3Context) cancelRequest(t *v3Ticket) {
 // A new pin can also disqualify a competing enrollment on a different
 // reference. Do not let it become valid again after later replacement.
 func (s *v3Context) serviceChanged(
-	before, after servicepin.Snapshot,
+	before, after servicepin.Snapshot, winner *v3Ticket,
 ) {
 	if before == after {
 		return
 	}
 	changed := before.Number() != after.Number()
+	if changed {
+		for g, active := range s.trust.live {
+			if active.current.Installation() == after.Installation() {
+				s.retireGrant(g)
+			}
+		}
+	}
 	for ticket, p := range s.trust.pending {
+		if ticket == winner {
+			continue
+		}
 		if p.before.Key() == after.Key() ||
 			changed && (p.target.ref == after.Installation() ||
 				p.want.pin == after.Identity() ||
