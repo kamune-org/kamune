@@ -13,6 +13,15 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
 
+func lostBeforeAccept(slot BrokerSlot) bool {
+	select {
+	case <-slot.LostBeforeAccept():
+		return true
+	default:
+		return false
+	}
+}
+
 func TestBrokerClaimCookieScope(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
@@ -33,6 +42,8 @@ func TestBrokerClaimCookieScope(t *testing.T) {
 		first := cookieBarrier(t, c, 1)
 		current := installFixture(t, l, r, 21, 2)
 		old.Retire()
+		a.True(lostBeforeAccept(old))
+		a.False(lostBeforeAccept(current))
 		_, ok := c.initFor(1, first)
 		a.False(ok)
 		second := cookieBarrier(t, c, 1)
@@ -165,6 +176,7 @@ func TestBrokerClaimRetirement(t *testing.T) {
 				synctest.Wait()
 				a.Nil(m.claim)
 				a.Zero(m.lifetime)
+				a.False(lostBeforeAccept(slot))
 				a.Zero(m.secret)
 				a.Equal(1, s.pathCount())
 				parsed, err := parseAccept(reply)
@@ -186,6 +198,7 @@ func TestBrokerClaimRetirement(t *testing.T) {
 				a.True(ok)
 				a.Equal("after shutdown", string(got))
 				a.NoError(p.Close())
+				a.False(lostBeforeAccept(slot))
 				a.Empty(s.broker.retired)
 			})
 		})
@@ -201,7 +214,7 @@ func TestBrokerClaimRejectMissingOrForeignBinding(t *testing.T) {
 		s := l.srv
 		c := newRawClient(t, n, directIP, listenAddr(s))
 		for i, bad := range []brokerBinding{nil, &brokerSnapshot[matchFixture]{foreign.srv, fixture(1)}} {
-			installFixture(t, l, l.Route(), 21, 1)
+			slot := installFixture(t, l, l.Route(), 21, 1)
 			p := c.establish(uint32(i + 1))
 			c.data(p, 1, []byte{1})
 			synctest.Wait()
@@ -210,6 +223,7 @@ func TestBrokerClaimRejectMissingOrForeignBinding(t *testing.T) {
 			s.mu.Unlock()
 			got, meta, err := l.Accept()
 			a.ErrorIs(err, ErrBrokerMatch)
+			a.True(lostBeforeAccept(slot))
 			a.Nil(got)
 			a.Zero(meta)
 			a.Zero(s.pathCount())
@@ -223,7 +237,7 @@ func TestBrokerClaimRecheckBeforeEviction(t *testing.T) {
 		n := udptest.New()
 		l := matchListener(t, n, Config{Limits: Limits{MaxPending: 1}})
 		s := l.srv
-		installFixture(t, l, l.Route(), 21, 1)
+		displaced := installFixture(t, l, l.Route(), 21, 1)
 		first := newRawClient(t, n, directIP, listenAddr(s))
 		victim := first.establish(1)
 		r := l.Route()
@@ -259,6 +273,8 @@ func TestBrokerClaimRecheckBeforeEviction(t *testing.T) {
 		a.False(ok)
 		synctest.Wait()
 		a.Equal(uint64(1), s.Stats().Evicted)
+		a.True(lostBeforeAccept(displaced))
+		a.False(lostBeforeAccept(slot))
 		a.Nil(r.state.installed)
 		a.Equal(1, s.pathCount())
 		a.Len(s.broker.retired, 1)
@@ -288,6 +304,7 @@ func TestBrokerClaimReservation(t *testing.T) {
 		a.Zero(s.Stats().Evicted)
 		a.Equal(uint64(1), s.Stats().PathsFull)
 		a.Nil(slot.owner.route.installed.claim)
+		a.False(lostBeforeAccept(slot))
 		a.NoError(s.byID[p.sid].Close())
 		a.Len(b.retired, brokerKeys)
 		clk.Advance(-time.Second)
@@ -481,7 +498,7 @@ func TestBrokerClaimSocketLoss(t *testing.T) {
 		_, _, err = p.ReadFrom(buf[:])
 		a.NoError(err)
 
-		installFixture(t, l, r, 21, 2)
+		half := installFixture(t, l, r, 21, 2)
 		c.establish(2)
 		pending := r.state.installed
 		waiting := installFixture(t, l, l.Route(), 22, 3)
@@ -499,6 +516,8 @@ func TestBrokerClaimSocketLoss(t *testing.T) {
 		a.Empty(s.broker.retired)
 		a.Empty(s.broker.live)
 		a.Zero(pending.secret)
+		a.True(lostBeforeAccept(half))
+		a.True(lostBeforeAccept(waiting))
 		a.Zero(open.secret)
 		_, ok := waiting.TakeKick()
 		a.False(ok)
@@ -526,6 +545,104 @@ func TestBrokerClaimChannelLossBeforeInit(t *testing.T) {
 		a.Empty(c.dropHello(8))
 		synctest.Wait()
 		a.Nil(r.state.installed)
+		a.True(lostBeforeAccept(slot))
 		a.Zero(l.srv.pathCount())
+	})
+}
+
+func TestBrokerClaimLossBeforeAccept(t *testing.T) {
+	for _, phase := range []string{"unclaimed", "half open", "queued", "accepted"} {
+		for _, why := range []string{"sweep", "shutdown", "path close"} {
+			t.Run(phase+"/"+why, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a := require.New(t)
+					clk := testClock()
+					n := udptest.New()
+					l := matchListener(t, n, Config{Clock: clk})
+					s := l.srv
+					slot := installFixture(t, l, l.Route(), 21, 1)
+					lost := slot.LostBeforeAccept()
+					a.NotNil(lost)
+					a.Nil((BrokerSlot{}).LostBeforeAccept())
+					c := newRawClient(t, n, directIP, listenAddr(s))
+					var p *Path
+					if phase != "unclaimed" {
+						raw := c.establish(1)
+						synctest.Wait()
+						p = s.byID[raw.sid]
+						a.NotNil(p)
+						slot.Retire()
+						a.False(lostBeforeAccept(slot))
+						if phase != "half open" {
+							c.data(raw, 1, []byte{7})
+							synctest.Wait()
+							a.Equal(1, s.queuedCount())
+						}
+						if phase == "accepted" {
+							got, value, err := l.Accept()
+							a.NoError(err)
+							a.Same(p, got)
+							a.Equal(fixture(1), value)
+						}
+					}
+					a.False(lostBeforeAccept(slot))
+					switch why {
+					case "sweep":
+						clk.Advance(brokerWindow + 1)
+						s.sweep(clk.Now())
+					case "shutdown":
+						a.NoError(l.Close())
+					case "path close":
+						if p == nil {
+							slot.Retire()
+						} else {
+							a.NoError(p.Close())
+						}
+					}
+					synctest.Wait()
+					a.Equal(phase != "accepted", lostBeforeAccept(slot))
+					if p != nil {
+						a.NoError(p.Close())
+					}
+					slot.Retire()
+					a.NoError(l.Close())
+					a.True(lost == slot.LostBeforeAccept())
+					a.Equal(phase != "accepted", lostBeforeAccept(slot))
+				})
+			})
+		}
+	}
+}
+
+func TestBrokerClaimAcceptOrLose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		n := udptest.New()
+		l := matchListener(t, n, Config{})
+		slot := installFixture(t, l, l.Route(), 21, 1)
+		c := newRawClient(t, n, directIP, listenAddr(l.srv))
+		raw := c.establish(1)
+		c.data(raw, 1, []byte{1})
+		synctest.Wait()
+		a.Equal(1, l.srv.queuedCount())
+		start := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			<-start
+			slot.Retire()
+			done <- l.Close()
+		}()
+		close(start)
+		p, got, err := l.Accept()
+		a.NoError(<-done)
+		if err == nil {
+			a.Equal(fixture(1), got)
+			a.NoError(p.Close())
+			a.False(lostBeforeAccept(slot))
+		} else {
+			a.ErrorIs(err, ErrListenerClosed)
+			a.Nil(p)
+			a.True(lostBeforeAccept(slot))
+		}
 	})
 }

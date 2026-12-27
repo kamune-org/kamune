@@ -35,6 +35,7 @@ const secretLen = 32
 // and do not change after that.
 type serverEntry struct {
 	association brokerBinding
+	lost        chan struct{}
 	srv         *Server
 	stamp       *stamp
 	createdAt   time.Time
@@ -504,6 +505,7 @@ func (s *Server) finishInit(
 		}
 		match.claim, match.cookie = p, cookie
 		p.entry.association = match.association
+		p.entry.lost = match.owner.lost
 	}
 	if victim != nil {
 		s.removeLocked(victim)
@@ -615,6 +617,9 @@ func (s *Server) unindexLocked(p *Path) {
 	if e.state == stateAccepted {
 		s.accepted--
 	} else {
+		if e.lost != nil {
+			close(e.lost)
+		}
 		s.dropPendingLocked(e)
 	}
 }

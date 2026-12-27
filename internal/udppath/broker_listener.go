@@ -77,6 +77,10 @@ func (l *BrokerListener[T]) Accept() (*Path, T, error) {
 	}
 	b, ok := p.entry.association.(*brokerSnapshot[T])
 	if !ok || b == nil || b.srv != l.srv {
+		// The underlying Accept already transferred this path to us.
+		if p.entry.lost != nil {
+			close(p.entry.lost)
+		}
 		_ = p.Close()
 		return nil, zero, ErrBrokerMatch
 	}
@@ -100,6 +104,7 @@ type BrokerSlot struct{ owner *brokerOwner }
 
 type brokerOwner struct {
 	route *brokerRoute
+	lost  chan struct{}
 	used  bool
 }
 
@@ -119,8 +124,20 @@ func (r BrokerRoute) Begin() BrokerSlot {
 	if s.closing {
 		return BrokerSlot{}
 	}
-	r.state.latest = &brokerOwner{route: r.state}
+	r.state.latest = &brokerOwner{route: r.state, lost: make(chan struct{})}
 	return BrokerSlot{r.state.latest}
+}
+
+// LostBeforeAccept is meaningful after successful installation. It
+// closes if this slot can no longer produce an accepted path. At INIT
+// insertion the pending path takes over the signal from the match.
+// Retirement then stops retries without interrupting a valid handoff.
+// A successful Accept leaves the signal open, even on later path loss.
+func (slot BrokerSlot) LostBeforeAccept() <-chan struct{} {
+	if slot.owner == nil {
+		return nil
+	}
+	return slot.owner.lost
 }
 
 // BrokerLifetime carries close-only signals. The protocol owner
@@ -301,6 +318,9 @@ func (b *brokerAdmissions) expire(now time.Time) bool {
 
 func (m *brokerMatch) discard() {
 	m.owner.route.installed = nil
+	if m.claim == nil {
+		close(m.owner.lost)
+	}
 	m.claim = nil
 	m.association = nil
 	m.lifetime = BrokerLifetime{}
