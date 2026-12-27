@@ -80,6 +80,8 @@ bench:
 
 .PHONY: gen-proto
 gen-proto:
+	@protoc --go_out=. --go_opt=paths=source_relative \
+		internal/relaywire/pb/relay_v3.proto
 	@protoc -I=internal/box --go_out=internal/box internal/box/*.proto
 	@protoc -I=pkg/relayconn --go_out=pkg/relayconn pkg/relayconn/pb/*.proto
 

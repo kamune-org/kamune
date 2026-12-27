@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package kamune.relay.v3;
+
+option go_package = "github.com/kamune-org/kamune/internal/relaywire/pb";
+
+// RFC009 section 7. Each protected record carries exactly one Frame.
+message Frame {
+  reserved 6;
+  reserved "auth";
+  oneof kind {
+    Register register = 1;
+    Registered registered = 2;
+    Message msg = 3;
+    Ping ping = 4;
+    Pong pong = 5;
+    Refused refused = 7;
+    Matched matched = 8;
+  }
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_CREATE = 1;
+  MODE_JOIN = 2;
+}
+
+enum Use {
+  USE_UNSPECIFIED = 0;
+  USE_ONE_TIME = 1;
+  USE_REUSABLE = 2;
+}
+
+message Register {
+  bytes token = 1;
+  Mode mode = 2;
+  Use use = 3;
+  uint64 created = 4;
+  uint64 expiry = 5;
+  bytes instance = 6;
+}
+
+message Registered {
+  bytes token = 1;
+  uint32 ttl_seconds = 2;
+  uint32 session_ttl_seconds = 3;
+  Use use = 4;
+  uint64 expiry = 5;
+  bytes instance = 6;
+}
+
+message Message { bytes data = 1; }
+
+message Ping {}
+
+message Pong {}
+
+message Refused {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    TOKEN_NOT_FOUND = 1;
+    TOKEN_IN_USE = 2;
+    TOKEN_INVALID = 3;
+    SESSION_FULL = 4;
+    SESSION_EXPIRED = 5;
+    BAD_REGISTER = 6;
+  }
+  Reason reason = 1;
+}
+
+message Matched {
+  bytes instance = 1;
+  uint64 expiry = 2;
+  bytes match_id = 3;
+}
