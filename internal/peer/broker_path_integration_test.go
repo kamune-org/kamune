@@ -184,7 +184,7 @@ func TestBrokerPairedListenerKey(t *testing.T) {
 	slot, err := path.Reserve(l, V3TestBrokerListen, b.id, b.ch.Channel, 1, b.at())
 	a.NoError(err)
 	defer slot.Retire()
-	a.True(key.brokerRouteKey == slot.ticket.origin.pair.route(listener))
+	a.True(key.brokerRouteKey == slot.ticket.origin.pair.listenerRoute())
 	for _, bad := range []V3TestBrokerPathOrder{{}, path, d.pathFor(t, d.selectFor(t, y, x.id))} {
 		rejected, err := bad.ListenerKey()
 		a.ErrorIs(err, ErrAssociation)
@@ -202,7 +202,7 @@ func TestBrokerPairedRouteKey(t *testing.T) {
 	m, next := b.reusable(V3TestBrokerListen), c.reusable(V3TestBrokerListen)
 	addr := netip.MustParseAddrPort("198.51.100.6:7101")
 	first := b.reserve(t, r, l, m)
-	key := first.ticket.origin.pair.route(listener)
+	key := first.ticket.origin.pair.listenerRoute()
 	for _, swap := range []func(*brokerRouteKey){
 		func(k *brokerRouteKey) { k.pair.Local, k.pair.Remote = k.pair.Remote, k.pair.Local },
 		func(k *brokerRouteKey) { k.pair.Local = freshKey(t).Identity() },
@@ -235,7 +235,7 @@ func TestBrokerPairedRouteKey(t *testing.T) {
 	changed.pin++
 	changed.before.Number++
 	changed.before.Authority++
-	a.True(key == changed.route(listener))
+	a.True(key == changed.listenerRoute())
 	_, ok := second.ticket.slot.TakeKick()
 	a.True(ok)
 }

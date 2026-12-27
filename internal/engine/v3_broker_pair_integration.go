@@ -137,3 +137,62 @@ func (p V3TestBrokerPair) Decide(
 	}
 	return at, nil
 }
+
+// Check the contact and pair before spending any network work on a
+// replacement channel. No service grant, RID or caller right is issued
+// here. The setup separately checks the original deployment revision.
+func (p V3TestLedger) CheckBrokerRestart(
+	ctx context.Context, pin peerpin.Revision, prior V3TestBrokerPair,
+	restart V3TestBrokerRestart,
+) error {
+	q := restart.request
+	if q == nil || q.used.Load() || q.old != prior.authority.active ||
+		p.testLedgerOwner == nil || q.old.gate != &p.store.trust.gate ||
+		!servicePathLost(q.old.revoked) ||
+		servicePathLost(q.old.lost) || prior.epoch == nil || pin != prior.epoch.pin {
+		return ErrV3Grant
+	}
+	if err := peerpin.CheckContext(ctx); err != nil {
+		return err
+	}
+	return p.Read(&pin, func(l *peerstate.Ledger) error {
+		if q.used.Load() {
+			return ErrV3Grant
+		}
+		if prior.epoch != p.store.pairUse || !prior.Automatic(l.Peers[pin.Identity]) {
+			return peerstate.ErrStale
+		}
+		return peerpin.CheckContext(ctx)
+	})
+}
+
+// Capture again under the successor activation. An independently
+// authenticated channel with the same public identity is insufficient.
+// Refuse an intervening suspension even after clearance, and never
+// modify the original choice or give its outstanding orders new rights.
+func (p V3TestLedger) RebindBrokerPair(
+	ctx context.Context, pin peerpin.Revision, prior V3TestBrokerPair,
+	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
+) (V3TestBrokerPair, error) {
+	var zero V3TestBrokerPair
+	before, next := prior.authority.active, a.active
+	if before == nil || next == nil || next.previous != before.setup ||
+		next.lost != before.lost || next.current != before.current ||
+		next.id != before.id || ch.Role != V3TestListen ||
+		prior.epoch == nil || prior.epoch.pin != pin {
+		return zero, ErrV3Grant
+	}
+	if servicePathLost(prior.Done()) {
+		return zero, peerstate.ErrStale
+	}
+	target := V3TestBrokerTarget{Address: next.target.address,
+		Installation: next.target.ref, Role: V3TestListen, Automatic: true}
+	fresh, err := p.CaptureBrokerPair(ctx, pin, target, a, ch, id)
+	if err != nil {
+		return zero, err
+	}
+	if fresh.epoch != prior.epoch {
+		return zero, peerstate.ErrStale
+	}
+	return fresh, nil
+}

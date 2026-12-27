@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,9 @@ type V3TestBrokerAuthority struct{ active *testBrokerAuthority }
 type testBrokerAuthority struct {
 	gate          *sync.RWMutex
 	setup         *v3Ticket
+	previous      *v3Ticket
+	current       v3ServiceRevision
+	restarting    atomic.Bool
 	target        v3ServiceTarget
 	lost, revoked <-chan struct{}
 	signer        peercred.Key
@@ -48,6 +52,7 @@ func (g V3TestBrokerGrant) Activate(
 	return V3TestBrokerAuthority{&testBrokerAuthority{
 		gate: &s.trust.gate, lost: live.permit.pathDone,
 		setup: live.permit.setup, target: b.target,
+		current: live.current, previous: b.previous,
 		revoked: b.grant.done, signer: s.key, channel: ch, id: id,
 	}}, id, nil
 }
@@ -67,7 +72,8 @@ func (a V3TestBrokerAuthority) Decide(
 	b.gate.RLock()
 	defer b.gate.RUnlock()
 	now := time.Now()
-	if servicePathLost(b.lost) || servicePathLost(b.revoked) ||
+	if b.restarting.Load() ||
+		servicePathLost(b.lost) || servicePathLost(b.revoked) ||
 		now.Before(ch.First) ||
 		!now.Before(ch.First.Add(time.Duration(ch.Age)*time.Second)) {
 		return time.Time{}, ErrV3Grant

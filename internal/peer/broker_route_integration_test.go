@@ -83,6 +83,7 @@ type routeBinding struct {
 	grant  engine.V3TestBrokerGrant
 	id     [32]byte
 	target engine.V3TestBrokerTarget
+	lost   chan struct{}
 }
 
 // Isolate the adapter with synthetic verified flight outcomes. The
@@ -98,7 +99,8 @@ func routeGrant(t testing.TB, p brokerPeerFixture, role engine.V3TestBrokerRole,
 	a.NoError(err)
 	defer setup.Cancel()
 	path := engine.V3TestBrokerAttempt{Role: role, Socket: uint64(attempt), Attempt: [16]byte{attempt}, Local: netip.MustParseAddrPort("192.0.2.8:7101"), Remote: netip.MustParseAddrPort("192.0.2.5:7000")}
-	flight, err := setup.Claim(path, make(chan struct{}))
+	lost := make(chan struct{})
+	flight, err := setup.Claim(path, lost)
 	a.NoError(err)
 	observed := netip.MustParseAddrPort("192.0.2.10:8001")
 	permit, _, err := flight.Proof(path, dep, observed)
@@ -109,7 +111,7 @@ func routeGrant(t testing.TB, p brokerPeerFixture, role engine.V3TestBrokerRole,
 	t.Cleanup(grant.Close)
 	auth, id, err := grant.Activate(t.Context(), ch)
 	a.NoError(err)
-	return routeBinding{a: auth, ch: ch, id: id, grant: grant, target: target}
+	return routeBinding{a: auth, ch: ch, id: id, grant: grant, target: target, lost: lost}
 }
 
 func (b routeBinding) selectFor(t testing.TB, p brokerPeerFixture, id attest.PublicIdentity) V3TestBrokerRoute {

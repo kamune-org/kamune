@@ -54,8 +54,9 @@ func (t V3TestBrokerTarget) target() (v3ServiceTarget, error) {
 }
 
 type V3TestBrokerSetup struct {
-	store  *v3Store
-	ticket *v3Ticket
+	store   *v3Store
+	ticket  *v3Ticket
+	restart *testBrokerPredecessor
 }
 
 type V3TestBrokerQuestion struct {
@@ -79,7 +80,7 @@ func (b V3TestBrokers) Begin(
 	if err != nil {
 		return V3TestBrokerSetup{}, err
 	}
-	return V3TestBrokerSetup{b.store, ticket}, nil
+	return V3TestBrokerSetup{store: b.store, ticket: ticket}, nil
 }
 
 func (b V3TestBrokers) Replace(
@@ -120,7 +121,7 @@ func (b V3TestBrokers) Approve(
 	if err != nil {
 		return V3TestBrokerSetup{}, err
 	}
-	return V3TestBrokerSetup{b.store, ticket}, nil
+	return V3TestBrokerSetup{store: b.store, ticket: ticket}, nil
 }
 
 func (x V3TestBrokerSetup) Cancel() {
@@ -163,7 +164,8 @@ func (x V3TestBrokerSetup) Claim(
 		return zero, ErrV3Request
 	}
 	t := p.target
-	if t.role != serviceaddr.Broker || lost == nil || servicePathLost(lost) ||
+	if !x.restart.accepts(a, lost) ||
+		t.role != serviceaddr.Broker || lost == nil || servicePathLost(lost) ||
 		a.Socket == 0 || a.Attempt == [16]byte{} ||
 		!a.Local.Addr().Is4() || a.Local.Port() == 0 || a.Local == a.Remote ||
 		t.address.Key().String() != "udp://"+a.Remote.String() ||
@@ -268,6 +270,7 @@ type V3TestBrokerGrant struct {
 type testBrokerBinding struct {
 	store     *v3Store
 	grant     *v3Grant
+	previous  *v3Ticket
 	target    v3ServiceTarget
 	channel   V3TestBrokerChannel
 	activated bool // protected by the store lock
@@ -281,6 +284,14 @@ func (c V3TestBrokerConfirm) Ready(
 	if !x.matches(ch.V3TestBrokerAttempt) || ch.Identity != c.identity ||
 		ch.Observed != c.observed || ch.First != c.First() {
 		return zero, ErrV3Request
+	}
+	var previous *v3Ticket
+	if old := x.setup.restart; old != nil {
+		if ch.Channel == old.channel {
+			x.setup.Cancel()
+			return zero, ErrV3ServiceTrust
+		}
+		previous = old.setup
 	}
 	if ch.Channel == [16]byte{} ||
 		ch.Age == 0 || ch.Age > 3600 || ch.Idle == 0 || ch.Idle > 120 ||
@@ -298,6 +309,7 @@ func (c V3TestBrokerConfirm) Ready(
 	}
 	return V3TestBrokerGrant{&testBrokerBinding{
 		store: s, grant: g, target: x.target, channel: ch,
+		previous: previous,
 	}}, nil
 }
 

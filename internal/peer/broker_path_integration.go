@@ -26,10 +26,10 @@ type brokerRouteKey struct {
 	side       role
 }
 
-func (p brokerPairOrigin) route(side role) brokerRouteKey {
+func (p brokerPairOrigin) listenerRoute() brokerRouteKey {
 	return brokerRouteKey{
 		pair: p.before.PairID, generation: p.before.Generation,
-		service: p.service, side: side,
+		service: p.service, side: listener,
 	}
 }
 
@@ -83,7 +83,7 @@ func (p V3TestBrokerPathOrder) ListenerKey() (V3TestBrokerListenerKey, error) {
 	if x == nil || x.side != listener || x.used.Load() {
 		return V3TestBrokerListenerKey{}, ErrAssociation
 	}
-	return V3TestBrokerListenerKey{x.origin.pair.route(listener)}, nil
+	return V3TestBrokerListenerKey{x.origin.pair.listenerRoute()}, nil
 }
 
 // The listener's route book belongs to its socket, never the current
@@ -146,7 +146,7 @@ func (p V3TestBrokerPathOrder) Reserve(
 		d.managed = true
 		d.mu.Unlock()
 		var err error
-		t.slot, err = l.routes.Reserve(t.origin.pair.route(listener), check)
+		t.slot, err = l.routes.Reserve(t.origin.pair.listenerRoute(), check)
 		if err != nil {
 			return zero, err
 		}

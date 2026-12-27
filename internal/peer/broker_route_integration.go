@@ -17,8 +17,8 @@ import (
 )
 
 // A local choice for one verified contact and one selected service
-// direction. This first fixture requires fresh selection on a new
-// channel. It never restores service preferences or initiates work.
+// direction. A fresh channel needs fresh selection or an explicitly
+// rebound choice. An old order is never valid on the new grant.
 type V3TestBrokerRoute struct {
 	routingSecret
 	choice *brokerRouteChoice
@@ -28,10 +28,16 @@ type brokerRouteChoice struct {
 	routingSecret
 	peers     *brokerPeers
 	ownerDone <-chan struct{}
-	disabled  chan struct{}
-	pair      engine.V3TestBrokerPair
-	pin       peerpin.Revision
-	stop      sync.Once
+	*brokerPreference
+	pair engine.V3TestBrokerPair
+	pin  peerpin.Revision
+}
+
+// A change of channel cannot turn registration back on. All successors
+// of one enabled choice observe the same irreversible local decision.
+type brokerPreference struct {
+	disabled chan struct{}
+	stop     sync.Once
 }
 
 // SelectBrokerRoute is an explicit local action. The context bounds
@@ -73,8 +79,9 @@ func (p V3TestBrokerPeers) SelectBrokerRoute(
 		o.routeStop = make(chan struct{})
 	}
 	return V3TestBrokerRoute{choice: &brokerRouteChoice{
-		peers: b, ownerDone: o.routeStop, disabled: make(chan struct{}),
-		pin: pin, pair: pair,
+		peers: b, ownerDone: o.routeStop,
+		brokerPreference: &brokerPreference{disabled: make(chan struct{})},
+		pin:              pin, pair: pair,
 	}}, nil
 }
 
