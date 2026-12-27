@@ -710,18 +710,31 @@ under [RFC008](RFC008_udp-path-layer.md). Reset backoff on success.
 
 ### 11.1 Match validation
 
-Require the expected broker source, authenticated channel, valid operation,
-role, registration instance and fresh match. Validate the observed self
-address against the channel's mapping. Drop invalid peer addresses before
-any admission, kick or dial. Apply the existing IPv4 restrictions.
+On both roles require the expected broker source, authenticated channel,
+valid operation, registration instance, role and fresh match. Require
+`Self` to equal the observed endpoint authenticated during channel setup,
+including its port. That mapping may differ from the local socket
+address. A mapping change requires fresh setup under section 9.
+Drop a rejected match before listener admission, a NAT kick or dialing.
+Apply the same checks to repeated deliveries.
 
-- Require a unicast IPv4 peer with nonzero port. Reject the local mapped
-  endpoint and broker endpoint. Exclude unspecified, link-local,
-  multicast, reserved and broadcast ranges. Permit loopback only in a
-  controlled loopback test.
-- Exclude private and shared carrier ranges for public mappings.
-  Preserve private-network deployments only when the observed mapping
-  and configured broker policy allow the destination.
+- Require a unicast IPv4 peer and nonzero ports. Normalize IPv4-mapped
+  addresses before local comparisons. Reject a `Peer` equal to `Self`
+  or the selected broker endpoint. Compare the full address and port.
+  Peers can share an IP.
+- Exclude destinations in `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`,
+  `224.0.0.0/4` and `240.0.0.0/4`, including `255.255.255.255`. Keep
+  controlled loopback tests separate from production policy.
+- Reject known subnet-directed broadcast destinations using available
+  local network information. Use the actual broadcast subnet prefix.
+  A final octet of 255 alone cannot identify a broadcast.
+- Configure `AllowPrivatePeers` locally per broker. It defaults to
+  `false`. Treat `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and
+  `100.64.0.0/10` as one group. Permit a destination in this group only
+  when the option is enabled and the authenticated observed `Self`
+  address also belongs to the group. The two addresses may be in
+  different ranges within it. A public mapping always prohibits such
+  destinations. A broker response can never change local policy.
 - A match cannot supply a pin, change an endpoint preference or select
   a relay. Never log the RID, peer constraints or matched address pair.
 
@@ -934,7 +947,12 @@ and both clients. Extend the
 7. Exercise transient read errors including 100 in a row, oversized
    datagrams, deadlines during a blocked read, queue overflow and shutdown.
    Verify original sources and payloads through `PacketConn()`.
-8. Check invalid match addresses, shared public IPs, independent expiry,
+8. Test both boundaries of every §11.1 range and both opt-in settings
+   with public, private and shared-carrier mappings. Include cross-range
+   matches, NAT, exact endpoint collisions, known broadcasts outside
+   /24 subnets and unicast addresses ending in .255. A rejected match
+   must cause no admission, kick or dial.
+   Check invalid match addresses, shared public IPs, independent expiry,
    a changed source port, ambiguous associations and eviction between
    HELLO and INIT. Test the wrong identity before the verifier on both
    roles. Confirm that accepted paths outlive admission expiry.
