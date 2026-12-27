@@ -23,6 +23,7 @@ const (
 // each operation under the intended channel. A zero reply sends nothing.
 type v3Reply struct {
 	v3Redacted
+	ticket  *v3Ticket
 	channel *v3Channel
 	result  v3Outcome
 }
@@ -78,6 +79,10 @@ func (r *v3Registry) receive(
 	var live *v3Serial
 	if s != nil && s.notice != nil {
 		if out, handled, err := s.terminal(op); handled {
+			if err == nil && op.kind == v3Ack {
+				r.release(s.notice.pending)
+			}
+			out.sender = r.enqueue(out.sender, now, false)
 			return out, err
 		}
 	} else if s != nil {
@@ -96,8 +101,12 @@ func (r *v3Registry) receive(
 	if err != nil {
 		return v3Replies{}, err
 	}
-	return v3Replies{sender: v3Reply{channel: c, result: result},
-		waiting: other}, nil
+	primary := v3Reply{channel: c, result: result}
+	issued := r.history.last
+	return v3Replies{
+		sender:  r.enqueue(primary, issued, other.channel != nil),
+		waiting: r.enqueue(other, issued, true),
+	}, nil
 }
 
 // Match recovery takes priority over even a cached Registered.

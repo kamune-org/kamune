@@ -14,6 +14,7 @@ type v3RegistryLimits struct {
 	lease                                  v3LeasePolicy
 	channels, entries, perChannel, matches int
 	perIP, perNetwork                      int
+	outbound, channelQueue                 int
 }
 
 func registryCapsV3() v3RegistryLimits {
@@ -22,6 +23,7 @@ func registryCapsV3() v3RegistryLimits {
 		lease:    v3LeasePolicy{interval: time.Minute, invitation: 24 * time.Hour},
 		channels: 4096, entries: 100000, perChannel: 256, matches: 32768,
 		perIP: 256, perNetwork: 2048,
+		outbound: 8192, channelQueue: 64,
 	}
 }
 
@@ -31,24 +33,25 @@ func registryCapsV3() v3RegistryLimits {
 // here. Only the private test driver attaches verified channels.
 type v3Registry struct {
 	v3Redacted
-	clock             clock.Clock
-	history           *v3History
-	byID              map[v3ID]*v3Account
-	waiting           map[v3RID]*v3Slot
-	refs              map[v3Ref]bool
-	instances         map[v3Instance]bool
-	matches           map[v3Match]int
-	ips               map[netip.Addr]int
-	networks          map[netip.Prefix]int
-	channels, entries list.List
-	limits            v3RegistryLimits
-	mu                sync.Mutex
+	clock                       clock.Clock
+	history                     *v3History
+	byID                        map[v3ID]*v3Account
+	waiting                     map[v3RID]*v3Slot
+	refs                        map[v3Ref]bool
+	instances                   map[v3Instance]bool
+	matches                     map[v3Match]int
+	ips                         map[netip.Addr]int
+	networks                    map[netip.Prefix]int
+	channels, entries, outbound list.List
+	limits                      v3RegistryLimits
+	mu                          sync.Mutex
 }
 
 type v3Account struct {
 	v3Redacted
 	journal *v3Journal
 	slots   map[uint64]*v3Slot
+	pending map[*v3Ticket]*v3Dispatch
 	watch   *list.Element
 	addr    netip.AddrPort
 	network netip.Prefix
@@ -69,8 +72,9 @@ type v3Slot struct {
 
 type v3Notice struct {
 	v3Redacted
-	result v3Outcome
-	acked  bool
+	pending *v3Dispatch
+	result  v3Outcome
+	acked   bool
 }
 
 func newRegistryV3(
@@ -78,7 +82,7 @@ func newRegistryV3(
 ) (*v3Registry, error) {
 	if c == nil || !l.lease.valid() ||
 		min(l.channels, l.entries, l.perChannel, l.matches,
-			l.perIP, l.perNetwork) <= 0 {
+			l.perIP, l.perNetwork, l.outbound, l.channelQueue) <= 0 {
 		return nil, errV3Limit
 	}
 	h, err := newHistoryV3(l.history)
@@ -122,6 +126,7 @@ func (r *v3Registry) attach(c *v3Channel) error {
 	}
 	a := &v3Account{
 		journal: j, slots: make(map[uint64]*v3Slot), addr: addr,
+		pending: make(map[*v3Ticket]*v3Dispatch),
 		network: netip.PrefixFrom(addr.Addr(), 24).Masked(),
 	}
 	a.watch = r.channels.PushBack(a)
@@ -156,6 +161,9 @@ func (r *v3Registry) detach(c *v3Channel) {
 }
 
 func (r *v3Registry) drop(a *v3Account) {
+	for _, p := range a.pending {
+		r.release(p)
+	}
 	delete(r.byID, a.journal.channel.id)
 	r.channels.Remove(a.watch)
 	a.journal.retire()
@@ -213,6 +221,7 @@ func (r *v3Registry) remove(s *v3Slot) {
 		r.stopWaiting(s)
 		delete(r.instances, s.grant.instance)
 	} else {
+		r.release(s.notice.pending)
 		body := s.notice.result.body
 		if releaseV3(r.matches, body.match) {
 			delete(r.instances, body.instance)
@@ -244,6 +253,7 @@ func (r *v3Registry) sweep() error {
 	if err := r.history.sweep(now); err != nil {
 		return err
 	}
+	r.expireReplies(now)
 	for range min(r.channels.Len(), v3SweepBatch) {
 		first := r.channels.Front()
 		a := first.Value.(*v3Account)

@@ -148,6 +148,10 @@ func (r v3Records) seal(route v3Route, body []byte) ([]byte, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.sealLocked(route, body)
+}
+
+func (c *v3Channel) sealLocked(route v3Route, body []byte) ([]byte, error) {
 	if err := c.check(false); err != nil {
 		return nil, err
 	}

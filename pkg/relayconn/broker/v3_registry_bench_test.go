@@ -46,6 +46,8 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 					reg.operation = reg.create
 					binary.BigEndian.PutUint64(reg.rid.value[:8], uint64(rid))
 					reply := peers[idx].submit(b, reg)
+					r.discard(reply.sender)
+					r.discard(reply.waiting)
 					if reply.sender.result.body.kind == v3Refused {
 						b.Fatal("unexpected capacity refusal")
 					}
