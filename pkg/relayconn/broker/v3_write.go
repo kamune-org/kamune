@@ -107,13 +107,6 @@ func (p v3PacketConn) WriteTo(raw []byte, to net.Addr) (int, error) {
 func (e *v3Endpoint) writeBroker(
 	ctx context.Context, until time.Time, raw []byte,
 ) error {
-	capAt := time.Now().Add(time.Second)
-	if until.IsZero() || until.After(capAt) {
-		until = capAt
-	}
-	if dl, ok := ctx.Deadline(); ok && dl.Before(until) {
-		until = dl
-	}
 	p, err := parseV3(raw)
 	if err != nil {
 		return err
@@ -123,10 +116,69 @@ func (e *v3Endpoint) writeBroker(
 	default:
 		return errV3Flight
 	}
-	if err := e.acquire(ctx, false, until); err != nil {
+	w, err := e.reserveBroker(ctx, until)
+	if err != nil {
 		return err
 	}
-	defer e.release()
+	defer w.release()
+	return w.send(raw)
+}
+
+// Reserve one exclusive writer before choosing an operation. No
+// channel lock is held while waiting. Always release after send or
+// cancellation, including when a recheck suppresses the packet.
+type v3BrokerWriter struct {
+	ctx          context.Context
+	endpoint     *v3Endpoint
+	until        time.Time
+	sealed, sent bool
+}
+
+func (e *v3Endpoint) reserveBroker(
+	ctx context.Context, until time.Time,
+) (*v3BrokerWriter, error) {
+	capAt := time.Now().Add(time.Second)
+	if until.IsZero() || until.After(capAt) {
+		until = capAt
+	}
+	if dl, ok := ctx.Deadline(); ok && dl.Before(until) {
+		until = dl
+	}
+	if err := e.acquire(ctx, false, until); err != nil {
+		return nil, err
+	}
+	return &v3BrokerWriter{ctx: ctx, endpoint: e, until: until}, nil
+}
+
+func (w *v3BrokerWriter) release() {
+	w.endpoint.release()
+	w.endpoint = nil
+}
+
+func (w *v3BrokerWriter) check(at time.Time) error {
+	if w.endpoint == nil {
+		return errV3Closed
+	}
+	select {
+	case <-w.endpoint.stop:
+		return net.ErrClosed
+	default:
+	}
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
+	if !at.Before(w.until) {
+		return os.ErrDeadlineExceeded
+	}
+	return nil
+}
+
+func (w *v3BrokerWriter) send(raw []byte) error {
+	e, ctx := w.endpoint, w.ctx
+	if e == nil || w.sent {
+		return errV3Closed
+	}
+	w.sent = true
 	// Keep exclusive ownership through callback completion, so a late
 	// cancellation cannot expire the next writer. The bounded socket
 	// deadline still applies if cancellation cannot move it forward.
@@ -140,13 +192,10 @@ func (e *v3Endpoint) writeBroker(
 			<-done
 		}
 	}()
-	if err := ctx.Err(); err != nil {
+	if err := w.check(time.Now()); err != nil {
 		return err
 	}
-	if expiredV3(until) {
-		return os.ErrDeadlineExceeded
-	}
-	_, err = e.write(raw, net.UDPAddrFromAddrPort(e.route.remote))
+	_, err := e.write(raw, net.UDPAddrFromAddrPort(e.route.remote))
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

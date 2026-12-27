@@ -74,10 +74,19 @@ func (o *v3ClientOwner) receipt(op v3Operation) *v3Acknowledgment {
 func (o *v3ClientOwner) acknowledge(
 	ticket *v3Acknowledgment,
 ) (v3Handoff, error) {
+	return o.ackWrite(nil, ticket)
+}
+
+func (o *v3ClientOwner) ackWrite(
+	w *v3BrokerWriter, ticket *v3Acknowledgment,
+) (v3Handoff, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := o.check(); err != nil {
+		return v3Handoff{}, err
+	}
+	if err := o.canWrite(w); err != nil {
 		return v3Handoff{}, err
 	}
 	if ticket == nil || o.late[ticket.create] == nil {
@@ -98,7 +107,7 @@ func (o *v3ClientOwner) acknowledge(
 	if !a.accepts(c.id, op) || !a.addresses.permits(a.self, a.peer) {
 		return v3Handoff{}, errV3Association
 	}
-	return o.seal(op, a.register.use, func(at time.Time) error {
+	return o.seal(w, op, a.register.use, func(at time.Time) error {
 		if !at.Before(v.end) {
 			return errV3Expired
 		}
@@ -111,9 +120,15 @@ func (o *v3ClientOwner) acknowledge(
 func (o *v3ClientOwner) receive(
 	route v3Route, wire []byte,
 ) (v3Event, error) {
+	o.c.mu.Lock()
+	defer o.c.mu.Unlock()
+	return o.receiveLocked(route, wire)
+}
+
+func (o *v3ClientOwner) receiveLocked(
+	route v3Route, wire []byte,
+) (v3Event, error) {
 	c := o.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := o.check(); err != nil {
 		return v3Event{}, err
 	}

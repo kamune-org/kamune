@@ -143,6 +143,7 @@ type pinnedV3 struct {
 	life           context.Context
 	stop           context.CancelFunc
 	done           chan struct{}
+	publishing     chan struct{} // guarded by owner.c.mu
 	reader, writer sync.Mutex
 }
 
@@ -245,6 +246,28 @@ func (o *pinnedV3) read(ctx context.Context) (v3Event, error) {
 		}
 		route := e.route
 		route.remote = packet.from
-		return o.owner.receive(route, packet.data)
+		return o.accept(wait, route, packet.data)
 	}
+}
+
+// A reply may arrive before WriteTo returns. Serialize checking the
+// publication barrier and consuming a record under the same lock as
+// creating its handle. Wait without holding the channel lock.
+func (p *pinnedV3) accept(ctx context.Context, route v3Route, wire []byte) (v3Event, error) {
+	c := p.owner.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for p.publishing != nil {
+		ready := p.publishing
+		c.mu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+		}
+		c.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			return v3Event{}, err
+		}
+	}
+	return p.owner.receiveLocked(route, wire)
 }

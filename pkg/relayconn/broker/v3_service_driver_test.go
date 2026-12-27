@@ -35,9 +35,15 @@ func serveV3(t testing.TB, pc net.PacketConn) *serviceDriverV3 {
 
 func serveAsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner) *serviceDriverV3 {
 	t.Helper()
+	return serveLimitsV3(t, pc, signer, capsV3())
+}
+
+func serveLimitsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner, limits v3Limits) *serviceDriverV3 {
+	t.Helper()
 	s, err := newSetupServiceV3(clock.Real(), addressOfV3(t, pc),
 		socketGenerationV3.Add(1), signer, setupCapsV3())
 	require.New(t).NoError(err)
+	s.limits = limits
 	d := &serviceDriverV3{v3SetupService: s, pc: pc}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	out := make(chan v3Reply, v3SweepBatch)

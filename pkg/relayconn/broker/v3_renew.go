@@ -10,10 +10,19 @@ import (
 // Rotation after every visit keeps new work behind existing owners.
 // A zero wake time means to continue immediately after this handoff.
 func (o *v3ClientOwner) step() (v3Handoff, time.Time, error) {
+	return o.stepWrite(nil)
+}
+
+func (o *v3ClientOwner) stepWrite(
+	w *v3BrokerWriter,
+) (v3Handoff, time.Time, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := o.check(); err != nil {
+		return v3Handoff{}, time.Time{}, err
+	}
+	if err := o.canWrite(w); err != nil {
 		return v3Handoff{}, time.Time{}, err
 	}
 	now := c.clock.Now()
@@ -48,11 +57,15 @@ func (o *v3ClientOwner) step() (v3Handoff, time.Time, error) {
 			earlier(m.retryAt)
 			continue
 		}
-		packet, err := o.seal(op, r.assoc.register.use,
+		packet, err := o.seal(w, op, r.assoc.register.use,
 			func(at time.Time) error {
 				return m.sent(at, op, o.loss)
 			})
 		if err != nil && c.keys != nil {
+			if w != nil && w.check(c.clock.Now()) != nil {
+				// A writer timeout did not change the pending operation.
+				return v3Handoff{}, time.Time{}, err
+			}
 			// The lease can expire during sealing. Its original
 			// match window survives if no local cancellation won.
 			if !errors.Is(err, errV3Lease) || m.closing || r.wait.IsZero() {

@@ -210,11 +210,17 @@ func (o *v3ClientOwner) close() {
 // A suppressed handoff cannot buy idle time or refund the sequence.
 // A new client request requires capacity to await its outcome.
 func (o *v3ClientOwner) seal(
-	op v3Operation, use byte, commit func(time.Time) error,
+	w *v3BrokerWriter, op v3Operation, use byte, commit func(time.Time) error,
 ) (v3Handoff, error) {
+	if err := o.canWrite(w); err != nil {
+		return v3Handoff{}, err
+	}
 	body, err := op.encode(v3C2S, use)
 	if err != nil {
 		return v3Handoff{}, err
+	}
+	if w != nil {
+		w.sealed = true
 	}
 	c := o.c
 	active := c.active
@@ -228,6 +234,9 @@ func (o *v3ClientOwner) seal(
 	} else {
 		var at time.Time
 		at, err = o.authorize(c.active, active)
+		if err == nil && w != nil {
+			err = w.check(at)
+		}
 		if err == nil {
 			err = commit(at)
 			c.active = at
@@ -241,13 +250,38 @@ func (o *v3ClientOwner) seal(
 	return v3Handoff{route: o.route, wire: wire}, nil
 }
 
+// Static fixtures alone can seal into an abstract handoff. A pinned
+// channel needs the writer for its exact endpoint at every transition.
+func (o *v3ClientOwner) canWrite(w *v3BrokerWriter) error {
+	if w == nil {
+		if o.c.binding.authority != nil {
+			return errV3Flight
+		}
+		return nil
+	}
+	if w.endpoint == nil || w.sealed || w.sent || w.endpoint.route != o.route ||
+		o.c.binding.authority == nil {
+		return errV3Flight
+	}
+	return w.check(o.c.clock.Now())
+}
+
 func (o *v3ClientOwner) begin(
 	req v3Intent,
+) (*v3Handle, v3Handoff, error) {
+	return o.beginWrite(nil, req)
+}
+
+func (o *v3ClientOwner) beginWrite(
+	w *v3BrokerWriter, req v3Intent,
 ) (*v3Handle, v3Handoff, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := o.check(); err != nil {
+		return nil, v3Handoff{}, err
+	}
+	if err := o.canWrite(w); err != nil {
 		return nil, v3Handoff{}, err
 	}
 	op := req.register
@@ -276,7 +310,7 @@ func (o *v3ClientOwner) begin(
 	if err != nil {
 		return nil, v3Handoff{}, err
 	}
-	packet, err := o.seal(op, op.use, func(at time.Time) error {
+	packet, err := o.seal(w, op, op.use, func(at time.Time) error {
 		r.sent, r.wait = at, at.Add(v3MatchWait)
 		return r.check(at)
 	})
