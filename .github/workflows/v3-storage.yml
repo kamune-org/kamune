@@ -56,7 +56,7 @@ jobs:
       - name: Check broker trust against both backends
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3Broker' ./internal/engine
+          -run '^TestV3(Broker|Pinned)' ./internal/engine ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
       - name: Check live UDP chat and verifier capacity
