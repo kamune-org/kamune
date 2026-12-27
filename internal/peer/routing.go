@@ -36,7 +36,10 @@ func (routingSecret) LogValue() slog.Value {
 	return slog.StringValue("[redacted]")
 }
 
-const tokenSize = 32
+const (
+	tokenSize  = 32
+	poolTokens = 3
+)
 
 type credential struct {
 	routingSecret
@@ -171,7 +174,7 @@ func (r *pairRoutes) knock() (knockKey, error) {
 }
 
 func (p *relayPool) token(s relayService, index byte) (relayToken, error) {
-	if index > 2 {
+	if index >= poolTokens {
 		return relayToken{}, ErrRouting
 	}
 	id, err := s.deployment.RelayServiceID()
