@@ -22,8 +22,16 @@ import (
 // chat, pairing authorizations and two mutual confirmations.
 func registrationClockV3(t testing.TB, early chan error) (pairFixtureV3, *registrationSideV3, *registrationSideV3) {
 	t.Helper()
-	a := require.New(t)
 	f := pairingFixtureV3(t, true)
+	l, d := fixtureRegistrationV3(t, f, f.dial, f.listen, false, early)
+	return f, l, d
+}
+
+// Synthetic pairing inputs for clock and trust tests. Keep each
+// endpoint's independently pinned contact as the selection constraint.
+func fixtureRegistrationV3(t testing.TB, f pairFixtureV3, listenerPin, dialerPin chatLocalV3, disagree bool, early chan error) (*registrationSideV3, *registrationSideV3) {
+	t.Helper()
+	a := require.New(t)
 	var generation peerstate.Generation
 	var root peerstate.Root
 	_, err := rand.Read(generation[:])
@@ -31,7 +39,11 @@ func registrationClockV3(t testing.TB, early chan error) (pairFixtureV3, *regist
 	_, err = rand.Read(root[:])
 	a.NoError(err)
 	defer clear(root[:])
-	for _, s := range []struct{ local, other chatLocalV3 }{{f.listen, f.dial}, {f.dial, f.listen}} {
+	for i, s := range []struct{ local, other chatLocalV3 }{{f.listen, listenerPin}, {f.dial, dialerPin}} {
+		if i == 1 && disagree {
+			_, err = rand.Read(generation[:])
+			a.NoError(err)
+		}
 		owner := s.local.store
 		pin, err := owner.Pins.Snapshot(t.Context())
 		a.NoError(err)
@@ -57,8 +69,8 @@ func registrationClockV3(t testing.TB, early chan error) (pairFixtureV3, *regist
 		o.renewal, o.loss = 0, 0
 		o.c.mu.Unlock()
 	}
-	return f, &registrationSideV3{pinnedV3: f.l.pinnedV3, route: f.l.routeFor(t, f.listen, f.dial)},
-		&registrationSideV3{pinnedV3: d, route: d.routeFor(t, f.dial, f.listen)}
+	return &registrationSideV3{pinnedV3: f.l.pinnedV3, route: f.l.routeFor(t, f.listen, listenerPin)},
+		&registrationSideV3{pinnedV3: d, route: d.routeFor(t, f.dial, dialerPin)}
 }
 
 func registrationCtxV3(t testing.TB) context.Context {
