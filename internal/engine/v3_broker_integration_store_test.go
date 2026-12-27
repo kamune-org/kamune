@@ -4,8 +4,12 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
 func TestV3BrokerSealedSocketLoss(t *testing.T) {
@@ -50,4 +54,45 @@ func TestV3BrokerSealedSocketLoss(t *testing.T) {
 		}
 		a.NoError(reopened.Close())
 	}
+}
+
+func TestV3BrokerSameIdentityAfterReopen(t *testing.T) {
+	a := require.New(t)
+	s, path, pass := testV3Writer(t)
+	old, err := v3TestOwner(s, nil)
+	a.NoError(err)
+	id := old.Key.Identity()
+	before, err := old.Pins.Snapshot(t.Context())
+	a.NoError(err)
+	a.NoError(old.Ledger.Claim(old.Key, before.Scope))
+	l := activeBrokerTestV3(t, old.Brokers, 1, 1)
+	expiry := uint64(time.Now().Unix() + 600)
+	order, err := old.Brokers.IssueFor(l.owner, l.channel, l.service, expiry)
+	a.NoError(err)
+	defer order.Close()
+	a.NoError(old.Close())
+	fresh, err := V3TestReopen(path, pass)
+	a.NoError(err)
+	defer fresh.Close()
+	a.Equal(id, fresh.Key.Identity())
+	a.NoError(fresh.CheckBrokerOwner())
+	a.Error(old.CheckBrokerOwner())
+	invalid := fresh
+	invalid.Key = old.Key
+	a.Error(invalid.CheckBrokerOwner())
+	invalid = fresh
+	invalid.Pins = old.Pins
+	a.Error(invalid.CheckBrokerOwner())
+	after, err := fresh.Pins.Snapshot(t.Context())
+	a.NoError(err)
+	a.NoError(fresh.Ledger.Claim(fresh.Key, after.Scope))
+	inspect := func(*peerstate.Ledger) error { return nil }
+	a.ErrorIs(fresh.Ledger.InspectContact(before, inspect), peerpin.ErrChanged)
+	a.NoError(fresh.Ledger.InspectContact(after, inspect))
+	_, err = fresh.Brokers.IssueFor(l.owner, l.channel, l.service, expiry)
+	a.ErrorIs(err, ErrV3Grant)
+	next := activeBrokerTestV3(t, fresh.Brokers, 1, 2)
+	_, err = next.owner.Use(next.channel, next.service, order)
+	a.ErrorIs(err, ErrV3Grant)
+	a.NoError(next.check())
 }

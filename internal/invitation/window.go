@@ -2,6 +2,19 @@ package invitation
 
 import "time"
 
+// Attempt identifies one local use of an invitation, including when
+// two independent imports carry identical bytes. Compare with ==.
+// It has no token, clock, owner or wire representation. A nonzero-sized
+// allocation keeps distinct live attempts distinct across copies.
+type Attempt struct {
+	secret
+	mark *byte
+}
+
+func newAttempt() Attempt {
+	return Attempt{mark: new(byte)}
+}
+
 // Window shares one invitation deadline across a serialized owner's
 // operations. Copies never fork its elapsed budget or acceptance.
 // The zero value has no invitation. No token or authority is carried.

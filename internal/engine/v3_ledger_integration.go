@@ -42,6 +42,24 @@ func (p V3TestLedger) Claim(k peercred.Key, scope *peerpin.Scope) error {
 func (p V3TestLedger) Read(
 	pin *peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
+	return p.read(pin, false, inspect)
+}
+
+// InspectContact checks the original snapshot including absence before
+// first enrollment. An empty slot is never authorization for a session,
+// a mutation or an ordinary pinned Read.
+func (p V3TestLedger) InspectContact(
+	pin peerpin.Revision, inspect func(*peerstate.Ledger) error,
+) error {
+	if pin.Contact != (peerpin.Contact{1}) {
+		return peerpin.ErrChanged
+	}
+	return p.read(&pin, true, inspect)
+}
+
+func (p V3TestLedger) read(
+	pin *peerpin.Revision, allowEmpty bool, inspect func(*peerstate.Ledger) error,
+) error {
 	if !testing.Testing() || p.testLedgerOwner == nil {
 		return ErrV3TestOnly
 	}
@@ -61,7 +79,12 @@ func (p V3TestLedger) Read(
 			return err
 		}
 	}
-	if pin != nil && !s.matches(table, *pin) {
+	if allowEmpty && pin != nil && pin.Number == 0 {
+		_, exists := table.find(pin.Contact)
+		if exists || pin.Scope != s.scope || !pin.ValidFor(s.key) {
+			return peerpin.ErrChanged
+		}
+	} else if pin != nil && !s.matches(table, *pin) {
 		return peerpin.ErrChanged
 	}
 	if err := s.checkLedger(table, s.ledger); err != nil {

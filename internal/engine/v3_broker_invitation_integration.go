@@ -48,6 +48,16 @@ type testBrokerOrder struct {
 	used     atomic.Bool
 }
 
+// Attempt identifies the exact registration before the broker sees it.
+// The digest is an independent constraint on dial orders only. These
+// immutable fields neither retain the bearer nor permit another use.
+func (o V3TestBrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
+	if o.order == nil {
+		return invitation.Attempt{}, [32]byte{}
+	}
+	return o.order.link.Attempt(), o.order.inviter
+}
+
 // Close outside the protocol locks, including on failed setup. Once
 // consumed, disposal belongs exclusively to the receiving owner.
 func (o V3TestBrokerOrder) Close() {
@@ -141,6 +151,20 @@ func (x V3TestBrokerSetup) checkImport(inviter [32]byte) error {
 		return ErrV3ServiceTrust
 	}
 	return s.serviceCheck(p.ctx)
+}
+
+// IssueFor ties a local listener order to the same open owner that
+// will verify the peer. A matching deployment or signer alone cannot
+// transfer authority between stores. Issue repeats the live checks.
+func (b V3TestBrokers) IssueFor(
+	a V3TestBrokerAuthority, ch V3TestBrokerChannel,
+	id [32]byte, expiry uint64,
+) (V3TestBrokerOrder, error) {
+	if !testing.Testing() || b.store == nil || a.active == nil ||
+		a.active.gate != &b.store.trust.gate {
+		return V3TestBrokerOrder{}, ErrV3Grant
+	}
+	return a.Issue(ch, id, expiry)
 }
 
 // Issue only on explicit request. The channel owner checks idle and

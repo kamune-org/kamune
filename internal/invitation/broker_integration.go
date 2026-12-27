@@ -16,8 +16,12 @@ import (
 // transfer to a serialized registration. No token crosses this API.
 type V3TestBrokerLink struct {
 	secret
-	state *brokerLink
+	state   *brokerLink
+	attempt Attempt
 }
+
+// Attempt is immutable and survives erasure of the bearer.
+func (b V3TestBrokerLink) Attempt() Attempt { return b.attempt }
 
 type brokerLink struct {
 	clock Window
@@ -39,6 +43,7 @@ type V3TestBrokerTarget struct {
 type V3TestBrokerRegistration struct {
 	secret
 	Clock           Window
+	Attempt         Attempt
 	Created, Expiry uint64
 	RID             [32]byte
 	Instance        [16]byte
@@ -68,7 +73,7 @@ func V3TestIssueBroker(
 		return zero, err
 	}
 	defer clear(ticket.raw[:])
-	return V3TestBrokerLink{state: &brokerLink{
+	return V3TestBrokerLink{attempt: newAttempt(), state: &brokerLink{
 		payload: payload{
 			endpoint: endpoint, window: l, ticket: ticket, inviter: inviter,
 		},
@@ -92,7 +97,7 @@ func V3TestParseBroker(text string, now time.Time) (V3TestBrokerLink, error) {
 		return zero, ErrLink
 	}
 	s := &brokerLink{payload: p, clock: Window{d: d}}
-	return V3TestBrokerLink{state: s}, nil
+	return V3TestBrokerLink{attempt: newAttempt(), state: s}, nil
 }
 
 // Destination does not disclose a routing credential or grant trust.
@@ -122,7 +127,7 @@ func (b V3TestBrokerLink) Register(
 ) (V3TestBrokerRegistration, error) {
 	var zero V3TestBrokerRegistration
 	s := b.state
-	if s == nil || s.used {
+	if s == nil || s.used || b.attempt == (Attempt{}) {
 		return zero, ErrLink
 	}
 	s.used = true
@@ -153,7 +158,7 @@ func (b V3TestBrokerLink) Register(
 	defer clear(rid[:])
 	keep = listen
 	return V3TestBrokerRegistration{
-		RID: rid, Instance: s.instance, Clock: s.clock,
+		Attempt: b.attempt, RID: rid, Instance: s.instance, Clock: s.clock,
 		Created: s.window.created, Expiry: s.window.expiry,
 	}, nil
 }

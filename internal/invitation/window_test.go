@@ -72,3 +72,16 @@ func TestWindowInvalidClock(t *testing.T) {
 	_, err = w.Until(at.Add(1))
 	a.ErrorIs(err, ErrClock)
 }
+
+func TestAttemptIsLocalToOneUse(t *testing.T) {
+	a := require.New(t)
+	first, second := newAttempt(), newAttempt()
+	waiting := map[Attempt]int{first: 1, second: 2}
+	alias := first
+	delete(waiting, alias)
+	a.Len(waiting, 1)
+	a.Equal(2, waiting[second])
+	a.Zero(waiting[Attempt{}])
+	a.True(first != (Attempt{}))
+	a.Equal("[redacted]", fmt.Sprintf("%#v", alias))
+}

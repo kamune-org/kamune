@@ -23,6 +23,28 @@ type V3TestOwner struct {
 	Key peercred.Key
 }
 
+// CheckBrokerOwner rejects mixed ports before claiming a ledger or
+// spending an order. In particular do not invoke a supplied pin adapter
+// to establish that it belongs to the intended store.
+func (o V3TestOwner) CheckBrokerOwner() error {
+	s := o.Brokers.store
+	closer, ok := o.Closer.(*v3Store)
+	if !testing.Testing() || s == nil || !ok || closer != s {
+		return ErrV3TestOnly
+	}
+	p, ok := o.Pins.(v3Contact)
+	if !ok || p.ref != (peerpin.Contact{1}) || p.store != s.v3Context ||
+		o.Ledger.testLedgerOwner == nil || o.Ledger.store != s.v3Context {
+		return peerpin.ErrChanged
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !s.key.SameActive(o.Key) {
+		return ErrV3Closed
+	}
+	return nil
+}
+
 func V3TestCreate(path string, pass []byte) error {
 	if !testing.Testing() {
 		return ErrV3TestOnly
