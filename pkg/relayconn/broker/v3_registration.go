@@ -168,6 +168,10 @@ func (r *v3Registration) check(now time.Time) error {
 	return nil
 }
 
+func (r *v3Registration) paired() bool {
+	return r.report != nil && r.report.self.pair != nil
+}
+
 // A lost response permits only the pending request in a fresh record.
 // Never use a retransmission as a new lease or renewal origin.
 func (r *v3Registration) retry(now time.Time) (v3Operation, error) {
@@ -259,6 +263,11 @@ func (r *v3Registration) registered(
 	// a longer lease cannot revive it or move the delivery window.
 	origin := r.sent
 	r.sent = time.Time{}
+	if r.paired() {
+		// Acknowledgment ends Register retries. Refresh and withdrawal
+		// use only the registration reference.
+		r.assoc.register.rid, r.assoc.current.rid = v3RID{}, v3RID{}
+	}
 	duration := time.Duration(o.lease) * time.Second
 	lease := origin.Add(duration)
 	if !now.Before(lease) {

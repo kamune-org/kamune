@@ -66,6 +66,7 @@ type v3HandleState struct {
 // mutable eligibility lookup belongs in the captured constraints.
 type v3LocalMatch struct {
 	v3Redacted
+	pair     *v3RouteGuard
 	delivery v3Delivery
 	until    time.Time
 	route    v3Route
@@ -131,6 +132,7 @@ func (o *v3ClientOwner) retain(t *v3Task, op v3Operation, d v3Delivery) {
 		end = d.discovery
 	}
 	o.results.waiting[h] = v3LocalMatch{
+		pair:     h.pair,
 		delivery: d, response: op, until: end, route: o.route, channel: o.c.id,
 		use: t.change.reg.assoc.register.use,
 	}
@@ -145,6 +147,7 @@ func (o *v3ClientOwner) abandon(h *v3Handle) bool {
 		return false
 	}
 	delete(o.results.waiting, h)
+	h.pair.release()
 	h.notify()
 	return true
 }
@@ -154,7 +157,10 @@ func (o *v3ClientOwner) expireMatches(now time.Time) {
 		return
 	}
 	for h, v := range o.results.waiting {
-		if !now.Before(v.until) {
+		if v.pair != h.pair || h.pair.check(o, now) != nil {
+			h.report.canceled = true
+			o.abandon(h)
+		} else if !now.Before(v.until) {
 			h.report.expired = true
 			o.abandon(h)
 		}
@@ -171,10 +177,10 @@ func (o *v3ClientOwner) status(h *v3Handle) (v3HandleState, error) {
 	if !o.tracks(h) || !h.report.published {
 		return s, errV3Association
 	}
-	if o.check() == nil {
-		now := c.clock.Now()
+	if now, err := o.current(); err == nil {
 		o.expireMatches(now)
-		if t := o.live[h.create]; t != nil && t.handle == h {
+		t := o.live[h.create]
+		if t != nil && t.handle == h && !o.lostRoute(t, now) {
 			if err := t.change.check(now); err != nil {
 				o.finish(t, now, errV3Uncertain, true)
 			} else if !t.change.closing {
@@ -207,14 +213,14 @@ func (o *v3ClientOwner) takeLocked(
 ) (v3LocalMatch, error) {
 	c := o.c
 	var zero v3LocalMatch
-	if !o.tracks(h) || !h.report.published {
+	if !o.tracks(h) || !h.report.published || h.pair != nil {
 		return zero, errV3Association
 	}
 	if err := o.check(); err != nil {
 		return zero, err
 	}
 	v, ok := o.results.waiting[h]
-	if !ok {
+	if !ok || v.pair != nil {
 		return zero, errV3Association
 	}
 	if o.draining || !o.matches(h, v) {

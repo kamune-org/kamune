@@ -75,6 +75,7 @@ type v3Permit struct {
 type v3Intent struct {
 	v3Redacted
 	offer     v3OfferOwner
+	pair      *v3RouteGuard
 	peerOrder invitation.Attempt
 	inviter   v3Inviter
 	permit    *v3Permit
@@ -91,6 +92,7 @@ type v3Intent struct {
 type v3Handle struct {
 	v3Redacted
 	report    *v3Report
+	pair      *v3RouteGuard
 	peerOrder invitation.Attempt
 	done      chan struct{}
 	settled   chan error
@@ -162,19 +164,25 @@ func (o *v3ClientOwner) signal() {
 }
 
 func (o *v3ClientOwner) check() error {
+	_, err := o.current()
+	return err
+}
+
+// Use a single service decision instant for local route and timer checks.
+func (o *v3ClientOwner) current() (time.Time, error) {
 	c := o.c
 	if !c.owned() || c.binding.owner != o {
-		return errV3Closed
+		return time.Time{}, errV3Closed
 	}
 	if c.route != o.route || c.binding.service != o.service {
 		c.retire()
-		return errV3Trust
+		return time.Time{}, errV3Trust
 	}
-	if err := c.check(false); err != nil {
-		return err
+	at, err := c.checkedAt(false)
+	if err != nil {
+		return time.Time{}, err
 	}
-	_, err := o.authorize(c.active, c.active)
-	return err
+	return o.authorize(at, c.active)
 }
 
 // Recheck under the channel lock at the release or delivery decision.
@@ -204,6 +212,7 @@ func (o *v3ClientOwner) retire() {
 	o.stopAdmission()
 	for _, t := range o.live {
 		t.change.reg.stop()
+		t.handle.pair.release()
 		t.settle(errV3Uncertain)
 	}
 	if o.results != nil {
@@ -297,7 +306,8 @@ func (o *v3ClientOwner) beginWrite(
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := o.check(); err != nil {
+	now, err := o.current()
+	if err != nil {
 		return nil, v3Handoff{}, err
 	}
 	if err := o.canWrite(w); err != nil {
@@ -326,11 +336,13 @@ func (o *v3ClientOwner) beginWrite(
 			!req.inviter.consistent()) {
 		return nil, v3Handoff{}, errV3Trust
 	}
-	if o.full() || o.role == v3Dial && o.ids.create > 0 {
+	if err := o.checkOrder(&req, now); err != nil {
+		return nil, v3Handoff{}, err
+	}
+	if req.pair == nil && (o.full() || o.role == v3Dial && o.ids.create > 0) {
 		return nil, v3Handoff{}, errV3Limit
 	}
 	req.permit.original = v3Intent{}
-	var err error
 	op.v3Tuple, err = o.ids.createTuple()
 	if err != nil {
 		return nil, v3Handoff{}, err
@@ -342,15 +354,23 @@ func (o *v3ClientOwner) beginWrite(
 		return nil, v3Handoff{}, err
 	}
 	packet, err := o.seal(w, op, op.use, func(at time.Time) error {
+		if err := req.pair.check(o, at); err != nil {
+			return err
+		}
 		r.sent, r.wait = at, at.Add(v3MatchWait)
 		return r.check(at)
 	})
 	if err != nil {
+		r.stop()
 		return nil, v3Handoff{}, err
 	}
 	h := &v3Handle{
+		pair:      req.pair,
 		peerOrder: req.peerOrder,
 		done:      make(chan struct{}), settled: make(chan error, 1), create: op.create,
+	}
+	if h.pair != nil {
+		h.pair.handle, h.pair.permit = h, nil
 	}
 	if o.results != nil {
 		h.report = &v3Report{
@@ -392,8 +412,12 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 
 // Shutdown also withdraws an unpublished but acknowledged request.
 func (o *v3ClientOwner) cancelTask(t *v3Task) error {
+	return o.cancelTaskAt(t, o.c.clock.Now())
+}
+
+func (o *v3ClientOwner) cancelTaskAt(t *v3Task, now time.Time) error {
 	h := t.handle
-	now := o.c.clock.Now()
+	h.pair.release()
 	t.change.reg.unshare()
 	if h.report != nil {
 		h.report.canceled = true
@@ -417,6 +441,7 @@ func (o *v3ClientOwner) finish(
 	o.active.Remove(t.watch)
 	delete(o.live, h.create)
 	t.settle(cause)
+	o.releaseSettled(h)
 	o.signal()
 	if remember {
 		o.remember(r.assoc, now)

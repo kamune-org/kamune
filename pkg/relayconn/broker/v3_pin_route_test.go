@@ -10,33 +10,6 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Remaining capacity for a reusable Register and a possible immediate
-// Matched. Counters charge plaintext. Either final record retires this
-// owner before handoff or delivery. A fresh response cannot occupy an
-// earlier gap in the receive window. No reservation of wire numbers.
-func (o *v3ClientOwner) routeCapacity() error {
-	if o.full() || o.role == v3Dial && o.ids.create != 0 {
-		return errV3Limit
-	}
-	ids := o.ids
-	if _, err := ids.createTuple(); err != nil {
-		return err
-	}
-	const send, receive = v3Prefix + 34, v3Prefix + 45
-	c := o.c
-	tx, rx, l := c.tx, c.rx, c.limits
-	if !tx.fits(send, l) || tx.count(send, l) ||
-		!rx.fits(receive, l) || rx.count(receive, l) ||
-		c.window.top >= l.records {
-		return errV3Exhausted
-	}
-	window, ok := c.window.admit(c.window.top+1, l.records)
-	if !ok || window.full(l.records) {
-		return errV3Exhausted
-	}
-	return nil
-}
-
 // One local preparation shared with invitation issuance. Retirement
 // joins this job. Never enter peer or store code under the broker lock.
 type pinRoutePrepV3 struct {

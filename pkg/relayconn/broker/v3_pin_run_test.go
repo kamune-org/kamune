@@ -16,6 +16,7 @@ type pinRunV3 struct {
 	v3Redacted
 	p         *pinnedV3
 	turn      chan struct{}
+	watches   chan struct{}
 	last      uint64
 	preferAck bool
 }
@@ -40,7 +41,10 @@ func (p *pinnedV3) automate() error {
 		o.ids.create != 0 || c.tx.records != 0 || c.rx.records != 0 {
 		return errV3Flight
 	}
-	a := &pinRunV3{p: p, turn: make(chan struct{}, 1)}
+	a := &pinRunV3{
+		p: p, turn: make(chan struct{}, 1),
+		watches: make(chan struct{}, v3HandleLimit),
+	}
 	p.run = a
 	o.running = true
 	o.results = newResultsV3()
@@ -156,10 +160,10 @@ func (a *pinRunV3) inspect(writer bool) time.Time {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := o.check(); err != nil {
+	now, err := o.current()
+	if err != nil {
 		return time.Time{}
 	}
-	now := c.clock.Now()
 	o.expire(now)
 	o.expireMatches(now)
 	next := now.Add(time.Second)
@@ -183,6 +187,9 @@ func (a *pinRunV3) inspect(writer bool) time.Time {
 		}
 	}
 	for _, t := range o.live {
+		if o.lostRoute(t, now) {
+			continue
+		}
 		m := t.change
 		if err := m.check(now); err != nil {
 			o.finish(t, now, errV3Uncertain, true)

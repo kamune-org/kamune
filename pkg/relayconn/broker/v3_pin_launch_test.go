@@ -43,10 +43,10 @@ func (p *pinnedV3) launchFor(ctx context.Context, h *v3Handle, side byte, order 
 		}
 	}()
 	if p.run == nil || p.run.p != p || o.role != side || !o.tracks(h) ||
-		!h.report.published || h.peerOrder != order || o.draining {
+		!h.report.published || h.pair != nil || h.peerOrder != order || o.draining {
 		return nil, errV3Association
 	}
-	if _, ok := o.results.waiting[h]; !ok {
+	if v, ok := o.results.waiting[h]; !ok || v.pair != nil {
 		return nil, errV3Association
 	}
 	v, err := o.takeLocked(ctx, h)
@@ -71,7 +71,7 @@ func (a *pinLaunchV3) invitation() (peer.V3TestBrokerMatch, error) {
 	v := a.v
 	m := v.response
 	i := v.delivery.inviter
-	if v.use != v3Once || m.instance == (v3Instance{}) || m.expiry == 0 {
+	if a.h.pair != nil || v.pair != nil || v.use != v3Once || m.instance == (v3Instance{}) || m.expiry == 0 {
 		return peer.V3TestBrokerMatch{}, errV3Association
 	}
 	var role peer.V3TestBrokerRole

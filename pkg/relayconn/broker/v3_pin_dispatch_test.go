@@ -24,7 +24,8 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := o.check(); err != nil {
+	now, err := o.current()
+	if err != nil {
 		return time.Time{}, err
 	}
 	limit := func(at time.Time) {
@@ -34,12 +35,17 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 	}
 	limit(c.start.Add(time.Duration(c.limits.age) * time.Second))
 	limit(c.active.Add(time.Duration(c.limits.idle) * time.Second))
-	now := c.clock.Now()
 	switch {
 	case work.register != nil:
 		r := work.register
 		if r.permit == nil || r.permit.owner != o || r.permit.original != *r {
 			return time.Time{}, errV3Trust
+		}
+		if err := o.checkOrder(r, now); err != nil {
+			return time.Time{}, err
+		}
+		if r.pair != nil {
+			limit(r.pair.watch.Deadline())
 		}
 		limit(r.discovery)
 		if r.register.use == v3Once {
@@ -102,19 +108,22 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 	o := p.owner
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
-	if check := o.check(); err == nil {
+	now, check := o.current()
+	if err == nil {
 		err = check
 	}
 	if err == nil {
 		err = ctx.Err()
 	}
-	now := o.c.clock.Now()
 	if err == nil && !now.Before(until) {
 		err = os.ErrDeadlineExceeded
 	}
 	if h != nil {
 		if err == nil && o.draining {
 			err = errV3Closed
+		}
+		if err == nil {
+			err = h.pair.check(o, now)
 		}
 		t := o.live[h.create]
 		if t == nil || t.handle != h {
@@ -127,14 +136,20 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 				err = t.change.check(now)
 			}
 			if err != nil {
-				o.finish(t, now, errV3Uncertain, true)
+				if h.pair == nil {
+					o.finish(t, now, errV3Uncertain, true)
+				} else if !t.change.closing {
+					_ = o.cancelTaskAt(t, now)
+				}
 			}
 		}
 		if o.tracks(h) {
 			if err == nil {
 				h.report.published = true
+				o.releaseSettled(h)
 			} else {
 				o.abandon(h)
+				h.pair.release()
 			}
 		}
 	}

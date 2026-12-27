@@ -108,18 +108,23 @@ func (r v3Records) close() {
 }
 
 func (c *v3Channel) check(fresh bool) error {
+	_, err := c.checkedAt(fresh)
+	return err
+}
+
+func (c *v3Channel) checkedAt(fresh bool) (time.Time, error) {
 	if c.keys == nil {
-		return errV3Closed
+		return time.Time{}, errV3Closed
 	}
 	now := c.clock.Now()
 	if !c.limits.live(c.start, c.active, now) {
 		c.retire()
-		return errV3Expired
+		return time.Time{}, errV3Expired
 	}
 	if fresh {
 		c.active = now
 	}
-	return nil
+	return now, nil
 }
 
 func (c *v3Channel) material(send bool) (*v3Direction, byte) {

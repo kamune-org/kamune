@@ -208,11 +208,11 @@ func (m *v3Mutation) refused(
 	if a.current.kind == v3Register {
 		// Only the outer owner can start another eligible route.
 		// No refusal proves that a one-time listener is still live.
-		if a.register.use == v3Reuse &&
+		if !r.paired() && a.register.use == v3Reuse &&
 			(transient || reason == v3Busy || reason == v3Unavailable) {
 			d.after = retryDelayV3(0, jitter)
 		}
-	} else if transient && m.denials < v3RefusalRetries {
+	} else if !r.paired() && transient && m.denials < v3RefusalRetries {
 		delay := retryDelayV3(m.denials, jitter)
 		if when := now.Add(delay); when.Before(r.lease) {
 			m.denials++

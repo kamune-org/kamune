@@ -50,6 +50,9 @@ func (o *v3ClientOwner) stepLocked(
 		e := o.active.Front()
 		o.active.MoveToBack(e)
 		t := e.Value.(*v3Task)
+		if o.lostRoute(t, now) {
+			continue
+		}
 		m := t.change
 		r := m.reg
 		op, err := m.due(now, &o.ids)
@@ -64,10 +67,24 @@ func (o *v3ClientOwner) stepLocked(
 			earlier(m.retryAt)
 			continue
 		}
+		if t.handle.pair != nil && c.exchangeCapacity(op.kind) != nil {
+			o.finish(t, now, errV3Uncertain, true)
+			continue
+		}
+		var lost bool
 		packet, err := o.seal(w, op, r.assoc.register.use,
 			func(at time.Time) error {
+				lost = o.lostRoute(t, at)
+				if lost {
+					return context.Canceled
+				}
 				return m.sent(at, op, o.loss)
 			})
+		if lost {
+			// A canceled task was either settled or queued for its
+			// exact withdrawal. Neither may be finished a second time.
+			return v3Handoff{}, time.Time{}, nil
+		}
 		if err != nil && c.keys != nil {
 			if w != nil && w.check(c.clock.Now()) != nil {
 				// A writer timeout did not change the pending operation.

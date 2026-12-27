@@ -173,6 +173,14 @@ func (o *v3ClientOwner) receiveLocked(
 		c.retire()
 		return v3Event{}, errV3Closed
 	}
+	if t != nil && o.lostRoute(t, now) {
+		// Local cancellation may already have removed a request in
+		// flight. Only an authenticated match still earns an ACK.
+		if err != nil || op.kind != v3Matched {
+			return v3Event{}, err
+		}
+		t = o.live[tuple.create]
+	}
 	if err != nil {
 		// An unsupported code has a specified terminal action. Keep
 		// the codec strict and require the complete pending tuple.
@@ -214,7 +222,9 @@ func (o *v3ClientOwner) deliver(
 		if err == nil {
 			d.inviter = t.inviter
 			o.retain(t, op, d)
-			event.handle, event.response, event.delivery = t.handle, op, d
+			if t.handle.pair == nil {
+				event.handle, event.response, event.delivery = t.handle, op, d
+			}
 		} else if errors.Is(err, errV3Expired) ||
 			errors.Is(err, invitation.ErrExpired) {
 			cause = errV3Uncertain
@@ -256,6 +266,9 @@ func (o *v3ClientOwner) resolve(
 	} else {
 		t.handle.notify()
 		o.signal()
+	}
+	if t.handle.pair != nil {
+		return v3Event{}, nil
 	}
 	return v3Event{handle: t.handle, response: op, decision: d}, nil
 }
