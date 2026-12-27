@@ -17,6 +17,8 @@ type V3TestBrokerAuthority struct{ active *testBrokerAuthority }
 
 type testBrokerAuthority struct {
 	gate          *sync.RWMutex
+	setup         *v3Ticket
+	target        v3ServiceTarget
 	lost, revoked <-chan struct{}
 	signer        peercred.Key
 	channel       V3TestBrokerChannel
@@ -45,6 +47,7 @@ func (g V3TestBrokerGrant) Activate(
 	b.activated = true
 	return V3TestBrokerAuthority{&testBrokerAuthority{
 		gate: &s.trust.gate, lost: live.permit.pathDone,
+		setup: live.permit.setup, target: b.target,
 		revoked: b.grant.done, signer: s.key, channel: ch, id: id,
 	}}, id, nil
 }
