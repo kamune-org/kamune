@@ -120,11 +120,12 @@ type v3ServicePlan struct {
 }
 
 type v3Pending struct {
-	permit v3Permit
-	root   context.Context
-	ctx    context.Context
-	cancel context.CancelFunc
-	stop   func() bool
+	pathDone <-chan struct{}
+	permit   v3Permit
+	root     context.Context
+	ctx      context.Context
+	cancel   context.CancelFunc
+	stop     func() bool
 	v3ServicePlan
 	phase v3Phase
 }
@@ -276,6 +277,17 @@ func (s *v3Store) startService(
 	return s.issue(ctx, p, v3Handshake, at)
 }
 
+// Unbound attempts and prompts have no attached transport. An
+// endpoint owner can irrevocably signal loss without the store lock.
+func servicePathLost(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Retire only the affected attempt on a failed recheck. A store close
 // or an unusable signing scope invalidates all generations.
 func (s *v3Context) recheckRequest(p *v3Pending) error {
@@ -291,6 +303,9 @@ func (s *v3Context) recheckRequest(p *v3Pending) error {
 		if err != nil {
 			return err
 		}
+	}
+	if servicePathLost(p.pathDone) {
+		return ErrV3Request
 	}
 	return s.serviceCheck(p.ctx)
 }

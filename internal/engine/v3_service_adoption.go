@@ -73,13 +73,17 @@ func (h *v3Handoff) cutoff(
 // Keep both elapsed and wall limits through the storage decision.
 // A deadline timer alone can miss a UTC jump during a blocked write.
 type v3Decision struct {
-	winner *v3Ticket
-	end    time.Time
-	last   time.Time
-	expiry uint64
+	pathDone <-chan struct{}
+	winner   *v3Ticket
+	end      time.Time
+	last     time.Time
+	expiry   uint64
 }
 
 func (d *v3Decision) check(now time.Time) error {
+	if servicePathLost(d.pathDone) {
+		return ErrV3Request
+	}
 	if !d.end.IsZero() && !now.Before(d.end) {
 		return context.DeadlineExceeded
 	}
@@ -166,7 +170,7 @@ func (s *v3Context) adoptService(
 		return nil, err
 	}
 	d := &v3Decision{
-		winner: t, end: end, last: handoff.registered.at,
+		winner: t, pathDone: p.pathDone, end: end, last: handoff.registered.at,
 		expiry: handoff.registered.offer.Expiry,
 	}
 	if !p.want.matches(p.want.pin) {
@@ -214,7 +218,8 @@ func (s *v3Context) checkGrant(
 	}
 	v, err := s.services.Snapshot(target.ref, target.address.Key())
 	if err != nil || active.current.Snapshot != v ||
-		active.current.scope != s.scope || !v.Associated() {
+		active.current.scope != s.scope || !v.Associated() ||
+		servicePathLost(active.permit.pathDone) {
 		s.retireGrant(g)
 		return ErrV3Grant
 	}

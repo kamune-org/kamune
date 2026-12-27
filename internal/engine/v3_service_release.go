@@ -26,9 +26,10 @@ func (s *v3Context) hasGrantSlot() bool {
 // A permit belongs to one proven leg. Retain its original handoff
 // time across retries. A permit cannot publish a channel or a RID.
 type v3Permit struct {
-	setup *v3Ticket
-	mark  *v3Release
-	at    time.Time
+	pathDone <-chan struct{}
+	setup    *v3Ticket
+	mark     *v3Release
+	at       time.Time
 }
 
 type v3Release struct{ _ byte }
@@ -60,7 +61,9 @@ func (s *v3Context) releaseService(
 		return nil, ErrV3RequestLimit
 	}
 	p.phase = v3Released
-	p.permit = v3Permit{setup: t, mark: new(v3Release), at: time.Now()}
+	p.permit = v3Permit{
+		setup: t, mark: new(v3Release), at: time.Now(), pathDone: p.pathDone,
+	}
 	if err := s.serviceCheck(p.ctx); err != nil {
 		s.retireRequest(t)
 		return nil, err

@@ -1,0 +1,341 @@
+//go:build kamune_v3_integration
+
+package engine
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kamune-org/kamune/internal/serviceaddr"
+	"github.com/kamune-org/kamune/internal/servicepin"
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+// Only the tagged broker test driver may supply verified wire events.
+// No test credential, address or public identifier is a proof.
+type V3TestBrokers struct{ store *v3Store }
+
+type V3TestBrokerRole byte
+
+const (
+	V3TestListen V3TestBrokerRole = iota + 1
+	V3TestDial
+)
+
+type V3TestBrokerTarget struct {
+	Address      serviceaddr.Address
+	Installation servicepin.Installation
+	Role         V3TestBrokerRole
+	Automatic    bool
+}
+
+func (t V3TestBrokerTarget) target() (v3ServiceTarget, error) {
+	k := t.Address.Key()
+	remote, err := netip.ParseAddrPort(strings.TrimPrefix(k.String(), "udp://"))
+	if err != nil || !remote.Addr().Is4() || k.Transport() != serviceaddr.UDP {
+		return v3ServiceTarget{}, ErrV3ServiceTrust
+	}
+	var op v3Operation
+	switch t.Role {
+	case V3TestListen:
+		op = v3Listen
+	case V3TestDial:
+		op = v3Dial
+	default:
+		return v3ServiceTarget{}, ErrV3ServiceTrust
+	}
+	return v3ServiceTarget{
+		address: t.Address, ref: t.Installation, role: serviceaddr.Broker,
+		operation: op, automatic: t.Automatic,
+	}, nil
+}
+
+type V3TestBrokerSetup struct {
+	store  *v3Store
+	ticket *v3Ticket
+}
+
+type V3TestBrokerQuestion struct {
+	store    *v3Store
+	question v3Question
+}
+
+func (b V3TestBrokers) Begin(
+	ctx context.Context, target V3TestBrokerTarget,
+	provisioned attest.PublicIdentity,
+) (V3TestBrokerSetup, error) {
+	if !testing.Testing() || b.store == nil {
+		return V3TestBrokerSetup{}, ErrV3TestOnly
+	}
+	t, err := target.target()
+	if err != nil {
+		return V3TestBrokerSetup{}, err
+	}
+	prior := v3Provision{verified: v3Expectation{pin: provisioned}}
+	ticket, err := b.store.startService(ctx, t, prior)
+	if err != nil {
+		return V3TestBrokerSetup{}, err
+	}
+	return V3TestBrokerSetup{b.store, ticket}, nil
+}
+
+func (b V3TestBrokers) Replace(
+	ctx context.Context, target V3TestBrokerTarget,
+	candidate attest.PublicIdentity,
+) (V3TestBrokerQuestion, error) {
+	if !testing.Testing() || b.store == nil {
+		return V3TestBrokerQuestion{}, ErrV3TestOnly
+	}
+	t, err := target.target()
+	if err != nil {
+		return V3TestBrokerQuestion{}, err
+	}
+	q, err := b.store.askReplacement(ctx, t, candidate)
+	if err != nil {
+		return V3TestBrokerQuestion{}, err
+	}
+	return V3TestBrokerQuestion{b.store, q}, nil
+}
+
+func (q V3TestBrokerQuestion) Candidate() attest.PublicIdentity {
+	return q.question.candidate
+}
+
+func (q V3TestBrokerQuestion) Cancel() {
+	if q.store != nil {
+		q.store.cancelRequest(q.question.ticket)
+	}
+}
+
+func (b V3TestBrokers) Approve(
+	q V3TestBrokerQuestion, compared attest.PublicIdentity,
+) (V3TestBrokerSetup, error) {
+	if !testing.Testing() || b.store == nil || b.store != q.store {
+		return V3TestBrokerSetup{}, ErrV3TestOnly
+	}
+	ticket, err := b.store.approveService(q.question, compared)
+	if err != nil {
+		return V3TestBrokerSetup{}, err
+	}
+	return V3TestBrokerSetup{b.store, ticket}, nil
+}
+
+func (x V3TestBrokerSetup) Cancel() {
+	if x.store != nil {
+		x.store.cancelRequest(x.ticket)
+	}
+}
+
+// The authenticated observed self address is added separately at
+// confirmation. Both physical endpoint addresses stay fixed.
+type V3TestBrokerAttempt struct {
+	Local, Remote netip.AddrPort
+	Socket        uint64
+	Attempt       [16]byte
+	Role          V3TestBrokerRole
+}
+
+type V3TestBrokerExchange struct {
+	setup    V3TestBrokerSetup
+	pathDone <-chan struct{}
+	wire     context.Context
+	attempt  V3TestBrokerAttempt
+	target   v3ServiceTarget
+}
+
+// Claim once, after generating the attempt and before sending Probe.
+// Copies of the setup handle all address the same pending entry.
+func (x V3TestBrokerSetup) Claim(
+	a V3TestBrokerAttempt, lost <-chan struct{},
+) (V3TestBrokerExchange, error) {
+	var zero V3TestBrokerExchange
+	s := x.store
+	if !testing.Testing() || s == nil {
+		return zero, ErrV3TestOnly
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.trust.pending[x.ticket]
+	if p == nil || p.phase != v3Handshake || p.pathDone != nil {
+		return zero, ErrV3Request
+	}
+	t := p.target
+	if t.role != serviceaddr.Broker || lost == nil || servicePathLost(lost) ||
+		a.Socket == 0 || a.Attempt == [16]byte{} ||
+		!a.Local.Addr().Is4() || a.Local.Port() == 0 || a.Local == a.Remote ||
+		t.address.Key().String() != "udp://"+a.Remote.String() ||
+		(t.operation == v3Dial && a.Role != V3TestDial) ||
+		(t.operation == v3Listen && a.Role != V3TestListen) {
+		s.retireRequest(x.ticket)
+		return zero, ErrV3ServiceTrust
+	}
+	if err := s.serviceCheck(p.ctx); err != nil {
+		s.retireRequest(x.ticket)
+		return zero, err
+	}
+	p.pathDone = lost
+	return V3TestBrokerExchange{
+		setup: x, attempt: a, target: t, wire: p.ctx, pathDone: lost,
+	}, nil
+}
+
+// WireContext ends with this ticket, including successful adoption.
+// Do not use it as the prompt, operation or adopted channel context.
+func (x V3TestBrokerExchange) WireContext() context.Context {
+	return x.wire
+}
+
+func (x V3TestBrokerExchange) Done() <-chan struct{} {
+	if x.setup.ticket == nil {
+		return nil
+	}
+	return x.setup.ticket.done
+}
+
+func (x V3TestBrokerExchange) matches(a V3TestBrokerAttempt) bool {
+	return testing.Testing() && x.setup.store != nil && a == x.attempt &&
+		!servicePathLost(x.pathDone)
+}
+
+type V3TestBrokerConfirm struct {
+	permit   v3Permit
+	identity attest.PublicIdentity
+	observed netip.AddrPort
+	exchange V3TestBrokerExchange
+}
+
+// Proof receives the identity from the paused, verified setup only.
+// Return either a local question with no setup rights or permission
+// to send this attempt's Confirm, never both.
+func (x V3TestBrokerExchange) Proof(
+	a V3TestBrokerAttempt, id attest.PublicIdentity,
+	observed netip.AddrPort,
+) (V3TestBrokerConfirm, V3TestBrokerQuestion, error) {
+	var zero V3TestBrokerConfirm
+	var none V3TestBrokerQuestion
+	if !x.matches(a) || !observed.Addr().Is4() || observed.Port() == 0 {
+		return zero, none, ErrV3Request
+	}
+	s, t := x.setup.store, x.setup.ticket
+	q, err := s.proveService(t, v3Proof{
+		setup: t, role: serviceaddr.Broker, identity: id,
+	})
+	if q.ticket != nil {
+		return zero, V3TestBrokerQuestion{s, q}, err
+	}
+	if err != nil {
+		return zero, none, err
+	}
+	permit, err := s.confirmBroker(t)
+	if err != nil {
+		return zero, none, err
+	}
+	return V3TestBrokerConfirm{
+		exchange: x, permit: permit, identity: id, observed: observed,
+	}, none, nil
+}
+
+func (c V3TestBrokerConfirm) First() time.Time { return c.permit.at }
+
+func (c V3TestBrokerConfirm) Check(
+	ctx context.Context, a V3TestBrokerAttempt,
+) error {
+	if !c.exchange.matches(a) {
+		return ErrV3Request
+	}
+	s := c.exchange.setup.store
+	return s.checkRelease(ctx, c.permit, serviceaddr.Broker)
+}
+
+// The adapter derives this value from one authenticated Ready and
+// the same retained setup. Age and idle are clamped whole seconds.
+type V3TestBrokerChannel struct {
+	Observed netip.AddrPort
+	Identity attest.PublicIdentity
+	First    time.Time
+	V3TestBrokerAttempt
+	Age, Idle, Records, Bytes uint64
+	Channel                   [16]byte
+}
+
+type V3TestBrokerGrant struct {
+	binding *testBrokerBinding
+}
+
+type testBrokerBinding struct {
+	store   *v3Store
+	grant   *v3Grant
+	target  v3ServiceTarget
+	channel V3TestBrokerChannel
+}
+
+func (c V3TestBrokerConfirm) Ready(
+	ch V3TestBrokerChannel,
+) (V3TestBrokerGrant, error) {
+	var zero V3TestBrokerGrant
+	x := c.exchange
+	if !x.matches(ch.V3TestBrokerAttempt) || ch.Identity != c.identity ||
+		ch.Observed != c.observed || ch.First != c.First() {
+		return zero, ErrV3Request
+	}
+	if ch.Channel == [16]byte{} ||
+		ch.Age == 0 || ch.Age > 3600 || ch.Idle == 0 || ch.Idle > 120 ||
+		ch.Records == 0 || ch.Records > 1<<20 || ch.Bytes == 0 || ch.Bytes > 1<<30 {
+		x.setup.Cancel()
+		return zero, ErrV3ServiceTrust
+	}
+	s := x.setup.store
+	g, err := s.adoptBroker(c.permit, v3BrokerReady{
+		channel: ch.Channel, age: time.Duration(ch.Age) * time.Second,
+		idle: time.Duration(ch.Idle) * time.Second,
+	})
+	if err != nil {
+		return zero, err
+	}
+	return V3TestBrokerGrant{&testBrokerBinding{
+		store: s, grant: g, target: x.target, channel: ch,
+	}}, nil
+}
+
+func (g V3TestBrokerGrant) Done() <-chan struct{} {
+	if g.binding == nil {
+		return nil
+	}
+	return g.binding.grant.done
+}
+
+func (g V3TestBrokerGrant) Close() {
+	if b := g.binding; b != nil {
+		b.store.dropGrant(b.grant)
+	}
+}
+
+// Only for the initial transfer into records. No activity has yet
+// renewed the idle timer. Check again after waiting for the store.
+// Active record use would additionally require the protocol owner's
+// current key, idle and usage checks.
+func (g V3TestBrokerGrant) ServiceID(
+	ctx context.Context, ch V3TestBrokerChannel,
+) ([32]byte, error) {
+	b := g.binding
+	if !testing.Testing() || b == nil || b.channel != ch {
+		return [32]byte{}, ErrV3Grant
+	}
+	end := ch.First.Add(time.Duration(ch.Idle) * time.Second)
+	if !time.Now().Before(end) {
+		g.Close()
+		return [32]byte{}, ErrV3Grant
+	}
+	id, err := b.store.brokerServiceID(ctx, b.grant, b.target)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if !time.Now().Before(end) {
+		g.Close()
+		return [32]byte{}, ErrV3Grant
+	}
+	return id, nil
+}
