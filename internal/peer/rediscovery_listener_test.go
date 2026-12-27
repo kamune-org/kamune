@@ -43,6 +43,12 @@ func (f *listenerFixture) start(t testing.TB, i int, window time.Duration) *list
 	return w
 }
 
+func (t *sharedWaits) hello(s *listenerRevision, deadline time.Time) (*provisionalHello, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.helloLocked(s, t.now(), deadline, nil)
+}
+
 func (f *listenerFixture) frame(t testing.TB) *provisionalHello {
 	t.Helper()
 	h, err := f.hello(f.route, f.at.Add(waitBudget))

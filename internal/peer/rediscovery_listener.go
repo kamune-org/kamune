@@ -124,25 +124,31 @@ func (t *sharedWaits) open(
 
 // At validated ClientHello before any worker queue, under admission.
 // The caller still enforces all other RFC007 checks and budgets.
-// Return the exact timestamp to admission for its handshake clock.
-func (t *sharedWaits) hello(
-	s *listenerRevision, deadline time.Time,
+// Admission holds this table's lock through the final clock sample.
+func (t *sharedWaits) helloLocked(
+	s *listenerRevision, now, deadline time.Time, old *provisionalHello,
 ) (*provisionalHello, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	if !t.current(s) {
 		return nil, ErrRouting
 	}
-	if len(t.hellos) >= t.capacity || t.sequence == math.MaxUint64 {
+	// Only an unresolved victim from this table frees capacity.
+	bound, found := t.hellos[old]
+	swap := found && bound == nil
+	if !swap && len(t.hellos) >= t.capacity || t.sequence == math.MaxUint64 {
 		return nil, ErrAdmission
 	}
-	now := t.now()
 	if now.IsZero() || !now.Before(deadline) {
 		return nil, context.DeadlineExceeded
+	}
+	if swap {
+		t.removeUnknown(old)
 	}
 	h := &provisionalHello{t.stamp(s, now)}
 	t.hellos[h] = nil
 	s.unknown = append(s.unknown, h)
+	if swap {
+		t.resolved(old)
+	}
 	return h, nil
 }
 

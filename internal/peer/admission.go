@@ -82,6 +82,7 @@ func newAdmission(b budgets) *admission {
 // also be the parent context's deadline. An on-time hello ends it.
 type incoming struct {
 	wire          carrier
+	shared        *listenerRevision
 	start, cutoff time.Time
 	policy        policy
 	revision      uint64
@@ -94,6 +95,7 @@ type slot struct {
 	stop              func() bool
 	timer             *time.Timer
 	pool              *admission
+	provisional       *provisionalHello
 	err               error
 	source, network   string
 	deadline, handoff time.Time
@@ -184,6 +186,9 @@ func (a *admission) reserve(ctx context.Context, in incoming) (*slot, error) {
 	if a.closed {
 		return nil, ErrShutdown
 	}
+	if err := in.checkShared(); err != nil {
+		return nil, err
+	}
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return nil, err
 	}
@@ -271,6 +276,7 @@ func (s *slot) unqueueLocked() {
 
 func (s *slot) failLocked(cause error) {
 	s.err = cause
+	s.forgetUnknown()
 	s.unqueueLocked()
 	s.timer.Stop()
 	s.cancel(cause)
@@ -326,6 +332,9 @@ func (s *slot) release(transfer bool) error {
 		}
 	}
 	s.ended = true
+	if s.releaseHello() && transfer && err == nil {
+		err = ErrState
+	}
 	s.stop()
 	s.timer.Stop()
 	s.unqueueLocked()

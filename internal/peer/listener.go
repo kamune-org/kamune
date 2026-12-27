@@ -24,6 +24,16 @@ func (s *slot) admitHello(raw []byte) (*parsedHello, error) {
 	var dropped *slot
 	if len(a.hello) >= a.cap.hello {
 		dropped = victim(a.hello, s.network)
+	}
+	if s.shared != nil {
+		h, err := s.recordHello(dropped)
+		if err != nil {
+			a.mu.Unlock()
+			return nil, err
+		}
+		s.provisional, now = h, h.at
+	}
+	if dropped != nil {
 		dropped.failLocked(ErrEvicted)
 	}
 	a.hello = append(a.hello, s)
@@ -114,7 +124,13 @@ func writeFrame(w carrier, raw []byte) error {
 // accept is driven serially with a preselected local contact. A general
 // listener still needs a post-proof contact selection contract. The
 // caller always releases the slot, including on failed reads or writes.
-func (s *slot) accept() (*verified, error) {
+func (s *slot) accept() (_ *verified, err error) {
+	// The driver may still have blocking cleanup before release.
+	defer func() {
+		if err != nil {
+			s.forgetUnknown()
+		}
+	}()
 	if err := s.live(waiting); err != nil {
 		return nil, err
 	}
