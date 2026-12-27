@@ -170,6 +170,7 @@ type pinnedV3 struct {
 	// Guard admission and startup with owner.c.mu. Add all jobs
 	// before releasing that lock. Retirement closes the owner first.
 	run            *pinRunV3
+	preparing      *pinRoutePrepV3
 	entering       bool
 	jobs           sync.WaitGroup
 	publishing     chan struct{} // manual driver only, under owner.c.mu
