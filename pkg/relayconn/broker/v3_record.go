@@ -74,6 +74,7 @@ type v3Channel struct {
 	v3Redacted
 	clock         clock.Clock
 	keys          *v3Traffic
+	binding       *v3ClientBinding
 	start, active time.Time
 	route         v3Route
 	limits        v3Limits
@@ -86,6 +87,9 @@ type v3Channel struct {
 }
 
 func (c *v3Channel) retire() {
+	if c.binding != nil && c.binding.owner != nil {
+		c.binding.owner.retire()
+	}
 	if c.keys != nil {
 		*c.keys = v3Traffic{}
 		c.keys = nil
@@ -148,6 +152,9 @@ func (r v3Records) seal(route v3Route, body []byte) ([]byte, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.owned() {
+		return nil, errV3Closed
+	}
 	return c.sealLocked(route, body)
 }
 
@@ -197,6 +204,9 @@ func (r v3Records) open(route v3Route, raw []byte) ([]byte, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.owned() {
+		return nil, errV3Closed
+	}
 	return c.openLocked(route, raw)
 }
 

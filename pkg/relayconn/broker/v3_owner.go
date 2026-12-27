@@ -1,0 +1,290 @@
+package broker
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"maps"
+	"time"
+
+	"github.com/kamune-org/kamune/internal/invitation"
+)
+
+const v3HandleLimit = 256
+
+var (
+	errV3Uncertain = errors.New("broker outcome unknown")
+	errV3Denied    = errors.New("broker registration refused")
+)
+
+// The private test driver sets this binding from the proven identity
+// after Ready. Live pin recheck and installation remain a separate gate.
+type v3ClientBinding struct {
+	v3Redacted
+	owner   *v3ClientOwner
+	service [32]byte
+}
+
+func (c *v3Channel) owned() bool {
+	return c.binding != nil && c.binding.owner != nil
+}
+
+// One endpoint role and one immutable policy snapshot. The channel
+// mutex serializes all transitions, including local revocation. A change
+// of service authorization, socket or address policy retires this owner.
+// Revoke one registration by cancelling that exact handle.
+type v3ClientOwner struct {
+	v3Redacted
+	c        *v3Channel
+	live     map[uint64]*v3Task
+	late     map[uint64]*list.Element
+	wake     chan struct{}
+	active   list.List
+	receipts list.List
+	policy   v3AddressPolicy
+	route    v3Route
+	ids      v3Counters
+	service  [32]byte
+	role     byte
+	loss     uint8
+	renewal  uint8
+	running  bool
+}
+
+// One local authorization for this exact request. Only test code
+// supplies approvals. All copies spend the same permission. Keep
+// retries inside the existing handle. Never reissue an invitation
+// or restart discovery from an old permission.
+type v3Permit struct {
+	v3Redacted
+	owner    *v3ClientOwner
+	original v3Intent
+}
+
+type v3Intent struct {
+	v3Redacted
+	permit    *v3Permit
+	link      invitation.Window
+	discovery time.Time
+	register  v3Operation
+	service   [32]byte
+}
+
+// An opaque local capability. Never select a handle from a peer
+// address, token, UI identifier or a caller-provided wire number.
+// Cancellation closes done immediately. The separate one-result
+// channel reports remote uncertainty even on silence or channel loss.
+type v3Handle struct {
+	v3Redacted
+	done    chan struct{}
+	settled chan error
+	cause   error
+	create  uint64
+}
+
+func (h *v3Handle) finish(err error) {
+	select {
+	case <-h.done:
+	default:
+		h.cause = err
+		close(h.done)
+	}
+}
+
+type v3Task struct {
+	v3Redacted
+	handle *v3Handle
+	change *v3Mutation
+	watch  *list.Element
+}
+
+func (c *v3Channel) own(
+	role byte, service [32]byte, policy v3AddressPolicy,
+) (*v3ClientOwner, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.client || c.owned() || c.binding == nil ||
+		c.tx.records != 0 || c.rx.records != 0 ||
+		service == [32]byte{} || service != c.binding.service {
+		return nil, errV3Trust
+	}
+	if (role != v3Listen && role != v3Dial) ||
+		policy.broadcasts == nil || policy.broker != c.route.remote {
+		return nil, errV3Source
+	}
+	if err := c.check(false); err != nil {
+		return nil, err
+	}
+	policy.broadcasts = maps.Clone(policy.broadcasts)
+	o := &v3ClientOwner{
+		c: c, route: c.route, policy: policy, service: service, role: role,
+		live: make(map[uint64]*v3Task), late: make(map[uint64]*list.Element),
+		wake: make(chan struct{}, 1), loss: 20, renewal: 10,
+	}
+	c.binding.owner = o
+	return o, nil
+}
+
+func (o *v3ClientOwner) signal() {
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (o *v3ClientOwner) check() error {
+	c := o.c
+	if !c.owned() || c.binding.owner != o {
+		return errV3Closed
+	}
+	if c.route != o.route || c.binding.service != o.service {
+		c.retire()
+		return errV3Trust
+	}
+	return c.check(false)
+}
+
+// Called only by channel retirement. A lost channel cannot confirm
+// a withdrawal or prove that a previous request did not commit.
+func (o *v3ClientOwner) retire() {
+	for _, t := range o.live {
+		t.change.reg.stop()
+		t.handle.finish(errV3Uncertain)
+		t.handle.settled <- errV3Uncertain
+	}
+	clear(o.live)
+	clear(o.late)
+	o.active.Init()
+	o.receipts.Init()
+	o.signal()
+}
+
+func (o *v3ClientOwner) close() {
+	o.c.mu.Lock()
+	defer o.c.mu.Unlock()
+	if o.c.owned() && o.c.binding.owner == o {
+		o.c.retire()
+	}
+}
+
+// A suppressed handoff cannot buy idle time or refund the sequence.
+// A new client request requires capacity to await its outcome.
+func (o *v3ClientOwner) seal(
+	op v3Operation, use byte, commit func(time.Time) error,
+) (v3Handoff, error) {
+	body, err := op.encode(v3C2S, use)
+	if err != nil {
+		return v3Handoff{}, err
+	}
+	c := o.c
+	active := c.active
+	wire, err := c.sealLocked(o.route, body)
+	clear(body)
+	if err != nil {
+		return v3Handoff{}, err
+	}
+	if c.keys == nil {
+		err = errV3Closed
+	} else {
+		err = commit(c.active)
+	}
+	if err != nil {
+		clear(wire)
+		c.active = active
+		return v3Handoff{}, err
+	}
+	return v3Handoff{route: o.route, wire: wire}, nil
+}
+
+func (o *v3ClientOwner) begin(
+	req v3Intent,
+) (*v3Handle, v3Handoff, error) {
+	c := o.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := o.check(); err != nil {
+		return nil, v3Handoff{}, err
+	}
+	op := req.register
+	if req.service != o.service || op.role != o.role {
+		return nil, v3Handoff{}, errV3Trust
+	}
+	if op.kind != v3Register || op.v3Tuple != (v3Tuple{}) {
+		return nil, v3Handoff{}, errV3Operation
+	}
+	if req.permit == nil || req.permit.owner != o ||
+		req != req.permit.original {
+		return nil, v3Handoff{}, errV3Trust
+	}
+	if len(o.live) >= v3HandleLimit || o.role == v3Dial && o.ids.create > 0 {
+		return nil, v3Handoff{}, errV3Limit
+	}
+	req.permit.original = v3Intent{}
+	var err error
+	op.v3Tuple, err = o.ids.createTuple()
+	if err != nil {
+		return nil, v3Handoff{}, err
+	}
+	r, err := c.registration(
+		c.clock.Now(), op, o.policy, req.link, req.discovery,
+	)
+	if err != nil {
+		return nil, v3Handoff{}, err
+	}
+	packet, err := o.seal(op, op.use, func(at time.Time) error {
+		r.sent, r.wait = at, at.Add(v3MatchWait)
+		return r.check(at)
+	})
+	if err != nil {
+		return nil, v3Handoff{}, err
+	}
+	h := &v3Handle{
+		done: make(chan struct{}), settled: make(chan error, 1), create: op.create,
+	}
+	t := &v3Task{handle: h, change: newMutationV3(r, o.loss)}
+	t.watch = o.active.PushBack(t)
+	o.live[op.create] = t
+	o.signal()
+	return h, packet, nil
+}
+
+// The caller is released immediately. Only an idle, live lease can
+// start a withdrawal. Cancellation never waits for its outcome.
+func (o *v3ClientOwner) cancel(h *v3Handle) error {
+	c := o.c
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := o.check(); err != nil {
+		return err
+	}
+	if h == nil {
+		return errV3Association
+	}
+	t := o.live[h.create]
+	if t == nil || t.handle != h || t.change.closing {
+		return errV3Association
+	}
+	now := c.clock.Now()
+	h.finish(context.Canceled)
+	if !t.change.cancel(now) {
+		o.finish(t, now, errV3Uncertain, true)
+		return errV3Uncertain
+	}
+	o.signal()
+	return nil
+}
+
+func (o *v3ClientOwner) finish(
+	t *v3Task, now time.Time, cause error, remember bool,
+) {
+	h := t.handle
+	r := t.change.reg
+	r.stop()
+	o.active.Remove(t.watch)
+	delete(o.live, h.create)
+	h.finish(cause)
+	h.settled <- cause
+	if remember {
+		o.remember(r.assoc, now)
+	}
+}

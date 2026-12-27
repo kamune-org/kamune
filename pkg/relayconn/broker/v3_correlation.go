@@ -116,6 +116,9 @@ func (r v3Records) openReply(
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.owned() {
+		return v3Operation{}, errV3Closed
+	}
 	observed := readAddressV3(c.observed[:])
 	body, err := c.openLocked(route, raw)
 	if err != nil {

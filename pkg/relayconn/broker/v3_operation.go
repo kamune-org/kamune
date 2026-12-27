@@ -163,15 +163,20 @@ func resultV3(o *v3Operation, b []byte, use byte) bool {
 		o.self.Port() != 0 && o.peer.Port() != 0 && o.self != o.peer
 }
 
+// Call only after checking the entire common prefix is present.
+func tupleV3(raw []byte) v3Tuple {
+	return v3Tuple{
+		create:    binary.BigEndian.Uint64(raw[1:9]),
+		number:    binary.BigEndian.Uint64(raw[9:17]),
+		operation: binary.BigEndian.Uint64(raw[17:25]),
+	}
+}
+
 func decodeOperationV3(raw []byte, dir, use byte) (v3Operation, error) {
 	if len(raw) < v3Prefix {
 		return v3Operation{}, errV3Operation
 	}
-	o := v3Operation{kind: raw[0], v3Tuple: v3Tuple{
-		create:    binary.BigEndian.Uint64(raw[1:9]),
-		number:    binary.BigEndian.Uint64(raw[9:17]),
-		operation: binary.BigEndian.Uint64(raw[17:25]),
-	}}
+	o := v3Operation{kind: raw[0], v3Tuple: tupleV3(raw)}
 	if !o.validTuple(dir) {
 		return v3Operation{}, errV3Operation
 	}

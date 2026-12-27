@@ -32,6 +32,14 @@ func takeRecordsV3(a v3Attempt) (v3Records, error) {
 		limits: s.limits, id: s.channel, client: len(s.flight) == 0,
 		start: s.timeZero, active: s.timeZero, observed: s.pending.observed,
 	}
+	if c.client {
+		service, err := s.peer.BrokerServiceID()
+		if err != nil {
+			s.discard()
+			return v3Records{}, err
+		}
+		c.binding = &v3ClientBinding{service: service}
+	}
 	s.pending.keys = nil
 	s.discard()
 	return v3Records{ch: c}, nil
