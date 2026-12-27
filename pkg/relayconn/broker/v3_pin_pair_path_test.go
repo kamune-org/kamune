@@ -16,6 +16,7 @@ import (
 type pinRoutePathV3 struct {
 	v3Redacted
 	paths    *pinPathsV3
+	seat     *pinStandingSeatV3
 	endpoint *v3Endpoint
 	grant    <-chan struct{}
 	watch    peer.V3TestBrokerRouteWatch
@@ -31,6 +32,7 @@ func (r *pinRoutePathV3) superseded() <-chan struct{} {
 
 func (r *pinRoutePathV3) retire() {
 	r.slot.Retire()
+	r.releaseSingle()
 }
 
 func pinSideV3(side byte) peer.V3TestBrokerRole {

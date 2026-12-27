@@ -16,12 +16,13 @@ import (
 // No other listener or concurrent dial can borrow this packet queue.
 type pinPathsV3 struct {
 	v3Redacted
-	driver   *pinDriverV3
-	listener peer.V3TestBrokerListener
-	life     context.Context
-	stop     context.CancelFunc
-	once     sync.Once
-	err      error
+	driver        *pinDriverV3
+	listener      peer.V3TestBrokerListener
+	registrations pinListenerBookV3
+	life          context.Context
+	stop          context.CancelFunc
+	once          sync.Once
+	err           error
 }
 
 func (p *pinnedV3) listenPaths() (*pinPathsV3, error) {
@@ -51,7 +52,10 @@ func (p *pinnedV3) listenPaths() (*pinPathsV3, error) {
 			return nil, err
 		}
 		life, stop := context.WithCancel(context.Background())
-		d.paths = &pinPathsV3{driver: d, listener: l, life: life, stop: stop}
+		d.paths = &pinPathsV3{
+			driver: d, listener: l, life: life, stop: stop,
+			registrations: newListenerBookV3(),
+		}
 	}
 	return d.paths, nil
 }

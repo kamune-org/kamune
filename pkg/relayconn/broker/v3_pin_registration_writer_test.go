@@ -78,6 +78,9 @@ func TestV3PinnedRegistrationWriterWait(t *testing.T) {
 				err = <-sent
 				a.Error(err)
 				a.NotErrorIs(err, errV3Uncertain)
+				if what == "disable" {
+					a.ErrorIs(err, peer.ErrRouting)
+				}
 				if want != nil {
 					a.ErrorIs(err, want)
 				}

@@ -31,6 +31,12 @@ func (r *pinRoutePathV3) matches(p *pinnedV3, h *v3Handle, v v3LocalMatch) bool 
 // Transfer the exact authorization and result into a single launch.
 // Never release a foreign owner's reservation or close its endpoint.
 func (p *pinnedV3) launchPair(ctx context.Context, h *v3Handle, side byte) (*pinLaunchV3, error) {
+	return p.launchForSeat(ctx, h, side, nil)
+}
+
+func (p *pinnedV3) launchForSeat(
+	ctx context.Context, h *v3Handle, side byte, seat *pinStandingSeatV3,
+) (*pinLaunchV3, error) {
 	o := p.owner
 	discard := false
 	o.c.mu.Lock()
@@ -46,7 +52,7 @@ func (p *pinnedV3) launchPair(ctx context.Context, h *v3Handle, side byte) (*pin
 	}
 	v, ok := o.results.waiting[h]
 	r, paired := h.pair.path.(*pinRoutePathV3)
-	if !ok || !paired || !r.matches(p, h, v) {
+	if !ok || !paired || r.seat != seat || !r.matches(p, h, v) {
 		return nil, errV3Association
 	}
 	now, err := o.current()

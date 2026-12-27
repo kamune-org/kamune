@@ -4,6 +4,8 @@ package broker
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/kamune-org/kamune/internal/peer"
 )
@@ -12,11 +14,23 @@ import (
 // original caller's cancellation and deadline. Do not borrow a caller
 // context for a shared registration scheduler or a withdrawal.
 func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBrokerRouteOrder) (*v3Handle, error) {
-	prep, err := p.prepareRoute(order)
+	return p.registerForSeat(caller, order, nil)
+}
+
+func (p *pinnedV3) registerForSeat(
+	caller context.Context, order peer.V3TestBrokerRouteOrder, seat *pinStandingSeatV3,
+) (*v3Handle, error) {
+	prep, err := p.prepareFor(order, seat)
 	if err != nil {
 		return nil, err
 	}
 	defer prep.finish()
+	return p.registerPrepared(caller, prep, seat)
+}
+
+func (p *pinnedV3) registerPrepared(
+	caller context.Context, prep *pinRoutePrepV3, seat *pinStandingSeatV3,
+) (*v3Handle, error) {
 	use, err := prep.take()
 	if err != nil {
 		return nil, err
@@ -25,15 +39,21 @@ func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBroker
 	o := p.owner
 	watch := use.Life.Watch()
 	path := &pinRoutePathV3{
-		order: use.Path, watch: watch, grant: p.grant.Done(),
+		order: use.Path, watch: watch, grant: p.grant.Done(), seat: seat,
 		endpoint: p.driver.endpoint,
 	}
 	if o.role == v3Listen {
 		path.paths, err = p.listenPaths()
+		if err == nil {
+			err = path.paths.registrations.claim(path)
+		}
 		if err != nil {
 			clear(use.RID[:])
 			return nil, err
 		}
+	} else if seat != nil {
+		clear(use.RID[:])
+		return nil, errV3Association
 	}
 	g := &v3RouteGuard{
 		authority: a, watch: watch, path: path, stop: make(chan struct{}),
@@ -67,6 +87,7 @@ func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBroker
 	}
 	o.c.mu.Unlock()
 	if err != nil {
+		path.releaseSingle()
 		return nil, err
 	}
 	h, err := p.run.send(ctx, pinWorkV3{register: &req})
@@ -74,6 +95,14 @@ func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBroker
 		o.c.mu.Lock()
 		g.release()
 		o.c.mu.Unlock()
+		// The route watcher can wake a blocked writer before the
+		// synchronous eligibility check sees the same local loss.
+		// Preserve both the send outcome and the local cause.
+		if errors.Is(err, context.Canceled) {
+			if cause := watch.CheckAt(time.Now()); cause != nil && !errors.Is(err, cause) {
+				err = errors.Join(err, cause)
+			}
+		}
 	}
 	return h, err
 }

@@ -21,12 +21,13 @@ import (
 // a dedicated dial endpoint. A foreign handle cannot spend it.
 type pinLaunchV3 struct {
 	v3Redacted
-	p       *pinnedV3
-	pair    *pinRoutePathV3
-	h       *v3Handle
-	ctx     context.Context
-	v       v3LocalMatch
-	started atomic.Bool
+	p          *pinnedV3
+	pair       *pinRoutePathV3
+	h          *v3Handle
+	ctx        context.Context
+	v          v3LocalMatch
+	started    atomic.Bool
+	dispatched chan struct{} // standing listener only
 }
 
 func (p *pinnedV3) launch(ctx context.Context, h *v3Handle, side byte) (*pinLaunchV3, error) {
@@ -65,7 +66,13 @@ func (a *pinLaunchV3) done() {
 	o.c.mu.Lock()
 	o.results.launches--
 	o.c.mu.Unlock()
+	if a.pair != nil {
+		a.pair.releaseSingle()
+	}
 	a.p.jobs.Done()
+	if a.dispatched != nil {
+		close(a.dispatched)
+	}
 }
 
 func (a *pinLaunchV3) invitation() (peer.V3TestBrokerMatch, error) {

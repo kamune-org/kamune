@@ -172,6 +172,7 @@ type pinnedV3 struct {
 	run            *pinRunV3
 	preparing      *pinRoutePrepV3
 	entering       bool
+	entryDone      chan struct{} // wake waiting successors on release
 	jobs           sync.WaitGroup
 	publishing     chan struct{} // manual driver only, under owner.c.mu
 	reader, writer sync.Mutex

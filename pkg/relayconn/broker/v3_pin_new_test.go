@@ -19,8 +19,21 @@ func (p *pinnedV3) pairedNew(
 	if err != nil {
 		return peer.V3TestBrokerChat{}, err
 	}
+	v := a.runNew(ctx, local, verify)
+	return v.chat, v.err
+}
+
+func (a *pinLaunchV3) runNew(
+	ctx context.Context, local peer.V3TestBrokerPeers, verify peer.V3TestBrokerVerifier,
+) pinStandingResultV3 {
 	defer a.dropUnusedPair()
-	return a.pair.path.New(ctx, local, verify, a.openPair)
+	var v pinStandingResultV3
+	v.chat, v.err = a.pair.path.New(ctx, local, verify, func(ctx context.Context) (peer.V3TestBrokerStream, error) {
+		s, err := a.openPair(ctx)
+		v.transport = err == nil
+		return s, err
+	})
+	return v
 }
 
 func (a *pinLaunchV3) openPair(ctx context.Context) (peer.V3TestBrokerStream, error) {

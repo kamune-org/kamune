@@ -20,10 +20,24 @@ type pinRoutePrepV3 struct {
 	id    [32]byte
 }
 
+// A standing successor can wait for a contended preparation without
+// allocating another one or using a broker writer while waiting.
+func (p *pinnedV3) leavePreparation() {
+	p.entering = false
+	if p.entryDone != nil {
+		close(p.entryDone)
+		p.entryDone = nil
+	}
+}
+
 func (p *pinnedV3) reserveRoute() (*pinRoutePrepV3, error) {
+	p.owner.c.mu.Lock()
+	defer p.owner.c.mu.Unlock()
+	return p.reserveRouteLocked()
+}
+
+func (p *pinnedV3) reserveRouteLocked() (*pinRoutePrepV3, error) {
 	o := p.owner
-	o.c.mu.Lock()
-	defer o.c.mu.Unlock()
 	a, err := p.authorityLocked()
 	if err != nil {
 		return nil, err
@@ -62,7 +76,7 @@ func (r *pinRoutePrepV3) finish() {
 	if p.preparing == r {
 		r.held.Discard()
 		p.preparing = nil
-		p.entering = false
+		p.leavePreparation()
 		p.jobs.Done()
 	}
 }
@@ -104,8 +118,14 @@ func (p *pinnedV3) selectRoute(
 }
 
 func (p *pinnedV3) prepareRoute(order peer.V3TestBrokerRouteOrder) (*pinRoutePrepV3, error) {
+	return p.prepareFor(order, nil)
+}
+
+func (p *pinnedV3) prepareFor(
+	order peer.V3TestBrokerRouteOrder, seat *pinStandingSeatV3,
+) (*pinRoutePrepV3, error) {
 	defer order.Discard()
-	r, err := p.reserveRoute()
+	r, err := seat.reserve(p)
 	if err != nil {
 		return nil, err
 	}

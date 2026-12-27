@@ -158,7 +158,7 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBroker
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
-		p.entering = false
+		p.leavePreparation()
 		c.mu.Unlock()
 		p.jobs.Done()
 	}()
