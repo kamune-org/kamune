@@ -68,7 +68,10 @@ type pairStart struct {
 	revision uint64
 	used     atomic.Bool
 	adopted  bool
-	chatOnly bool
+	// The first chat fixture restricts setup independently of whether
+	// the established connection implements the pairing route.
+	firstOnly      bool
+	allowFirstPair bool
 }
 
 func (b *pairBook) start() (*pairStart, error) {
@@ -181,11 +184,13 @@ func (s *pairStart) link(r records) (*pairLink, error) {
 		!b.key.SameActive(r.local) || !r.attached.pin.ValidFor(b.key) {
 		return nil, ErrPairStale
 	}
-	if s.chatOnly {
+	if s.firstOnly {
 		if !r.attached.firstChat() {
 			return nil, ErrOutcome
 		}
-		return nil, nil
+		if !s.allowFirstPair {
+			return nil, nil
+		}
 	}
 	id := r.attached.pin.Identity
 	pos, err := pairOrder(b.key.Identity(), id)

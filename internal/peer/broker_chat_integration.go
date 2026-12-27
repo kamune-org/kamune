@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/invitation"
@@ -57,8 +58,9 @@ func (o V3TestPeerOrder) bind(
 
 type V3TestBrokerChat struct {
 	routingSecret
-	r  records
-	id sessionID
+	r       records
+	id      sessionID
+	reading *atomic.Bool
 }
 
 // Dial spends this order even if path setup fails. The broker callback
@@ -122,7 +124,7 @@ func (q *brokerPeerOrder) dial(s brokerStream) (V3TestBrokerChat, error) {
 		}
 		return V3TestBrokerChat{}, err
 	}
-	return V3TestBrokerChat{r: r.records, id: r.id}, nil
+	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
 }
 
 func (q *brokerPeerOrder) handshake(
@@ -200,11 +202,10 @@ func (q *brokerPeerOrder) accept(
 		}
 		return V3TestBrokerChat{}, err
 	}
-	return V3TestBrokerChat{r: r.records, id: r.id}, nil
+	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
 }
 
-// Only protected chat traffic. No pairing, recovery, continuation,
-// feature approval or graceful-close authority in this fixture.
+// Compare the verified session without exporting its identifier.
 func (c V3TestBrokerChat) SameSession(other V3TestBrokerChat) bool {
 	return c.id.valid() && c.id == other.id
 }
@@ -216,19 +217,13 @@ func (c V3TestBrokerChat) Send(data []byte) error {
 	return c.r.send(chat, data)
 }
 
+// A chat-only reader must never consume a pairing action.
 func (c V3TestBrokerChat) Receive() ([]byte, error) {
-	if c.r.recordState == nil {
-		return nil, ErrRetired
+	if c.r.recordState != nil && c.r.pair != nil {
+		return nil, ErrPairState
 	}
-	for {
-		got, err := c.r.read(false)
-		if err != nil {
-			return nil, err
-		}
-		if got.metadata.GetRoute() == chat {
-			return got.data, nil
-		}
-	}
+	ev, err := c.Next()
+	return ev.Data, err
 }
 
 func (c V3TestBrokerChat) Interrupt() {

@@ -8,7 +8,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-// A first chat has no pairing, recovery or continuation authority.
+// A first chat starts without a pair, recovery or continuation.
 func (a attachment) firstChat() bool {
 	return a.req.mode == wantNew && a.req.id == "" &&
 		a.req.generation == (generation{}) && a.result.outcome == newSession &&
@@ -16,7 +16,7 @@ func (a attachment) firstChat() bool {
 }
 
 func (x *setup) matches(a attachment) bool {
-	if x.start.chatOnly && !a.firstChat() {
+	if x.start.firstOnly && !a.firstChat() {
 		return false
 	}
 	gen := a.req.generation

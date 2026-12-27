@@ -53,8 +53,15 @@ type brokerPeerExchange struct {
 
 func brokerStreamPair(t *testing.T, variant string) *brokerPeerExchange {
 	t.Helper()
+	left := brokerPeerWithPairing(t, variant == "pair" || variant == "pair dial")
+	right := brokerPeerWithPairing(t, variant == "pair" || variant == "pair listen")
+	return brokerStreamBetween(t, variant, left, right)
+}
+
+func brokerStreamBetween(t *testing.T, variant string, left, right brokerPeerFixture) *brokerPeerExchange {
+	t.Helper()
 	a := require.New(t)
-	x := &brokerPeerExchange{left: openBrokerFixture(t), right: openBrokerFixture(t)}
+	x := &brokerPeerExchange{left: left, right: right}
 	ctx := brokerPeerCtx(t)
 	c, s := net.Pipe()
 	t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
@@ -307,6 +314,13 @@ func TestBrokerPeerStream(t *testing.T) {
 }
 
 func TestBrokerPeerFirstChatRefusals(t *testing.T) {
+	for _, variant := range []string{"first", "pair"} {
+		t.Run(variant, func(t *testing.T) { testBrokerRefusals(t, variant) })
+	}
+}
+
+func testBrokerRefusals(t *testing.T, variant string) {
+	t.Helper()
 	const id = sessionID("ABCDEFGHIJKLMNOPQRSTUVWX")
 	g := generation{42}
 	for _, tc := range []struct {
@@ -323,7 +337,7 @@ func TestBrokerPeerFirstChatRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			x := brokerStreamPair(t, "")
+			x := brokerStreamPair(t, variant)
 			done := x.startServer(t)
 			w := stream{x.client}
 			a.NoError(w.SetDeadline(time.Now().Add(5 * time.Second)))

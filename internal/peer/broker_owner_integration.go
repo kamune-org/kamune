@@ -29,12 +29,28 @@ type brokerPeers struct {
 	pending chan struct{}
 	ledger  engine.V3TestLedger
 	brokers engine.V3TestBrokers
+	pairing bool
 }
 
 const maxBrokerSetups = 256
 
 func V3TestOpenBrokerPeers(
 	ctx context.Context, store engine.V3TestOwner,
+) (V3TestBrokerPeers, error) {
+	return openBrokerPeers(ctx, store, false)
+}
+
+// V3TestOpenPairingBrokerPeers enables only the core pairing route on
+// verified first chats. This local choice expresses no consent and is
+// immutable across all orders of the same open owner.
+func V3TestOpenPairingBrokerPeers(
+	ctx context.Context, store engine.V3TestOwner,
+) (V3TestBrokerPeers, error) {
+	return openBrokerPeers(ctx, store, true)
+}
+
+func openBrokerPeers(
+	ctx context.Context, store engine.V3TestOwner, pairing bool,
 ) (V3TestBrokerPeers, error) {
 	var zero V3TestBrokerPeers
 	if err := store.CheckBrokerOwner(); err != nil {
@@ -46,7 +62,7 @@ func V3TestOpenBrokerPeers(
 	}
 	return V3TestBrokerPeers{peers: &brokerPeers{
 		owner: o, mark: new(byte), brokers: store.Brokers, ledger: store.Ledger,
-		pending: make(chan struct{}, maxBrokerSetups),
+		pending: make(chan struct{}, maxBrokerSetups), pairing: pairing,
 	}}, nil
 }
 
@@ -109,7 +125,8 @@ func (p V3TestBrokerPeers) begin(
 		<-b.pending
 		return nil, errors.Join(err, x.abandon())
 	}
-	x.start.chatOnly = true
+	x.start.firstOnly = true
+	x.start.allowFirstPair = b.pairing
 	q := &brokerPeerOrder{x: x, peers: b, verify: verify, expected: expected}
 	if id := x.pin.Identity; id != (attest.PublicIdentity{}) {
 		if expected != (attest.PublicIdentity{}) && expected != id {

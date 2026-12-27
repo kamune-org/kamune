@@ -30,11 +30,20 @@ type brokerPeerFixture struct {
 
 func openBrokerFixture(t testing.TB) brokerPeerFixture {
 	t.Helper()
+	return brokerPeerWithPairing(t, false)
+}
+
+func brokerPeerWithPairing(t testing.TB, pairing bool) brokerPeerFixture {
+	t.Helper()
 	a := require.New(t)
 	s, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(s.Close()) })
-	owner, err := V3TestOpenBrokerPeers(t.Context(), s)
+	open := V3TestOpenBrokerPeers
+	if pairing {
+		open = V3TestOpenPairingBrokerPeers
+	}
+	owner, err := open(t.Context(), s)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
 	return brokerPeerFixture{owner, s, s.Key.Identity()}
