@@ -93,6 +93,9 @@ func TestRejectSharedAliases(t *testing.T) {
 
 func TestEscapedPathBytes(t *testing.T) {
 	a := require.New(t)
+	for _, alias := range []string{"", "relative", "/", "/ws"} {
+		a.False(validPath(alias))
+	}
 	const hex = "0123456789ABCDEF"
 	const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~-"
 	for i := range 256 {

@@ -63,6 +63,8 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME)
 	go test ./internal/peer -run '^$$' -fuzz '^FuzzPairingPayload$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/serviceaddr -run '^$$' -fuzz '^FuzzServiceAddress$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/serviceaddr -run '^$$' -fuzz '^FuzzSharedEndpoint$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/invitation -run '^$$' -fuzz '^FuzzInvitation$$' \

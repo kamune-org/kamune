@@ -120,6 +120,16 @@ func (v example) materialize(t testing.TB) payload {
 	ep, err := serviceaddr.ParseShared(in.Endpoint)
 	a.NoError(err)
 	a.Equal(dp, ep.Digest())
+	role := serviceaddr.Relay
+	if ep.Transport() == serviceaddr.UDP {
+		role = serviceaddr.Broker
+	}
+	entered, err := serviceaddr.Parse(in.Endpoint, role, serviceaddr.Imported)
+	a.NoError(err)
+	a.Equal(ep.Address(), entered)
+	saved, err := serviceaddr.ParseKey(entered.Key().String())
+	a.NoError(err)
+	a.Equal(ep.Address().Key(), saved)
 	a.Equal(inviter[:], unhex(t, in.Inviter, 32))
 	source := testTime()
 	at := source.sample(0, 0)

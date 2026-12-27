@@ -1,6 +1,6 @@
-// Package serviceaddr checks the canonical nested address shared by
-// RFC009, RFC010 and RFC011. It performs no DNS lookup or enrollment.
-// Discovery and manually entered addresses have different input rules.
+// Package serviceaddr parses service addresses for RFC009–RFC011.
+// An endpoint and its constraints provide no authority to enroll,
+// replace or approve an installation. Parsing performs no DNS lookup.
 package serviceaddr
 
 import (
@@ -35,80 +35,50 @@ var (
 		WithPadding(base32.NoPadding)
 )
 
-// An imported deployment digest is a constraint, never proof of trust.
-// Keep the escaped path intact. An empty WebSocket path denotes /ws.
-type Endpoint struct {
+// Key identifies the exact routed endpoint independently of a pin.
+// Use only the canonical, query-free spelling for stored associations.
+type Key struct {
 	host, path string
-	digest     [32]byte
 	port       uint16
 	transport  Transport
 }
 
-func (e Endpoint) Transport() Transport { return e.transport }
-func (e Endpoint) Digest() [32]byte     { return e.digest }
+func (k Key) Transport() Transport { return k.transport }
 
-// The zero value is invalid. Only ParseShared constructs endpoints.
-func (e Endpoint) String() string {
-	if e.transport == 0 || int(e.transport) >= len(schemes) {
+func (k Key) String() string {
+	if k.transport == 0 {
 		return ""
 	}
-	address := net.JoinHostPort(e.host, strconv.Itoa(int(e.port)))
-	return schemes[e.transport] + "://" + address + e.path +
-		"?dp=d1-" + digests.EncodeToString(e.digest[:])
+	address := net.JoinHostPort(k.host, strconv.Itoa(int(k.port)))
+	return schemes[k.transport] + "://" + address + k.path
 }
 
+func ParseKey(s string) (Key, error) {
+	a, err := parse(s, MaxAddress)
+	if err != nil || a.constrained || a.key.String() != s {
+		return Key{}, ErrEndpoint
+	}
+	return a.key, nil
+}
+
+// Endpoint is the strict, bounded RFC010 invitation form. Only
+// ParseShared constructs a nonzero value. A standalone discovery
+// address cannot supply a missing digest to an invitation.
+type Endpoint struct {
+	address Address
+}
+
+func (e Endpoint) Transport() Transport { return e.address.key.transport }
+func (e Endpoint) Digest() [32]byte     { return e.address.digest }
+func (e Endpoint) String() string       { return e.address.String() }
+func (e Endpoint) Address() Address     { return e.address }
+
 func ParseShared(s string) (Endpoint, error) {
-	if len(s) == 0 || len(s) > MaxShared {
+	a, err := parse(s, MaxShared)
+	if err != nil || !a.constrained || a.String() != s {
 		return Endpoint{}, ErrEndpoint
 	}
-	for i := range len(s) {
-		if s[i] < '!' || s[i] > '~' {
-			return Endpoint{}, ErrEndpoint
-		}
-	}
-	address, raw, ok := strings.Cut(s, "?dp=d1-")
-	if !ok || len(raw) != 52 {
-		return Endpoint{}, ErrEndpoint
-	}
-	var e Endpoint
-	n, err := digests.Decode(e.digest[:], []byte(raw))
-	if err != nil || n != len(e.digest) {
-		return Endpoint{}, ErrEndpoint
-	}
-	scheme, rest, ok := strings.Cut(address, "://")
-	if !ok || scheme == "" {
-		return Endpoint{}, ErrEndpoint
-	}
-	for i, name := range schemes {
-		if scheme == name {
-			e.transport = Transport(i)
-			break
-		}
-	}
-	if e.transport == 0 {
-		return Endpoint{}, ErrEndpoint
-	}
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		e.path = rest[slash:]
-		rest = rest[:slash]
-		if (e.transport != WS && e.transport != WSS) || !validPath(e.path) {
-			return Endpoint{}, ErrEndpoint
-		}
-	}
-	host, port, err := net.SplitHostPort(rest)
-	if err != nil || !validHost(host, e.transport) {
-		return Endpoint{}, ErrEndpoint
-	}
-	number, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || number == 0 {
-		return Endpoint{}, ErrEndpoint
-	}
-	e.host, e.port = host, uint16(number)
-	// Also checks brackets, decimal spelling and unused Base32 bits.
-	if e.String() != s {
-		return Endpoint{}, ErrEndpoint
-	}
-	return e, nil
+	return Endpoint{address: a}, nil
 }
 
 func validHost(host string, transport Transport) bool {
