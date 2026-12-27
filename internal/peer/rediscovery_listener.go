@@ -31,6 +31,7 @@ type sharedWaits struct {
 
 type listenerRevision struct {
 	self     *listenerRevision
+	stopped  chan struct{}
 	selected *selectedListener
 	table    *sharedWaits
 	unknown  []*provisionalHello // receipt order, under table.mu
@@ -79,7 +80,7 @@ func newSharedWaits(b budgets) *sharedWaits {
 // Bind the mutable queue to this exact handle. A copied revision
 // cannot share a backing slice or outlive retirement of its original.
 func (t *sharedWaits) selection() *listenerRevision {
-	s := &listenerRevision{table: t}
+	s := &listenerRevision{table: t, stopped: make(chan struct{})}
 	s.self = s
 	return s
 }
@@ -234,8 +235,7 @@ func (t *sharedWaits) retire(s *listenerRevision) {
 	if s == nil || s.self != s || s.table != t || s.retired {
 		return
 	}
-	s.retired = true
-	s.unknown = nil
+	s.retireLocked()
 	for _, w := range t.waits {
 		if w.route == s {
 			t.end(w, waitStopped)
@@ -245,5 +245,15 @@ func (t *sharedWaits) retire(s *listenerRevision) {
 		if h.route == s {
 			delete(t.hellos, h)
 		}
+	}
+}
+
+// Publish retirement even to a standing New request that has already
+// removed its provisional hello from the table.
+func (s *listenerRevision) retireLocked() {
+	if !s.retired {
+		s.retired = true
+		s.unknown = nil
+		close(s.stopped)
 	}
 }

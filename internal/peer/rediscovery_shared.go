@@ -14,6 +14,7 @@ import (
 type selectedListener struct {
 	routingSecret
 	invalidated <-chan struct{}
+	disabled    chan struct{}
 	owner       *localOwner
 	route       *listenerRevision
 	choice      retrySelection
@@ -64,8 +65,8 @@ func (o *localOwner) selectListener(
 		slot.listeners = make(chan struct{})
 	}
 	l := &selectedListener{
-		invalidated: slot.listeners,
-		owner:       o, route: o.listeners.selection(), choice: s, standing: standing,
+		invalidated: slot.listeners, disabled: make(chan struct{}),
+		owner: o, route: o.listeners.selection(), choice: s, standing: standing,
 	}
 	l.route.selected = l
 	l.choice.shared = l
@@ -83,6 +84,10 @@ func (l *selectedListener) active() bool {
 		return false
 	}
 	select {
+	case <-l.disabled:
+		return false
+	case <-l.route.stopped:
+		return false
 	case <-l.invalidated:
 		return false
 	case <-s.owner:
@@ -99,6 +104,12 @@ func (l *selectedListener) retire() {
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
 	if l.choice.shared == l {
+		select {
+		case <-l.disabled:
+			return
+		default:
+			close(l.disabled)
+		}
 		l.route.table.retire(l.route)
 	}
 }
@@ -111,8 +122,7 @@ func (t *sharedWaits) invalidate(peer attest.PublicIdentity, all bool) {
 	t.closed = t.closed || all
 	affected := func(r *listenerRevision) bool {
 		if all || r.selected != nil && r.selected.choice.pin.Identity == peer {
-			r.retired = true
-			r.unknown = nil
+			r.retireLocked()
 			return true
 		}
 		return false

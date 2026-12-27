@@ -44,6 +44,7 @@ func (s *retrySelection) enabled(side role) bool {
 // ID, ownership evidence and fallback preference on the peer side.
 type ownedSearch struct {
 	routingSecret
+	prepared  *setup
 	wait      *listenerWait
 	boundary  listenerStamp
 	owner     *localOwner

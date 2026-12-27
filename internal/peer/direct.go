@@ -170,6 +170,19 @@ func directResponder(
 	if err := peerpin.CheckContext(a.ctx); err != nil {
 		return nil, err
 	}
+	return responderFrames(a, w, first, func() error {
+		if !time.Now().Before(cutoff) {
+			return context.DeadlineExceeded
+		}
+		return conn.SetDeadline(end)
+	})
+}
+
+// The first inbound hello is complete only after RFC007 framing and
+// validation. Transition before reading any bytes of ResponderAuth.
+func responderFrames(
+	a *pending, w carrier, first []byte, validated func() error,
+) (*verified, error) {
 	if err := writeFrame(w, first); err != nil {
 		return nil, err
 	}
@@ -181,11 +194,7 @@ func directResponder(
 	if err != nil {
 		return nil, err
 	}
-	if !time.Now().Before(cutoff) {
-		h.discard()
-		return nil, context.DeadlineExceeded
-	}
-	if err := conn.SetDeadline(end); err != nil {
+	if err := validated(); err != nil {
 		h.discard()
 		return nil, err
 	}
@@ -228,7 +237,7 @@ func (x *setup) dialVerified(
 	if err != nil {
 		return zero, err
 	}
-	if v.path.broker {
+	if v.path.broker || x.paired != nil {
 		if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 			return zero, err
 		}

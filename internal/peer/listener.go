@@ -14,33 +14,11 @@ func (s *slot) admitHello(raw []byte) (*parsedHello, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := s.pool
-	a.mu.Lock()
-	now := time.Now()
-	if err := s.liveLocked(waiting, now); err != nil {
-		a.mu.Unlock()
+	dropped, err := s.stageHello()
+	if err != nil {
 		return nil, err
 	}
-	var dropped *slot
-	if len(a.hello) >= a.cap.hello {
-		dropped = victim(a.hello, s.network)
-	}
-	if s.shared != nil {
-		h, err := s.recordHello(dropped)
-		if err != nil {
-			a.mu.Unlock()
-			return nil, err
-		}
-		s.provisional, now = h, h.at
-	}
-	if dropped != nil {
-		dropped.failLocked(ErrEvicted)
-	}
-	a.hello = append(a.hello, s)
-	s.unqueueLocked()
-	s.handoff = now
-	s.armLocked(helloStage, now.Add(helloBudget))
-	a.mu.Unlock()
+	a := s.pool
 	if dropped != nil {
 		dropped.close()
 	}
@@ -60,6 +38,48 @@ func (s *slot) admitHello(raw []byte) (*parsedHello, error) {
 		return nil, context.Cause(s.ctx)
 	}
 	return first, nil
+}
+
+// A single-ID pool listener transitions the discovery owner at the
+// exact admission sample. Acquire the book first. Release both locks
+// before closing any victim or waiting for an available worker.
+func (s *slot) stageHello() (*slot, error) {
+	if p := s.prebound; p != nil {
+		book := p.search.owner.book
+		book.mu.Lock()
+		defer book.mu.Unlock()
+	}
+	a := s.pool
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if err := s.liveLocked(waiting, now); err != nil {
+		return nil, err
+	}
+	var dropped *slot
+	if len(a.hello) >= a.cap.hello {
+		dropped = victim(a.hello, s.network)
+	}
+	if s.shared != nil {
+		h, err := s.recordHello(dropped)
+		if err != nil {
+			return nil, err
+		}
+		s.provisional, now = h, h.at
+	}
+	if s.prebound != nil {
+		if err := s.prebound.handoff(now); err != nil {
+			return nil, err
+		}
+	}
+	if dropped != nil {
+		dropped.failLocked(ErrEvicted)
+	}
+	a.hello = append(a.hello, s)
+	s.unqueueLocked()
+	s.handoff = now
+	s.armLocked(helloStage, now.Add(helloBudget))
+	return dropped, nil
 }
 
 // Called by authenticate directly after both proofs and Finished. The
@@ -152,7 +172,7 @@ func (s *slot) accept() (_ *verified, err error) {
 		if err := s.live(helloStage); err != nil {
 			return nil, err
 		}
-		if pending.path.broker && i == 1 {
+		if (pending.path.broker || s.prebound != nil || s.shared != nil) && i == 1 {
 			err := checkRevision(s.ctx, pending.pins, pending.before, pending.key)
 			if err != nil {
 				return nil, err

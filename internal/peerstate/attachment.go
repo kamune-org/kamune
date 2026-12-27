@@ -27,6 +27,18 @@ func (d *Decision) prior(p Prior) (*Entry, Access, error) {
 	return s, Access{Binding: s.Binding, DenyFallback: p.DenyFallback}, nil
 }
 
+// Ownership checks the retained evidence for a contention decision.
+// A pending holder has priority over another request's fallback policy,
+// even if the data is missing. This check never authorizes attachment.
+func (d *Decision) Ownership(p Prior) error {
+	s, x, err := d.prior(p)
+	if err != nil {
+		return err
+	}
+	_, err = s.Evaluate(x, d.now)
+	return err
+}
+
 func (d *Decision) Request(p Prior) (Mode, error) {
 	s, x, err := d.prior(p)
 	if err != nil {

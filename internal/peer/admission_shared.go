@@ -6,6 +6,10 @@ import "context"
 // Refuse invalid combinations before displacing a waiting connection.
 func (in *incoming) checkShared() error {
 	r := in.shared
+	if p := in.prebound; p != nil && (r != nil || in.oneTime ||
+		in.cutoff.IsZero() || p.shared != nil || p.search == nil || p.ticket == nil) {
+		return ErrRouting
+	}
 	if r == nil {
 		return nil
 	}

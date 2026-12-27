@@ -162,8 +162,9 @@ func (x *setup) request(recoveryApproved bool) (request, error) {
 		x.plan.Before.Generation != (peerstate.Generation{})) {
 		return request{}, ErrOutcome
 	}
-	if x.paired != nil && (recoveryApproved || x.plan.Requested != "" ||
-		x.plan.Before != x.paired.before) {
+	if p := x.paired; p != nil && (recoveryApproved || x.plan.Before != p.before ||
+		x.plan.Requested == "" && !p.permitsNew() ||
+		x.plan.Requested != "" && !p.permitsPrior(x)) {
 		return request{}, ErrOutcome
 	}
 	r := request{mode: wantNew, generation: generation(x.plan.Before.Generation)}
@@ -201,6 +202,11 @@ func (x *setup) respond(
 	}
 	d := decision{generation: generation(x.plan.Before.Generation)}
 	req := v.h.req
+	var match sharedDisposition
+	if x.paired != nil && result == peerstate.Agreement &&
+		x.plan.Before == x.paired.before {
+		match = x.correlate(req)
+	}
 	switch {
 	case req.mode == wantRecovery:
 		if result == peerstate.Disagreement && x.plan.ApprovedRecovery {
@@ -216,8 +222,18 @@ func (x *setup) respond(
 		result != peerstate.Agreement || d.generation != (generation{}) ||
 		req.generation != (generation{})):
 		d.outcome, d.reason = stop, policyRefusal
-	case x.paired != nil && (req.mode != wantNew || req.id != "" ||
-		result != peerstate.Agreement || x.plan.Before != x.paired.before):
+	case x.paired != nil && (match == sharedNoWait || match == sharedDuplicate):
+		owned, err := x.contention(req.id)
+		if err != nil {
+			return decision{}, err
+		}
+		if owned {
+			d.outcome = busy
+		} else {
+			d.outcome, d.reason = stop, continuationUnavailable
+		}
+	case x.paired != nil && match != sharedMatched &&
+		(match != sharedUnrelatedNew || !x.paired.permitsNew()):
 		d.outcome, d.reason = stop, policyRefusal
 	case req.mode == wantNew:
 		d.outcome = newSession
@@ -225,19 +241,10 @@ func (x *setup) respond(
 		if err := x.live(); err != nil {
 			return decision{}, err
 		}
-		err := x.prior(req.id)
-		if err == nil {
-			err = o.decide(x.pin, func(tx *peerstate.Decision) error {
-				if err := x.live(); err != nil {
-					return err
-				}
-				reply, err := tx.Respond(x.plan.Prior, peerstate.Mode(req.mode))
-				d.outcome = outcome(reply)
-				return x.checkPrior(tx, err)
-			})
-		}
+		reply, err := x.respondPrior(req)
 		switch {
 		case err == nil:
+			d.outcome = reply
 			o.held[req.id] = x
 		case errors.Is(err, peerstate.ErrBusy):
 			d.outcome = busy

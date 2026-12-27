@@ -1,6 +1,7 @@
 package peer
 
 import (
+	"context"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peerstate"
@@ -55,9 +56,15 @@ func (q *ownedSearch) queued(
 func (q *ownedSearch) claim(
 	t *retryTicket, selected retrySelection,
 ) (time.Time, retryDecision, error) {
-	o, r := q.owner, q.clock
-	o.book.mu.Lock()
-	defer o.book.mu.Unlock()
+	q.owner.book.mu.Lock()
+	defer q.owner.book.mu.Unlock()
+	return q.claimLocked(t, selected)
+}
+
+func (q *ownedSearch) claimLocked(
+	t *retryTicket, selected retrySelection,
+) (time.Time, retryDecision, error) {
+	r := q.clock
 	if !r.current(t) || r.stage != queuedAttempt {
 		return time.Time{}, retryDecision{}, nil
 	}
@@ -88,15 +95,43 @@ func (q *ownedSearch) claim(
 func (q *ownedSearch) report(
 	t *retryTicket, result attemptResult,
 ) (retryDecision, error) {
+	return q.reportFor(nil, t, result)
+}
+
+// Only the setup holding the claim may complete it, after releasing
+// its reservation and closing its old leg. A delayed service callback
+// cannot advance a search while the peer driver is still running.
+func (q *ownedSearch) reportFor(
+	x *setup, t *retryTicket, result attemptResult,
+) (retryDecision, error) {
 	o, r := q.owner, q.clock
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
+	if q.prepared != x {
+		return retryDecision{}, nil
+	}
+	q.prepared = nil
 	if !r.current(t) {
+		if x != nil && r.stage == searchEnded {
+			return retryDecision{action: retryStop}, nil
+		}
 		return retryDecision{}, nil
 	}
 	// The old direction and the phase switch share one decision instant.
 	now := q.transitionTime()
 	if result != searchCommitted && result != searchTerminal {
+		// Cleanup cancels the driver's child. A separate attempt
+		// parent may also have ended while Close was blocking.
+		if x != nil {
+			if !now.Before(x.paired.end) {
+				return r.end(retryStop), context.DeadlineExceeded
+			}
+			select {
+			case <-x.paired.reconnect.attempt:
+				return r.end(retryStop), context.Canceled
+			default:
+			}
+		}
 		if err := q.policyAt(now); err != nil {
 			return r.end(retryStop), err
 		}

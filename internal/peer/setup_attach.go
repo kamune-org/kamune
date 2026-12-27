@@ -20,7 +20,9 @@ func (x *setup) matches(a attachment) bool {
 		return false
 	}
 	if p := x.paired; p != nil && (x.plan.Before != p.before ||
-		a.req.mode != wantNew || a.req.id != "" || a.result.outcome != newSession ||
+		a.req.id == "" && (!p.permitsNew() || a.req.mode != wantNew ||
+			a.result.outcome != newSession) ||
+		a.req.id != "" && !p.permitsPrior(x) ||
 		a.req.generation != generation(p.before.Generation) ||
 		a.result.generation != a.req.generation) {
 		return false
@@ -157,6 +159,14 @@ func (x *setup) attach(
 		handle: installed.Handle, revision: after,
 	}
 	o.links[a.id] = link
+	if x.paired != nil && x.paired.reconnect != nil {
+		p := x.paired.reconnect
+		p.committed = true
+		if p.shared == nil {
+			p.search.clock.end(retryAttached)
+			p.search.prepared = nil
+		}
+	}
 	if o.listeners != nil && a.req.id != "" {
 		o.listeners.attached(a.req.id, x.slot)
 	}

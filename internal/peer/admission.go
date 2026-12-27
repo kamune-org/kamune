@@ -83,6 +83,7 @@ func newAdmission(b budgets) *admission {
 type incoming struct {
 	wire          carrier
 	shared        *listenerRevision
+	prebound      *reconnectSetup
 	start, cutoff time.Time
 	policy        policy
 	revision      uint64
