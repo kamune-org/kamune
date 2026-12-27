@@ -10,6 +10,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/internal/servicepin"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -58,6 +59,7 @@ func newV3Memory() (*v3Store, error) {
 	return &v3Store{&v3Context{
 		scope: peerpin.NewScope(key), v3Secrets: v3Secrets{
 			key: key, ledger: peerstate.NewLedger(key.Identity()),
+			services: servicepin.New(),
 		},
 	}}, nil
 }
@@ -127,6 +129,8 @@ func (s *v3Context) load(tx *bolt.Tx) (*bolt.Bucket, v3PinTable, error) {
 		return nil, nil, err
 	}
 	l.Discard()
+	// This includes the entire sealed deployment table authenticated
+	// at unlock or committed by this writer. Its live value is immutable.
 	if v3Image(b) != s.image {
 		return nil, nil, ErrV3Changed
 	}

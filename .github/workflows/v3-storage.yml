@@ -43,6 +43,10 @@ jobs:
         run: |
           go version
           go test -race -count=1 -v -run '^TestV3' ./internal/engine
+      - name: Check deployment pins and invitation endpoints
+        run: >-
+          go test -race -count=1 ./internal/servicepin
+          ./internal/serviceaddr ./internal/invitation
       - name: Check durable transitions and UDP admission
         run: go test -race -count=1 ./internal/peerstate ./internal/udppath
       - name: Check native relay and broker exchanges and frozen vectors

@@ -34,7 +34,7 @@ func TestV3SealedPeers(t *testing.T) {
 	peer := readV3Leaf(t, s, "peers")
 	a.Len(peer, 52+2236)
 	ad := valueAD([][]byte{[]byte(v3Bucket)}, []byte("peers"))
-	ad = append(ad, 3, 1, 1, 3)
+	ad = append(ad, 3, 1, 1, 4)
 	ad = append(ad, readV3Leaf(t, s, "id")...)
 	ad = append(ad, readV3Leaf(t, s, "salt")...)
 	local, err := s.key.Identity().MarshalBinary()
@@ -104,7 +104,7 @@ func TestV3InRunImage(t *testing.T) {
 	}))
 	// A valid earlier table with unchanged pins, or a changed immutable
 	// credential, cannot replace this lifetime's last committed image.
-	for _, name := range []string{"peers", "wrapped", "identity", "ed25519", "mldsa65"} {
+	for _, name := range []string{"peers", "services", "wrapped", "identity", "ed25519", "mldsa65"} {
 		good := readV3Leaf(t, s, name)
 		bad := bytes.Clone(good)
 		bad[0] ^= 1

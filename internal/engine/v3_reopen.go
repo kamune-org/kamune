@@ -12,7 +12,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Full-ledger rewrites reached 1 MiB with 4, 16 and 64 KiB pages.
+// Full peer and service tables reached 2 MiB with 64 KiB pages.
 // Allow room for Bolt's contiguous allocations and terminal updates.
 // Keep the same power-of-two limit on snapshots and writable growth.
 const v3BootstrapLimit = 4 << 20

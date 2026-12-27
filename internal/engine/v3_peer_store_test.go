@@ -19,6 +19,8 @@ import (
 
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/internal/servicepin"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 var v3TestStart = time.Unix(1_800_000_000, 1234).UTC()
@@ -137,11 +139,16 @@ func testV3PeerBounds(t *testing.T, page int) {
 		_, err := v3TestSession(l, l.Peers[pin.Identity], 256, at)
 		return err
 	}), peerstate.ErrCapacity)
+	service := fillServicesV3(t, s)
+	a.Len(readV3Leaf(t, s, "services"), 163853)
+	identities := [2]attest.PublicIdentity{syntheticV3Peer(t, 181), service.Identity()}
 	rewrites := 8
 	if os.Getpagesize() == page {
 		rewrites = 64
 	}
 	for i := range rewrites {
+		service, err = s.commitService(t.Context(), service, servicepin.Replace, identities[i%2])
+		a.NoError(err, "replacement %d", i)
 		a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 			l.Floor++
 			return nil
@@ -159,6 +166,7 @@ func testV3PeerBounds(t *testing.T, page int) {
 	a.NoError(err)
 	defer func() { a.NoError(next.Close()) }()
 	rev := pinSnapshot(t, next.pinsFor(pin.Contact))
+	a.Equal(service.Snapshot, serviceReadV3(t, next, service.Installation(), service.Key()).Snapshot)
 	a.Len(next.ledger.Sessions, 256)
 	a.Len(next.ledger.Peers, 32)
 	for _, r := range next.ledger.Peers {
@@ -182,6 +190,7 @@ func testV3PeerBounds(t *testing.T, page int) {
 	}))
 	a.Zero(next.ledger.Peers[rev.Identity].Generation)
 	a.Len(next.ledger.Sessions, 256)
+	a.Equal(service.Snapshot, serviceReadV3(t, next, service.Installation(), service.Key()).Snapshot)
 	t.Logf("database after terminal update: %d bytes", size())
 }
 

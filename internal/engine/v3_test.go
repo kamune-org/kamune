@@ -228,7 +228,7 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins", "peers"} {
+	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins", "peers", "services"} {
 		key := []byte(name)
 		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
 			return b.Delete(key)
@@ -241,6 +241,9 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		return b.Put([]byte("format"), []byte{4, 1, 1})
 	})
 	mutate("previous seven-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("services")); err != nil {
+			return err
+		}
 		if err := b.Delete([]byte("peers")); err != nil {
 			return err
 		}
@@ -250,11 +253,35 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		return b.Put([]byte("format"), []byte{3, 1, 1})
 	})
 	mutate("previous eight-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("services")); err != nil {
+			return err
+		}
 		if err := b.Delete([]byte("peers")); err != nil {
 			return err
 		}
 		return b.Put([]byte("format"), []byte{3, 1, 1, 2})
 	})
+	mutate("previous nine-field prototype", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("services")); err != nil {
+			return err
+		}
+		return b.Put([]byte("format"), []byte{3, 1, 1, 3})
+	})
+	mutate("previous marker with service table", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("format"), []byte{3, 1, 1, 3})
+	})
+	mutate("nested service bucket", ErrV3Format, func(b *bolt.Bucket) error {
+		if err := b.Delete([]byte("services")); err != nil {
+			return err
+		}
+		_, err := b.CreateBucket([]byte("services"))
+		return err
+	})
+	for _, n := range []int{46, 40 + 5 + 2010, 163854} {
+		mutate("invalid service table size", ErrV3Format, func(b *bolt.Bucket) error {
+			return b.Put([]byte("services"), make([]byte, n))
+		})
+	}
 	mutate("nested peer bucket", ErrV3Format, func(b *bolt.Bucket) error {
 		if err := b.Delete([]byte("peers")); err != nil {
 			return err

@@ -16,6 +16,7 @@ import (
 
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
 // Exit without running any cleanup, with the relevant handles still live.
@@ -143,6 +144,74 @@ func TestV3EnrollmentProcessExit(t *testing.T) {
 					a.EqualValues(1, got.Number)
 				}
 				a.NoError(s.Close())
+			}
+		})
+	}
+}
+
+func TestV3ServiceProcessExit(t *testing.T) {
+	const stopped = 45
+	pass := []byte("test")
+	a := require.New(t)
+	ref := servicepin.Installation{1}
+	saved := serviceKeyV3(t, "wss://first:443")
+	target := serviceKeyV3(t, "udp://second:2")
+	old, replacement := syntheticV3Peer(t, 91), syntheticV3Peer(t, 92)
+	if args := flag.Args(); len(args) == 3 && args[0] == "v3-service-exit" {
+		s, err := reopenV3(args[2], pass)
+		a.NoError(err)
+		defer runtime.KeepAlive(s)
+		snap := serviceReadV3(t, s, ref, target)
+		a.Equal(old, snap.Identity())
+		a.False(snap.Associated())
+		if args[1] == "before" {
+			s.db = pinTransaction{v3Database: s.db, after: func() { os.Exit(stopped) }}
+		}
+		result, err := s.commitService(t.Context(), snap, servicepin.Replace, replacement)
+		a.NoError(err)
+		a.EqualValues(2, result.Number())
+		a.Equal("after", args[1])
+		os.Exit(stopped)
+	}
+	exe, err := os.Executable()
+	a.NoError(err)
+	for _, stage := range []string{"before", "after"} {
+		t.Run(stage, func(t *testing.T) {
+			a := require.New(t)
+			path := filepath.Join(t.TempDir(), "services")
+			local, err := createV3Store(path, pass)
+			a.NoError(err)
+			s, err := reopenV3(path, pass)
+			a.NoError(err)
+			serviceEditV3(t, s, serviceReadV3(t, s, ref, saved), servicepin.Enroll, old)
+			a.NoError(s.Close())
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestV3ServiceProcessExit$",
+				"--", "v3-service-exit", stage, path)
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			a.ErrorAs(err, &exit, "%s", out)
+			a.Equal(stopped, exit.ExitCode(), "%s", out)
+			for range 2 {
+				next, err := reopenV3(path, pass)
+				a.NoError(err)
+				a.Equal(local, next.key.Identity())
+				previous := serviceReadV3(t, next, ref, saved)
+				fresh := serviceReadV3(t, next, ref, target)
+				a.True(previous.Associated())
+				a.Equal(previous.Identity(), fresh.Identity())
+				a.Equal(previous.Number(), fresh.Number())
+				if stage == "before" {
+					a.False(fresh.Associated())
+					a.Equal(old, fresh.Identity())
+					a.EqualValues(1, fresh.Number())
+				} else {
+					a.True(fresh.Associated())
+					a.Equal(replacement, fresh.Identity())
+					a.EqualValues(2, fresh.Number())
+				}
+				a.NoError(next.Close())
 			}
 		})
 	}
