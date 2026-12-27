@@ -103,6 +103,17 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 		driver: p.driver, records: records, grant: grant, owner: owner,
 		channel: ready.channel, done: make(chan struct{}), life: life, stop: stop,
 	}
+	d := p.driver
+	d.mu.Lock()
+	if d.stopped || d.active != nil {
+		d.mu.Unlock()
+		stop()
+		owner.close()
+		grant.Close()
+		return nil, errV3Closed
+	}
+	d.active, d.busy = o, true
+	d.mu.Unlock()
 	go o.retire()
 	return o, nil
 }
@@ -211,7 +222,7 @@ wait:
 	defer o.reader.Unlock()
 	o.writer.Lock()
 	defer o.writer.Unlock()
-	o.driver.release()
+	o.driver.release(o)
 	close(o.done)
 }
 

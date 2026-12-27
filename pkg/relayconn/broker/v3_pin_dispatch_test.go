@@ -113,6 +113,9 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 		err = os.ErrDeadlineExceeded
 	}
 	if h != nil {
+		if err == nil && o.draining {
+			err = errV3Closed
+		}
 		t := o.live[h.create]
 		if t == nil || t.handle != h {
 			// A provisional match or refusal can already be terminal.

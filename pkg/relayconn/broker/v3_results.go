@@ -11,14 +11,27 @@ import (
 // reserves one result slot. ACK-only receipts use a separate budget.
 type v3Results struct {
 	v3Redacted
-	waiting map[*v3Handle]v3LocalMatch
-	alarm   chan struct{}
+	waiting  map[*v3Handle]v3LocalMatch
+	alarm    chan struct{}
+	ended    chan struct{}
+	launches int
 }
 
 func newResultsV3() *v3Results {
 	return &v3Results{
-		waiting: make(map[*v3Handle]v3LocalMatch), alarm: make(chan struct{}, 1),
+		waiting: make(map[*v3Handle]v3LocalMatch),
+		alarm:   make(chan struct{}, 1), ended: make(chan struct{}),
 	}
+}
+
+// End pending admission at the start of orderly shutdown or at
+// channel retirement, whichever happens first. The broker remains
+// usable only to settle outstanding requests.
+func (o *v3ClientOwner) stopAdmission() {
+	if !o.draining && o.results != nil {
+		close(o.results.ended)
+	}
+	o.draining = true
 }
 
 type v3Report struct {
@@ -56,13 +69,14 @@ type v3LocalMatch struct {
 	route    v3Route
 	response v3Operation
 	channel  v3ID
+	use      byte
 }
 
 func (o *v3ClientOwner) full() bool {
 	n := len(o.live)
 	if o.results != nil {
 		o.expireMatches(o.c.clock.Now())
-		n += len(o.results.waiting)
+		n += len(o.results.waiting) + o.results.launches
 	}
 	return n >= v3HandleLimit
 }
@@ -105,7 +119,8 @@ func (t *v3Task) settle(cause error) {
 	h.settled <- cause
 }
 
-func (o *v3ClientOwner) retain(h *v3Handle, op v3Operation, d v3Delivery) {
+func (o *v3ClientOwner) retain(t *v3Task, op v3Operation, d v3Delivery) {
+	h := t.handle
 	if !o.tracks(h) {
 		return
 	}
@@ -115,6 +130,7 @@ func (o *v3ClientOwner) retain(h *v3Handle, op v3Operation, d v3Delivery) {
 	}
 	o.results.waiting[h] = v3LocalMatch{
 		delivery: d, response: op, until: end, route: o.route, channel: o.c.id,
+		use: t.change.reg.assoc.register.use,
 	}
 	h.answer(op)
 }
@@ -177,6 +193,13 @@ func (o *v3ClientOwner) take(
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return o.takeLocked(ctx, h)
+}
+
+func (o *v3ClientOwner) takeLocked(
+	ctx context.Context, h *v3Handle,
+) (v3LocalMatch, error) {
+	c := o.c
 	var zero v3LocalMatch
 	if !o.tracks(h) || !h.report.published {
 		return zero, errV3Association
@@ -188,11 +211,7 @@ func (o *v3ClientOwner) take(
 	if !ok {
 		return zero, errV3Association
 	}
-	op := v.response
-	self := readAddressV3(c.observed[:])
-	if v.channel != c.id || v.route != o.route || op.kind != v3Matched ||
-		op.create != h.create || op.role != o.role || self != op.self ||
-		!o.policy.permits(self, op.peer) {
+	if o.draining || !o.matches(h, v) {
 		o.abandon(h)
 		return zero, errV3Association
 	}
@@ -210,4 +229,12 @@ func (o *v3ClientOwner) take(
 		return zero, errV3Expired
 	}
 	return v, nil
+}
+
+func (o *v3ClientOwner) matches(h *v3Handle, v v3LocalMatch) bool {
+	op := v.response
+	self := readAddressV3(o.c.observed[:])
+	return v.channel == o.c.id && v.route == o.route && op.kind == v3Matched &&
+		op.create == h.create && op.role == o.role && self == op.self &&
+		o.policy.permits(self, op.peer)
 }

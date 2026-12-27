@@ -27,6 +27,9 @@ func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
 	if err := o.check(); err != nil {
 		return nil, err
 	}
+	if o.draining {
+		return nil, errV3Closed
+	}
 	a, ok := o.c.binding.authority.(*pinAuthorityV3)
 	if !ok || a.channel != p.channel || o.route != p.driver.endpoint.route {
 		return nil, errV3Trust

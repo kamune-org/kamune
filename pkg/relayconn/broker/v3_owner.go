@@ -59,6 +59,7 @@ type v3ClientOwner struct {
 	loss     uint8
 	renewal  uint8
 	running  bool
+	draining bool
 }
 
 // One local authorization for this exact request. Only test code
@@ -106,10 +107,10 @@ func (h *v3Handle) finish(err error) {
 
 type v3Task struct {
 	v3Redacted
-	inviter v3Inviter
 	handle  *v3Handle
 	change  *v3Mutation
 	watch   *list.Element
+	inviter v3Inviter
 }
 
 func (c *v3Channel) own(
@@ -198,6 +199,7 @@ func (o *v3ClientOwner) retire() {
 	default:
 		close(o.ended)
 	}
+	o.stopAdmission()
 	for _, t := range o.live {
 		t.change.reg.stop()
 		t.settle(errV3Uncertain)
@@ -299,6 +301,9 @@ func (o *v3ClientOwner) beginWrite(
 	if err := o.canWrite(w); err != nil {
 		return nil, v3Handoff{}, err
 	}
+	if o.draining {
+		return nil, v3Handoff{}, errV3Closed
+	}
 	op := req.register
 	if req.service != o.service || op.role != o.role {
 		return nil, v3Handoff{}, errV3Trust
@@ -375,7 +380,13 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 	if t == nil || t.handle != h || t.change.closing {
 		return errV3Association
 	}
-	now := c.clock.Now()
+	return o.cancelTask(t)
+}
+
+// Shutdown also withdraws an unpublished but acknowledged request.
+func (o *v3ClientOwner) cancelTask(t *v3Task) error {
+	h := t.handle
+	now := o.c.clock.Now()
 	t.change.reg.unshare()
 	if h.report != nil {
 		h.report.canceled = true

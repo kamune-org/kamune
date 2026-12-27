@@ -22,35 +22,52 @@ import (
 // consume their socket reservation. The path reader stays independent.
 type pinDriverV3 struct {
 	v3Redacted
-	endpoint *v3Endpoint
-	policy   v3AddressPolicy
-	role     engine.V3TestBrokerRole
-	mu       sync.Mutex
-	busy     bool
+	endpoint      *v3Endpoint
+	policy        v3AddressPolicy
+	role          engine.V3TestBrokerRole
+	active        *pinnedV3
+	starting      *pinConnectV3
+	paths         *pinPathsV3
+	mu            sync.Mutex
+	busy, stopped bool
 }
 
-func (d *pinDriverV3) release() {
+type pinConnectV3 struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (d *pinDriverV3) release(p *pinnedV3) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.role == engine.V3TestListen {
-		d.busy = false
+	if d.active == p {
+		d.active = nil
+		if d.starting == nil && d.role == engine.V3TestListen {
+			d.busy = false
+		}
 	}
 }
 
 func (d *pinDriverV3) connect(caller context.Context, setup engine.V3TestBrokerSetup) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
 	var none engine.V3TestBrokerQuestion
 	d.mu.Lock()
-	if d.busy {
+	if d.busy || d.stopped {
 		d.mu.Unlock()
 		return nil, none, errV3Flight
 	}
-	d.busy = true
+	caller, cancel := context.WithCancel(caller)
+	start := &pinConnectV3{cancel: cancel, done: make(chan struct{})}
+	d.busy, d.starting = true, start
 	d.mu.Unlock()
-	var adopted bool
 	defer func() {
-		if !adopted {
-			d.release()
+		cancel()
+		d.mu.Lock()
+		if d.active == nil && d.role == engine.V3TestListen {
+			d.busy = false
 		}
+		d.starting = nil
+		close(start.done)
+		d.mu.Unlock()
 	}()
 	e := d.endpoint
 	r := v3Reservation{clock: clock.Real(), route: e.route, limits: capsV3(), budget: v3SetupBudget}
@@ -71,28 +88,48 @@ func (d *pinDriverV3) connect(caller context.Context, setup engine.V3TestBrokerS
 	}
 	stop := context.AfterFunc(caller, setup.Cancel)
 	defer stop()
-	ctx := p.exchange.WireContext()
-	deadline, ok := ctx.Deadline()
-	if !ok || !time.Now().Before(deadline) {
-		return nil, none, errV3Expired
-	}
-	s.budget = min(s.budget, deadline.Sub(s.start))
-	if err := driveFlightV3(ctx, e, x, probe, nil); err != nil {
-		return nil, none, err
-	}
-	wire, q, err := p.confirm()
-	if err != nil {
+	if q, err := p.flights(caller, probe); err != nil {
 		return nil, q, err
-	}
-	if err := driveFlightV3(ctx, e, x, wire, p.recheck); err != nil {
-		return nil, none, err
 	}
 	owner, err := p.adopt(caller)
 	if err != nil {
 		return nil, none, err
 	}
-	adopted = true
 	return owner, none, nil
+}
+
+// Both the caller and the claimed ticket bound the wire work.
+// Adoption ends the ticket context even on success.
+func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3TestBrokerQuestion, error) {
+	var none engine.V3TestBrokerQuestion
+	x, e := p.timer, p.driver.endpoint
+	s := x.attempt.state
+	ticket := p.exchange.WireContext()
+	deadline, ok := ticket.Deadline()
+	if !ok || !time.Now().Before(deadline) {
+		return none, errV3Expired
+	}
+	ctx, cancel := context.WithDeadline(caller, deadline)
+	defer cancel()
+	//nolint:contextcheck // Store revocation must also end a live caller's flight.
+	stop := context.AfterFunc(ticket, cancel)
+	defer stop()
+	if err := ticket.Err(); err != nil {
+		return none, err
+	}
+	end, _ := ctx.Deadline()
+	s.budget = min(s.budget, end.Sub(s.start))
+	if err := driveFlightV3(ctx, e, x, probe, nil); err != nil {
+		return none, err
+	}
+	wire, q, err := p.confirm()
+	if err != nil {
+		return q, err
+	}
+	if err := driveFlightV3(ctx, e, x, wire, p.recheck); err != nil {
+		return none, err
+	}
+	return none, nil
 }
 
 func pinAttemptV3(s *v3Setup, role engine.V3TestBrokerRole) engine.V3TestBrokerAttempt {

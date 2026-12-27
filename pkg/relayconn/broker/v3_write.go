@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"time"
 )
@@ -174,6 +175,15 @@ func (w *v3BrokerWriter) check(at time.Time) error {
 }
 
 func (w *v3BrokerWriter) send(raw []byte) error {
+	if w.endpoint == nil {
+		return errV3Closed
+	}
+	return w.writeTo(raw, w.endpoint.route.remote)
+}
+
+// The tagged listener also uses this one-shot reservation for its
+// validated kick. It never changes an unrelated path's deadline.
+func (w *v3BrokerWriter) writeTo(raw []byte, to netip.AddrPort) error {
 	e, ctx := w.endpoint, w.ctx
 	if e == nil || w.sent {
 		return errV3Closed
@@ -195,7 +205,7 @@ func (w *v3BrokerWriter) send(raw []byte) error {
 	if err := w.check(time.Now()); err != nil {
 		return err
 	}
-	_, err := e.write(raw, net.UDPAddrFromAddrPort(e.route.remote))
+	_, err := e.write(raw, net.UDPAddrFromAddrPort(to))
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
