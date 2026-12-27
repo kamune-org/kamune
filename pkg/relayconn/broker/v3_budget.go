@@ -9,7 +9,7 @@ import (
 // Independent of path admission, channel traffic and registration
 // quotas. These are private test ceilings for a single broker service.
 const (
-	v3HelloCost = v3CLen + v3SLen + 7*v3SOffset
+	v3HelloCost = v3CLen + v3ServerFlight
 	v3ReadyCost = v3ConfirmLen + v3ReadyLen
 )
 

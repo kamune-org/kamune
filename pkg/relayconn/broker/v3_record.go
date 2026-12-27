@@ -63,7 +63,8 @@ func (u *v3Usage) count(n int, l v3Limits) bool {
 	return u.records == l.records || u.bytes == l.bytes
 }
 
-// The only transition from a provisional setup is in the test driver.
+// The private service installs its side at Ready. Only the test driver
+// can install the client side after checking the prior approval.
 // Copies share one key lifetime, one receive window and both counters.
 type v3Records struct {
 	v3Redacted

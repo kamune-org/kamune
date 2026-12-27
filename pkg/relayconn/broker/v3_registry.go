@@ -31,7 +31,7 @@ func registryCapsV3() v3RegistryLimits {
 // One service instance and one clock, shared with its channels.
 // Always take mu before the channel locks. The service owner controls
 // all channel transitions. No client credential, pin or token belongs
-// here. Only the private test driver attaches verified channels.
+// here. The private setup service and tests attach verified channels.
 type v3Registry struct {
 	v3Redacted
 	clock                       clock.Clock
@@ -113,6 +113,11 @@ func (r *v3Registry) attach(c *v3Channel) error {
 	defer r.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return r.attachLocked(c)
+}
+
+// The setup owner holds both locks through first Ready handoff.
+func (r *v3Registry) attachLocked(c *v3Channel) error {
 	now := r.clock.Now()
 	if err := r.history.sweep(now); err != nil {
 		return err

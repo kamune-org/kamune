@@ -92,9 +92,8 @@ type v3Setup struct {
 	sends                 int
 }
 
-// The grants used below are provided by a test-only single-slot owner.
-// Before multi-attempt use the service must also reserve the attempt ID,
-// unique channel ID, work, reply bytes and duplicate history globally.
+// The private service reserves attempt and channel IDs, work, cached
+// bytes and duplicate history. Single-attempt tests provide one slot.
 func (r v3Reservation) reserve() (*v3Setup, error) {
 	if r.clock == nil || r.budget <= 0 || r.budget > v3SetupBudget {
 		return nil, errV3Clock
@@ -291,6 +290,9 @@ func (a v3Attempt) feed(
 			if s.in.kind == 0 {
 				s.discard()
 			}
+			return v3Result{}, err
+		}
+		if err := s.check(); err != nil {
 			return v3Result{}, err
 		}
 	}
