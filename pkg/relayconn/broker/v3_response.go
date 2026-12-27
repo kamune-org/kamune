@@ -84,6 +84,13 @@ func (o *v3ClientOwner) ackWrite(
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return o.ackLocked(w, ticket)
+}
+
+func (o *v3ClientOwner) ackLocked(
+	w *v3BrokerWriter, ticket *v3Acknowledgment,
+) (v3Handoff, error) {
+	c := o.c
 	if err := o.check(); err != nil {
 		return v3Handoff{}, err
 	}

@@ -12,8 +12,9 @@ import (
 // A zero value polls the serialized owner once for due work.
 // Only previously approved fixtures supply a registration here.
 type pinWorkV3 struct {
-	register *v3Intent
-	ack      *v3Acknowledgment
+	scheduled *pinRunV3
+	register  *v3Intent
+	ack       *v3Acknowledgment
 }
 
 // Select an upper bound before queuing, not an operation. Refreshes,
@@ -55,6 +56,15 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 		}
 		limit(e.Value.(*v3Receipt).end)
 	default:
+		if work.scheduled != nil {
+			for e := o.receipts.Front(); e != nil; e = e.Next() {
+				v := e.Value.(*v3Receipt)
+				if v.pending != nil && v.end.After(now) {
+					limit(v.end)
+					break
+				}
+			}
+		}
 		for _, task := range o.live {
 			r := task.change.reg
 			if r.wait.After(now) {
@@ -76,6 +86,9 @@ func (work pinWorkV3) seal(o *v3ClientOwner, w *v3BrokerWriter) (*v3Handle, v3Ha
 	case work.ack != nil:
 		p, err := o.ackWrite(w, work.ack)
 		return nil, p, time.Time{}, err
+	case work.scheduled != nil:
+		p, next, err := work.scheduled.pick(w)
+		return nil, p, next, err
 	default:
 		p, next, err := o.stepWrite(w)
 		return nil, p, next, err
@@ -102,7 +115,8 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 	if h != nil {
 		t := o.live[h.create]
 		if t == nil || t.handle != h {
-			if err == nil {
+			// A provisional match or refusal can already be terminal.
+			if err == nil && (!o.tracks(h) || !h.report.end.complete) {
 				err = errV3Association
 			}
 		} else {
@@ -111,6 +125,13 @@ func (p *pinnedV3) sent(ctx context.Context, h *v3Handle, until time.Time, err e
 			}
 			if err != nil {
 				o.finish(t, now, errV3Uncertain, true)
+			}
+		}
+		if o.tracks(h) {
+			if err == nil {
+				h.report.published = true
+			} else {
+				o.abandon(h)
 			}
 		}
 	}
@@ -126,13 +147,20 @@ func (p *pinnedV3) dispatch(ctx context.Context, work pinWorkV3) (*v3Handle, tim
 		return nil, time.Time{}, errV3Flight
 	}
 	defer p.writer.Unlock()
+	if p.run != nil {
+		return nil, time.Time{}, errV3Flight
+	}
+	return p.dispatchOne(ctx, work, start.Add(time.Second))
+}
+
+func (p *pinnedV3) dispatchOne(ctx context.Context, work pinWorkV3, until time.Time) (*v3Handle, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
 	wait, cancel := context.WithCancel(ctx)
 	stop := p.interruptOnRetirement(cancel)
 	defer func() { stop(); cancel() }()
-	end, err := work.cutoff(p.owner, start.Add(time.Second))
+	end, err := work.cutoff(p.owner, until)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -140,7 +168,7 @@ func (p *pinnedV3) dispatch(ctx context.Context, work pinWorkV3) (*v3Handle, tim
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if work.register != nil {
+	if work.register != nil && p.run == nil {
 		c := p.owner.c
 		c.mu.Lock()
 		p.publishing = make(chan struct{})

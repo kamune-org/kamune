@@ -19,6 +19,13 @@ func (o *v3ClientOwner) stepWrite(
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return o.stepLocked(w)
+}
+
+func (o *v3ClientOwner) stepLocked(
+	w *v3BrokerWriter,
+) (v3Handoff, time.Time, error) {
+	c := o.c
 	if err := o.check(); err != nil {
 		return v3Handoff{}, time.Time{}, err
 	}

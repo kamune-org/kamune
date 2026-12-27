@@ -37,23 +37,7 @@ func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
 // Generation is explicitly requested. Do not hold a protocol lock
 // over the random source. Check the channel again before deriving.
 func (p *pinnedV3) invite(ctx context.Context, expiry uint64) (*v3Handle, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	c := p.owner.c
-	c.mu.Lock()
-	a, err := p.authorityLocked()
-	id := p.owner.service
-	c.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	order, err := a.auth.Issue(a.channel, id, expiry)
-	if err != nil {
-		return nil, err
-	}
-	defer order.Close()
-	return p.consume(ctx, order)
+	return p.startOrder(ctx, nil, expiry)
 }
 
 // Parse and check known conflicts before Probe. A one-time dial is
@@ -62,6 +46,13 @@ func (p *pinnedV3) invite(ctx context.Context, expiry uint64) (*v3Handle, error)
 func (d *pinDriverV3) redeem(
 	ctx context.Context, b engine.V3TestBrokers, goal engine.V3TestBrokerTarget,
 	deployment, peer attest.PublicIdentity, text string,
+) (*pinnedV3, *v3Handle, error) {
+	return d.redeemOn(ctx, b, goal, deployment, peer, text, false)
+}
+
+func (d *pinDriverV3) redeemOn(
+	ctx context.Context, b engine.V3TestBrokers, goal engine.V3TestBrokerTarget,
+	deployment, peer attest.PublicIdentity, text string, automatic bool,
 ) (*pinnedV3, *v3Handle, error) {
 	if d.role != engine.V3TestDial || goal.Role != d.role {
 		return nil, nil, errV3Trust
@@ -75,6 +66,12 @@ func (d *pinDriverV3) redeem(
 	if err != nil {
 		q.Cancel()
 		return nil, nil, err
+	}
+	if automatic {
+		if err := p.automate(); err != nil {
+			p.close()
+			return nil, nil, err
+		}
 	}
 	h, err := p.consume(ctx, order)
 	if err != nil {
@@ -127,11 +124,56 @@ func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder) 
 }
 
 func (p *pinnedV3) consume(ctx context.Context, order engine.V3TestBrokerOrder) (*v3Handle, error) {
+	return p.startOrder(ctx, &order, 0)
+}
+
+func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBrokerOrder, expiry uint64) (*v3Handle, error) {
+	c := p.owner.c
+	c.mu.Lock()
+	a, err := p.authorityLocked()
+	if err == nil && p.entering {
+		err = errV3Flight
+	}
+	if err == nil && p.owner.full() {
+		err = errV3Limit
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	p.entering = true
+	p.jobs.Add(1)
+	run, id := p.run, p.owner.service
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		p.entering = false
+		c.mu.Unlock()
+		p.jobs.Done()
+	}()
+	var order engine.V3TestBrokerOrder
+	if imported == nil {
+		order, err = a.auth.Issue(a.channel, id, expiry)
+		if err != nil {
+			return nil, err
+		}
+		defer order.Close()
+	} else {
+		order = *imported
+	}
 	req, err := p.prepare(ctx, order)
 	if err != nil {
 		return nil, err
 	}
-	h, err := p.begin(ctx, req)
+	var h *v3Handle
+	if run != nil {
+		h, err = run.send(ctx, pinWorkV3{register: &req})
+	} else {
+		h, err = p.begin(ctx, req)
+	}
 	// Even failure before the writer reservation burns this order.
 	req.permit.original = v3Intent{}
 	clear(req.register.rid.value[:])
@@ -152,7 +194,7 @@ func (p *pinnedV3) share(h *v3Handle) (string, uint64, error) {
 	if _, err := p.authorityLocked(); err != nil {
 		return "", 0, err
 	}
-	if h == nil || o.role != v3Listen {
+	if h == nil || o.role != v3Listen || o.results != nil && (!o.tracks(h) || !h.report.published) {
 		return "", 0, errV3Association
 	}
 	t := o.live[h.create]

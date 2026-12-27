@@ -141,15 +141,21 @@ func (p *pinAuthorityV3) decide(o *v3ClientOwner) (time.Time, error) {
 
 type pinnedV3 struct {
 	v3Redacted
-	driver         *pinDriverV3
-	records        v3Records
-	grant          engine.V3TestBrokerGrant
-	channel        engine.V3TestBrokerChannel
-	owner          *v3ClientOwner
-	life           context.Context
-	stop           context.CancelFunc
-	done           chan struct{}
-	publishing     chan struct{} // guarded by owner.c.mu
+	driver  *pinDriverV3
+	records v3Records
+	grant   engine.V3TestBrokerGrant
+	channel engine.V3TestBrokerChannel
+	owner   *v3ClientOwner
+	life    context.Context
+	stop    context.CancelFunc
+	done    chan struct{}
+	// Install automatic processing once before the first request.
+	// Guard admission and startup with owner.c.mu. Add all jobs
+	// before releasing that lock. Retirement closes the owner first.
+	run            *pinRunV3
+	entering       bool
+	jobs           sync.WaitGroup
+	publishing     chan struct{} // manual driver only, under owner.c.mu
 	reader, writer sync.Mutex
 }
 
@@ -200,6 +206,7 @@ wait:
 	o.stop()
 	o.owner.close()
 	o.grant.Close()
+	o.jobs.Wait()
 	o.reader.Lock()
 	defer o.reader.Unlock()
 	o.writer.Lock()
@@ -226,6 +233,13 @@ func (o *pinnedV3) read(ctx context.Context) (v3Event, error) {
 		return v3Event{}, errV3Flight
 	}
 	defer o.reader.Unlock()
+	if o.run != nil {
+		return v3Event{}, errV3Flight
+	}
+	return o.nextRecord(ctx)
+}
+
+func (o *pinnedV3) nextRecord(ctx context.Context) (v3Event, error) {
 	wait, cancel := context.WithCancel(ctx)
 	stop := o.interruptOnRetirement(cancel)
 	defer func() { stop(); cancel() }()
