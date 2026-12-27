@@ -49,6 +49,8 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/engine -run '^$$' -fuzz '^FuzzV3PinTable$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/servicepin -run '^$$' -fuzz '^FuzzDeploymentTable$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/peerstate -run '^$$' -fuzz '^FuzzPeerLedger$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/peer -run '^$$' -fuzz '^FuzzHandshakeFields$$' \
