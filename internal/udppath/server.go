@@ -27,23 +27,24 @@ const (
 	stateAccepted
 )
 
-// secretLen is the size of the cookie secret, one per server.
+// secretLen is the size of the cookie secret, one per server or match.
 const secretLen = 32
 
 // serverEntry is the server-only state of a path. Server.mu guards queuedAt,
 // state and removed. The other fields are set before the path is published
 // and do not change after that.
 type serverEntry struct {
-	srv       *Server
-	stamp     *stamp
-	createdAt time.Time
-	queuedAt  time.Time
-	source    string
-	network   string
-	acceptPkt []byte
-	cEph      [ephLen]byte
-	state     pathState
-	removed   bool
+	association brokerBinding
+	srv         *Server
+	stamp       *stamp
+	createdAt   time.Time
+	queuedAt    time.Time
+	source      string
+	network     string
+	acceptPkt   []byte
+	cEph        [ephLen]byte
+	state       pathState
+	removed     bool
 }
 
 // expired reports whether the path is past its timeout at now. An accepted
@@ -80,9 +81,10 @@ var hsPool = sync.Pool{New: func() any { return new([HelloSize]byte) }}
 // Server is the listening end of the path layer. It accepts the paths that
 // clients dial to its socket, and it owns the socket from [NewServer] on.
 type Server struct {
-	pc    net.PacketConn
-	clk   clock.Clock
-	allow func(netip.AddrPort) bool
+	broker *brokerAdmissions
+	pc     net.PacketConn
+	clk    clock.Clock
+	allow  func(netip.AddrPort) bool
 	// initRate limits the INITs of one source. It has its own lock.
 	initRate *admit.Limiter
 	rd       *reader
@@ -129,6 +131,12 @@ func NewServer(pc net.PacketConn, cfg Config) (*Server, error) {
 }
 
 func newServer(pc net.PacketConn, cfg Config, pol policy) (*Server, error) {
+	return startPathServer(pc, cfg, pol, nil)
+}
+
+func startPathServer(
+	pc net.PacketConn, cfg Config, pol policy, book *brokerAdmissions,
+) (*Server, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -144,13 +152,13 @@ func newServer(pc net.PacketConn, cfg Config, pol policy) (*Server, error) {
 		return nil, fmt.Errorf("udp path listener: %w", err)
 	}
 	s := &Server{
+		broker:       book,
 		pc:           pc,
 		clk:          clk,
 		allow:        cfg.Allow,
 		initRate:     admit.NewLimiter(lim.initRate, initSlots, clk),
 		knock:        slices.Clone(cfg.KnockKey),
 		policy:       pol,
-		secret:       make([]byte, secretLen),
 		hsQueue:      make(chan hsPacket, HandshakeQueue),
 		acceptNotify: make(chan struct{}, 1),
 		done:         make(chan struct{}),
@@ -163,7 +171,10 @@ func newServer(pc net.PacketConn, cfg Config, pol policy) (*Server, error) {
 		pendingFrom:  make(map[string]int),
 		lim:          lim,
 	}
-	_, _ = rand.Read(s.secret)
+	if book == nil {
+		s.secret = make([]byte, secretLen)
+		_, _ = rand.Read(s.secret)
+	}
 	s.rd = newReader(pc, s, &s.stats)
 	go s.rd.run()
 	go s.work()
@@ -298,6 +309,9 @@ func (s *Server) markQueued(p *Path) {
 	if e.removed || e.state != stateHalfOpen {
 		return
 	}
+	if s.broker != nil {
+		s.broker.release(p)
+	}
 	e.state = stateQueued
 	e.queuedAt = s.clk.Now()
 	s.acceptList = append(s.acceptList, p)
@@ -376,8 +390,8 @@ func (s *Server) answerHello(
 		s.stats.Filtered.Add(1)
 		return
 	}
-	c := makeCookie(s.secret, s.clk.Now(), m.cid, src)
-	if s.reply(src, encodeCookie(m.cid, c), rev, nil) {
+	c, match, ok := s.helloCookie(src, m.cid)
+	if ok && s.reply(src, encodeCookie(m.cid, c), rev, nil, match) {
 		s.stats.CookieSent.Add(1)
 	}
 }
@@ -401,12 +415,12 @@ func (s *Server) answerInit(
 		s.stats.Filtered.Add(1)
 		return
 	}
-	now := s.clk.Now()
-	if !validCookie(s.secret, m.cookie, m.cid, src, now) {
-		s.stats.BadCookie.Add(1)
+	key := initKey{src: src, cid: m.cid}
+	match, ok := s.initCookie(key, m)
+	if !ok {
 		return
 	}
-	s.sweep(now)
+	s.sweep(s.clk.Now())
 	sk := admit.SourceKeyAddrPort(src)
 	nk := admit.NetworkKeyAddrPort(src)
 
@@ -415,15 +429,19 @@ func (s *Server) answerInit(
 		s.mu.Unlock()
 		return
 	}
-	if old := s.byInit[initKey{src: src, cid: m.cid}]; old != nil {
+	if old := s.byInit[key]; old != nil {
 		var resend []byte
 		if old.entry.cEph == m.cEph && old.entry.stamp == rev {
 			resend = old.entry.acceptPkt
 		}
 		s.mu.Unlock()
 		if resend != nil {
-			s.reply(src, resend, rev, old)
+			s.reply(src, resend, rev, old, match)
 		}
+		return
+	}
+	if s.broker != nil && !s.canClaimLocked(key, match, m.cookie, s.clk.Now()) {
+		s.mu.Unlock()
 		return
 	}
 	if !s.initRate.Allow(sk) {
@@ -454,7 +472,15 @@ func (s *Server) answerInit(
 		cEph:      m.cEph,
 		state:     stateHalfOpen,
 	}
+	s.finishInit(p, match, m.cookie)
+}
 
+// Only the handshake worker calls finishInit. Key preparation ran
+// outside the lock and the original admission may have changed.
+func (s *Server) finishInit(
+	p *Path, match *brokerMatch, cookie [cookieLen]byte,
+) {
+	rev := p.entry.stamp
 	s.mu.Lock()
 	if !s.admitsLocked(rev) {
 		s.mu.Unlock()
@@ -462,22 +488,34 @@ func (s *Server) answerInit(
 	}
 	var victim *Path
 	if s.pending >= s.lim.maxPending || len(s.paths) >= s.lim.maxPaths {
-		victim = s.pendingVictimLocked(nk)
+		victim = s.pendingVictimLocked(p.entry.network)
 		if victim == nil {
 			s.stats.PathsFull.Add(1)
 			s.mu.Unlock()
 			return
 		}
+	}
+	now := s.clk.Now()
+	if s.broker != nil {
+		key := initKey{src: p.raddr, cid: p.cid}
+		if !s.canClaimLocked(key, match, cookie, now) {
+			s.mu.Unlock()
+			return
+		}
+		match.claim, match.cookie = p, cookie
+		p.entry.association = match.association
+	}
+	if victim != nil {
 		s.removeLocked(victim)
 	}
-	s.insertLocked(p, s.clk.Now())
+	s.insertLocked(p, now)
 	s.mu.Unlock()
 
 	if victim != nil {
 		s.stats.Evicted.Add(1)
 		victim.close(reasonEvicted)
 	}
-	s.reply(src, out.pkt, rev, p)
+	s.reply(p.raddr, p.entry.acceptPkt, rev, p, match)
 }
 
 // overSourceCapLocked reports whether a per-source or per-network cap refuses
@@ -564,7 +602,14 @@ func (s *Server) unindexLocked(p *Path) {
 	e := p.entry
 	e.removed = true
 	delete(s.byID, p.sid)
-	delete(s.byInit, initKey{src: p.raddr, cid: p.cid})
+	key := initKey{src: p.raddr, cid: p.cid}
+	delete(s.byInit, key)
+	if s.broker != nil && !s.closing {
+		s.broker.release(p)
+		now := s.clk.Now()
+		s.broker.expire(now)
+		s.broker.retired[key] = now
+	}
 	decCount(s.sources, e.source)
 	decCount(s.networks, e.network)
 	if e.state == stateAccepted {
@@ -607,6 +652,9 @@ func (s *Server) popLocked() (p *Path, stale bool) {
 // now. It runs on the ticker, before every INIT and at every Accept.
 func (s *Server) sweep(now time.Time) {
 	s.mu.Lock()
+	if s.broker != nil {
+		s.broker.sweep(s.clk.Now())
+	}
 	var expired []*Path
 	for _, p := range s.paths {
 		if p.entry.expired(now) {
@@ -671,6 +719,9 @@ func (s *Server) signalAccept() {
 
 func (s *Server) stopLocked() {
 	s.closing = true
+	if s.broker != nil {
+		s.broker.stop()
+	}
 	clear(s.knock)
 	s.knock = nil
 	s.policy = policy{}
@@ -703,10 +754,10 @@ func (s *Server) allowed(src netip.AddrPort) bool {
 // first ACCEPT, as sending an evicted path's CLOSEs can take time. One
 // authorized worker write can be in flight at a policy change.
 func (s *Server) reply(
-	to netip.AddrPort, pkt []byte, rev *stamp, p *Path,
+	to netip.AddrPort, pkt []byte, rev *stamp, p *Path, match *brokerMatch,
 ) bool {
 	s.mu.Lock()
-	ok := s.admitsLocked(rev)
+	ok := s.admitsLocked(rev) && s.brokerReplyLocked(to, p, match)
 	if p != nil {
 		ok = ok && p.raddr == to && s.liveLocked(p, rev)
 	} else if ok {
