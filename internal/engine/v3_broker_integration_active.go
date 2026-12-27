@@ -27,6 +27,7 @@ type testBrokerAuthority struct {
 	signer        peercred.Key
 	channel       V3TestBrokerChannel
 	id            [32]byte
+	trial         bool // use only with the issuing reconnect attempt
 }
 
 // Transfer once. Afterwards the protocol owner alone tracks activity
@@ -52,7 +53,7 @@ func (g V3TestBrokerGrant) Activate(
 	return V3TestBrokerAuthority{&testBrokerAuthority{
 		gate: &s.trust.gate, lost: live.permit.pathDone,
 		setup: live.permit.setup, target: b.target,
-		current: live.current, previous: b.previous,
+		current: live.current, previous: b.previous, trial: b.trial != nil,
 		revoked: b.grant.done, signer: s.key, channel: ch, id: id,
 	}}, id, nil
 }

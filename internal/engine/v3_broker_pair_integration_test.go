@@ -26,7 +26,7 @@ type brokerPairV3 struct {
 	target V3TestBrokerTarget
 }
 
-func pairForBrokerV3(t *testing.T, o V3TestOwner) brokerPairV3 {
+func pairForBrokerV3(t testing.TB, o V3TestOwner) brokerPairV3 {
 	t.Helper()
 	a := require.New(t)
 	pin, err := o.Pins.Snapshot(t.Context())

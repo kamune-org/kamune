@@ -369,7 +369,7 @@ func (x activeBrokerV3) check() error {
 	return err
 }
 
-func activeBrokerTestV3(t *testing.T, b V3TestBrokers, ref, attempt byte) activeBrokerV3 {
+func activeBrokerTestV3(t testing.TB, b V3TestBrokers, ref, attempt byte) activeBrokerV3 {
 	t.Helper()
 	a := require.New(t)
 	goal, route := brokerTestPath(t)

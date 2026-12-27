@@ -57,6 +57,7 @@ type V3TestBrokerSetup struct {
 	store   *v3Store
 	ticket  *v3Ticket
 	restart *testBrokerPredecessor
+	trial   *testBrokerTrialLimit
 }
 
 type V3TestBrokerQuestion struct {
@@ -163,6 +164,10 @@ func (x V3TestBrokerSetup) Claim(
 	if p == nil || p.phase != v3Handshake || p.pathDone != nil {
 		return zero, ErrV3Request
 	}
+	if err := x.trial.check(); err != nil {
+		s.retireRequest(x.ticket)
+		return zero, err
+	}
 	t := p.target
 	if !x.restart.accepts(a, lost) ||
 		t.role != serviceaddr.Broker || lost == nil || servicePathLost(lost) ||
@@ -199,7 +204,7 @@ func (x V3TestBrokerExchange) Done() <-chan struct{} {
 
 func (x V3TestBrokerExchange) matches(a V3TestBrokerAttempt) bool {
 	return testing.Testing() && x.setup.store != nil && a == x.attempt &&
-		!servicePathLost(x.pathDone)
+		!servicePathLost(x.pathDone) && x.setup.trial.check() == nil
 }
 
 type V3TestBrokerConfirm struct {
@@ -235,6 +240,10 @@ func (x V3TestBrokerExchange) Proof(
 	if err != nil {
 		return zero, none, err
 	}
+	if err := x.setup.trial.check(); err != nil {
+		x.setup.Cancel()
+		return zero, none, err
+	}
 	return V3TestBrokerConfirm{
 		exchange: x, permit: permit, identity: id, observed: observed,
 	}, none, nil
@@ -249,7 +258,10 @@ func (c V3TestBrokerConfirm) Check(
 		return ErrV3Request
 	}
 	s := c.exchange.setup.store
-	return s.checkRelease(ctx, c.permit, serviceaddr.Broker)
+	if err := s.checkRelease(ctx, c.permit, serviceaddr.Broker); err != nil {
+		return err
+	}
+	return c.exchange.setup.trial.check()
 }
 
 // The adapter derives this value from one authenticated Ready and
@@ -273,6 +285,7 @@ type testBrokerBinding struct {
 	previous  *v3Ticket
 	target    v3ServiceTarget
 	channel   V3TestBrokerChannel
+	trial     *testBrokerTrialLimit
 	activated bool // protected by the store lock
 }
 
@@ -307,9 +320,13 @@ func (c V3TestBrokerConfirm) Ready(
 	if err != nil {
 		return zero, err
 	}
+	if err := x.setup.trial.check(); err != nil {
+		s.dropGrant(g)
+		return zero, err
+	}
 	return V3TestBrokerGrant{&testBrokerBinding{
 		store: s, grant: g, target: x.target, channel: ch,
-		previous: previous,
+		previous: previous, trial: x.setup.trial,
 	}}, nil
 }
 
@@ -349,6 +366,10 @@ func (b *testBrokerBinding) initialID(ctx context.Context) ([32]byte, error) {
 	end := b.channel.First.Add(time.Duration(b.channel.Idle) * time.Second)
 	id, err := b.store.brokerIDLocked(ctx, b.grant, b.target)
 	if err != nil {
+		return [32]byte{}, err
+	}
+	if err := b.trial.check(); err != nil {
+		b.store.retireGrant(b.grant)
 		return [32]byte{}, err
 	}
 	if !time.Now().Before(end) {

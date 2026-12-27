@@ -17,6 +17,7 @@ import (
 type V3TestBrokerPair struct {
 	testBrokerSecret
 	epoch     *v3PairEpoch
+	limit     *testBrokerTrialLimit
 	authority V3TestBrokerAuthority
 }
 
@@ -24,7 +25,7 @@ func (a V3TestBrokerAuthority) selected(
 	p V3TestLedger, selected V3TestBrokerTarget, ch V3TestBrokerChannel,
 ) bool {
 	b := a.active
-	if b == nil || p.testLedgerOwner == nil || p.store == nil ||
+	if b == nil || b.trial || p.testLedgerOwner == nil || p.store == nil ||
 		b.gate != &p.store.trust.gate ||
 		ch != b.channel || selected.Role != ch.Role {
 		return false
@@ -62,24 +63,11 @@ func (p V3TestLedger) CaptureBrokerPair(
 	}
 	var got V3TestBrokerPair
 	err := p.Read(&pin, func(l *peerstate.Ledger) error {
-		s := p.store
-		r := l.Peers[pin.Identity]
-		if r == nil || !r.Automatic(r.PairRevision) {
-			return peerstate.ErrEligibility
-		}
-		if err := peerpin.CheckContext(ctx); err != nil {
+		epoch, err := p.store.brokerEpoch(ctx, pin, l.Peers[pin.Identity])
+		if err != nil {
 			return err
 		}
-		if w := s.pairUse; w != nil && (w.pin != pin || !r.Automatic(w.before)) {
-			s.stopPairUse()
-			return peerstate.ErrStale
-		}
-		if s.pairUse == nil {
-			s.pairUse = &v3PairEpoch{
-				done: make(chan struct{}), pin: pin, before: r.PairRevision,
-			}
-		}
-		got = V3TestBrokerPair{epoch: s.pairUse, authority: a}
+		got = V3TestBrokerPair{epoch: epoch, authority: a}
 		return nil
 	})
 	if err != nil {
@@ -94,10 +82,34 @@ func (p V3TestLedger) CaptureBrokerPair(
 	return got, nil
 }
 
+// Both pre-channel and active selections observe the same original
+// contact epoch. Only a validated ledger read may install a witness.
+func (s *v3Context) brokerEpoch(
+	ctx context.Context, pin peerpin.Revision, r *peerstate.Relationship,
+) (*v3PairEpoch, error) {
+	if r == nil || !r.Automatic(r.PairRevision) {
+		return nil, peerstate.ErrEligibility
+	}
+	if err := peerpin.CheckContext(ctx); err != nil {
+		return nil, err
+	}
+	if w := s.pairUse; w != nil && (w.pin != pin || !r.Automatic(w.before)) {
+		s.stopPairUse()
+		return nil, peerstate.ErrStale
+	}
+	if s.pairUse == nil {
+		s.pairUse = &v3PairEpoch{
+			done: make(chan struct{}), pin: pin, before: r.PairRevision,
+		}
+	}
+	return s.pairUse, nil
+}
+
 // Only meaningful inside the original owner's validated ledger read.
 // Cleanly resolved checks do not change the captured authorization.
 func (p V3TestBrokerPair) Automatic(r *peerstate.Relationship) bool {
 	return p.Done() != nil && !servicePathLost(p.Done()) &&
+		p.limit.check() == nil &&
 		r != nil && r.Automatic(p.epoch.before)
 }
 
@@ -134,6 +146,9 @@ func (p V3TestBrokerPair) Decide(
 	}
 	if servicePathLost(p.Done()) {
 		return time.Time{}, peerstate.ErrStale
+	}
+	if err := p.limit.check(); err != nil {
+		return time.Time{}, err
 	}
 	return at, nil
 }
