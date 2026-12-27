@@ -138,6 +138,11 @@ func (x *setup) localPolicy() error {
 }
 
 func (o *localOwner) cancelPeer(id attest.PublicIdentity, except *setup) {
+	for key, d := range o.drops {
+		if d.pin.Identity == id {
+			delete(o.drops, key)
+		}
+	}
 	for x := range o.pending {
 		if x != except && x.pin.Identity == id {
 			x.cancel()

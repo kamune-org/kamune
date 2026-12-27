@@ -55,9 +55,19 @@ func (o *localOwner) detach(a attachment, why ending, end time.Time) {
 
 func (o *localOwner) end(link *localLink, why ending, end time.Time) error {
 	a := link.intent
+	var drop *droppedChat
 	err := o.edit(a.pin, func(l *peerstate.Ledger) error {
-		return l.End(o.clock, o.now, link.handle, end, why != interrupted)
+		if err := l.End(o.clock, o.now, link.handle, end, why != interrupted); err != nil {
+			return err
+		}
+		if why == interrupted && o.drained == nil {
+			drop = interruptedChat(l, link)
+		}
+		return nil
 	})
+	if err == nil && drop != nil {
+		o.drops[a.id] = drop
+	}
 	if a.req.id != "" && a.req.id != a.id {
 		o.replaced[a.req.id].Release()
 		delete(o.replaced, a.req.id)

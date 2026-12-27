@@ -34,6 +34,7 @@ type localOwner struct {
 	clock     *peerstate.Clock
 	now       func() time.Time
 	links     map[sessionID]*localLink
+	drops     map[sessionID]*droppedChat
 	pending   map[*setup]struct{}
 	held      map[sessionID]*setup
 	replaced  map[sessionID]peerstate.Replacement
@@ -74,6 +75,7 @@ func newLocalOwner(
 	o := &localOwner{
 		port: port, pins: pins, now: time.Now,
 		links:    make(map[sessionID]*localLink),
+		drops:    make(map[sessionID]*droppedChat),
 		held:     make(map[sessionID]*setup),
 		pending:  make(map[*setup]struct{}),
 		replaced: make(map[sessionID]peerstate.Replacement),
@@ -119,6 +121,7 @@ func (o *localOwner) available() error {
 // Called under the book lock. Published route decisions cannot acquire
 // this lock while checking a broker writer. Stop them synchronously.
 func (o *localOwner) stopRoutes() {
+	clear(o.drops)
 	if o.routeStop != nil {
 		close(o.routeStop)
 		o.routeStop = nil

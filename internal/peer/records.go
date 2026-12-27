@@ -68,6 +68,7 @@ type recordState struct {
 	wire            carrier
 	owner           retirement
 	done            chan struct{}
+	settled         chan struct{} // owner has finished recording the end
 	released        func()
 	pongs           chan [8]byte
 	probe           *challenge
@@ -194,6 +195,9 @@ func (r records) retireLocked(why ending) func() {
 		}
 		r.pair.retired()
 		o.detach(intent, why, end)
+		if r.settled != nil {
+			close(r.settled)
+		}
 		_ = r.wire.Close()
 	}
 }

@@ -148,6 +148,9 @@ func (x *setup) attach(
 	// No peer or application can use this record before local commit.
 	o.chats.Add(1)
 	life.record.released = o.chats.Done
+	life.record.settled = make(chan struct{})
+	delete(o.drops, a.id)
+	delete(o.drops, a.req.id)
 	life.record.owner = o
 	link := &localLink{
 		record: life.record, intent: a,
