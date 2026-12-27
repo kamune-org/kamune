@@ -121,7 +121,7 @@ func (b V3TestBrokers) Redeem(
 		stop()
 		return noSetup, zero, err
 	}
-	if err = setup.checkImport(goal.Inviter); err == nil {
+	if err = b.store.checkImport(setup.ticket, goal.Inviter); err == nil {
 		_, err = link.Destination(time.Now())
 	}
 	if err != nil {
@@ -138,11 +138,10 @@ func (b V3TestBrokers) Redeem(
 
 // Discovery requires its own flow. A link may constrain the selected
 // deployment but cannot start discovery, enroll it or replace a pin.
-func (x V3TestBrokerSetup) checkImport(inviter [32]byte) error {
-	s := x.store
+func (s *v3Store) checkImport(ticket *v3Ticket, inviter [32]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.trust.pending[x.ticket]
+	p := s.trust.pending[ticket]
 	if p == nil || p.action == 0 || p.want.pin == (attest.PublicIdentity{}) {
 		return ErrV3ServiceTrust
 	}
