@@ -35,6 +35,11 @@ func invitationOwnerV3(t testing.TB, n *udptest.Net, s *serviceDriverV3) invitin
 	owner, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
+	return invitationForV3(t, n, s, owner)
+}
+
+func invitationForV3(t testing.TB, n *udptest.Net, s *serviceDriverV3, owner engine.V3TestOwner) invitingV3 {
+	t.Helper()
 	goal := pinTargetV3(t, s.local, engine.V3TestListen)
 	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 	l := pinOpenV3(t, d, pinBeginV3(t, owner.Brokers, goal, s.signer.Identity()))

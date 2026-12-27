@@ -29,17 +29,28 @@ func chatOwnerV3(t testing.TB, store engine.V3TestOwner) chatLocalV3 {
 	a := require.New(t)
 	peers, err := peer.V3TestOpenBrokerPeers(t.Context(), store)
 	a.NoError(err)
+	return chatWithV3(t, store, peers)
+}
+
+func chatWithV3(t testing.TB, store engine.V3TestOwner, peers peer.V3TestBrokerPeers) chatLocalV3 {
+	t.Helper()
+	a := require.New(t)
 	t.Cleanup(func() { a.NoError(peers.Close()) })
 	return chatLocalV3{peers: peers, store: store, id: store.Key.Identity()}
 }
 
 func chatMemoryV3(t testing.TB) chatLocalV3 {
 	t.Helper()
+	return chatOwnerV3(t, newChatStoreV3(t))
+}
+
+func newChatStoreV3(t testing.TB) engine.V3TestOwner {
+	t.Helper()
 	a := require.New(t)
 	store, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(store.Close()) })
-	return chatOwnerV3(t, store)
+	return store
 }
 
 func (p chatLocalV3) pin(t testing.TB) attest.PublicIdentity {
