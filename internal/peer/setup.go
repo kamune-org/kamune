@@ -18,6 +18,7 @@ type setup struct {
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	owner                     *localOwner
+	paired                    *pairedSetup
 	start                     *pairStart
 	slot                      *slot
 	check                     peerstate.Check
@@ -101,6 +102,9 @@ func (x *setup) current() error {
 		o.book.revision == math.MaxUint64 {
 		return ErrPairStale
 	}
+	if x.paired != nil && !x.paired.current() {
+		return ErrPairStale
+	}
 	if id := x.pin.Identity; id != (attest.PublicIdentity{}) {
 		s := o.book.slot(id)
 		s.reap()
@@ -114,6 +118,15 @@ func (x *setup) current() error {
 func (x *setup) live() error {
 	if err := x.current(); err != nil {
 		return err
+	}
+	return x.localPolicy()
+}
+
+func (x *setup) localPolicy() error {
+	if x.paired != nil {
+		if err := x.paired.policy(); err != nil {
+			return err
+		}
 	}
 	if err := peerpin.CheckContext(x.ctx); err != nil {
 		return err

@@ -100,7 +100,8 @@ func (x *setup) acceptPeer(
 	if err != nil {
 		return result, err
 	}
-	approved := !x.start.firstOnly && p.approveFor(v, blocked) == nil
+	approved := !x.start.firstOnly && x.paired == nil &&
+		p.approveFor(v, blocked) == nil
 	// Even refusal or cancellation during the prompt cannot erase a
 	// verified disagreement. Resolve it before any result or cleanup.
 	res, err := x.compare(v, approved)

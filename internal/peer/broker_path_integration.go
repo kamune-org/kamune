@@ -200,12 +200,13 @@ type V3TestBrokerPairPath struct {
 
 type brokerPairPath struct {
 	routingSecret
-	delivery udppath.BrokerDelivery[association]
-	ticket   *brokerPairTicket
-	target   netip.AddrPort
-	accepted time.Time
-	match    association
-	used     atomic.Bool
+	delivery  udppath.BrokerDelivery[association]
+	ticket    *brokerPairTicket
+	target    netip.AddrPort
+	accepted  time.Time
+	match     association
+	used      atomic.Bool
+	peerClaim atomic.Bool
 }
 
 // Run during authenticated delivery before publication or a writer

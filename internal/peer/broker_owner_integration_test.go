@@ -35,17 +35,36 @@ func openBrokerFixture(t testing.TB) brokerPeerFixture {
 
 func brokerPeerWithPairing(t testing.TB, pairing bool) brokerPeerFixture {
 	t.Helper()
+	return brokerPeerExpecting(t, pairing, nil)
+}
+
+func brokerPeerExpecting(t testing.TB, pairing bool, fault error) brokerPeerFixture {
+	t.Helper()
 	a := require.New(t)
 	s, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(s.Close()) })
+	return storedBrokerPeer(t, s, pairing, fault)
+}
+
+func storedBrokerPeer(t testing.TB, s engine.V3TestOwner, pairing bool, fault error) brokerPeerFixture {
+	t.Helper()
+	a := require.New(t)
 	open := V3TestOpenBrokerPeers
 	if pairing {
 		open = V3TestOpenPairingBrokerPeers
 	}
 	owner, err := open(t.Context(), s)
 	a.NoError(err)
-	t.Cleanup(func() { a.NoError(owner.Close()) })
+	t.Cleanup(func() {
+		err := owner.Close()
+		if fault == nil {
+			a.NoError(err)
+		} else {
+			a.ErrorIs(err, ErrOwnerUnavailable)
+			a.ErrorIs(err, fault)
+		}
+	})
 	return brokerPeerFixture{owner, s, s.Key.Identity()}
 }
 

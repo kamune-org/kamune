@@ -25,6 +25,9 @@ func (x *setup) arm(v *verified) (bool, error) {
 	}
 	var blocked bool
 	err := o.edit(x.pin, func(l *peerstate.Ledger) error {
+		if p := x.paired; p != nil && !p.permits(l.Peers[x.pin.Identity]) {
+			return ErrPairStale
+		}
 		before := revision(l, x.pin.Identity)
 		if x.plan.Requested != "" && x.plan.Before != before {
 			return ErrPairStale
@@ -68,6 +71,10 @@ func (x *setup) compare(
 	if err := x.current(); err != nil {
 		return 0, err
 	}
+	if x.paired != nil {
+		// Paired paths confer no recovery or clearance rights.
+		approved = false
+	}
 	h := v.h
 	remote := h.req.generation
 	if x.side == dialer {
@@ -97,6 +104,9 @@ func (x *setup) compare(
 			return nil
 		}
 		r := l.Peers[x.pin.Identity]
+		if p := x.paired; p != nil && !p.permits(r) {
+			return ErrPairStale
+		}
 		var err error
 		result, x.plan.Clearance, err = r.Compare(
 			x.check, x.plan.Received, approvedNew,
@@ -127,6 +137,10 @@ func (x *setup) compare(
 				return 0, err
 			}
 			o.cancelPeer(x.pin.Identity, x)
+			if x.paired != nil && x.side == listener {
+				// Only this Stop may use the post-suspension revision.
+				x.paired.refusal = o.book.slot(x.pin.Identity).changed
+			}
 		}
 	}
 	return result, nil
@@ -146,6 +160,10 @@ func (x *setup) request(recoveryApproved bool) (request, error) {
 	}
 	if x.start.firstOnly && (x.plan.Requested != "" || recoveryApproved ||
 		x.plan.Before.Generation != (peerstate.Generation{})) {
+		return request{}, ErrOutcome
+	}
+	if x.paired != nil && (recoveryApproved || x.plan.Requested != "" ||
+		x.plan.Before != x.paired.before) {
 		return request{}, ErrOutcome
 	}
 	r := request{mode: wantNew, generation: generation(x.plan.Before.Generation)}
@@ -197,6 +215,9 @@ func (x *setup) respond(
 	case x.start.firstOnly && (req.mode != wantNew || req.id != "" ||
 		result != peerstate.Agreement || d.generation != (generation{}) ||
 		req.generation != (generation{})):
+		d.outcome, d.reason = stop, policyRefusal
+	case x.paired != nil && (req.mode != wantNew || req.id != "" ||
+		result != peerstate.Agreement || x.plan.Before != x.paired.before):
 		d.outcome, d.reason = stop, policyRefusal
 	case req.mode == wantNew:
 		d.outcome = newSession

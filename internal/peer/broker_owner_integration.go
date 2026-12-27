@@ -102,10 +102,9 @@ type brokerPeerOrder struct {
 	used     atomic.Bool
 }
 
-func (p V3TestBrokerPeers) begin(
-	ctx context.Context, side role, expected attest.PublicIdentity,
-	verify V3TestBrokerVerifier,
-) (*brokerPeerOrder, error) {
+func (p V3TestBrokerPeers) setup(
+	ctx context.Context, side role, verify V3TestBrokerVerifier,
+) (*setup, error) {
 	b := p.peers
 	if _, ok := ctx.Deadline(); !ok || !testing.Testing() ||
 		b == nil || verify == nil {
@@ -125,6 +124,18 @@ func (p V3TestBrokerPeers) begin(
 		<-b.pending
 		return nil, errors.Join(err, x.abandon())
 	}
+	return x, nil
+}
+
+func (p V3TestBrokerPeers) begin(
+	ctx context.Context, side role, expected attest.PublicIdentity,
+	verify V3TestBrokerVerifier,
+) (*brokerPeerOrder, error) {
+	x, err := p.setup(ctx, side, verify)
+	if err != nil {
+		return nil, err
+	}
+	b := p.peers
 	x.start.firstOnly = true
 	x.start.allowFirstPair = b.pairing
 	q := &brokerPeerOrder{x: x, peers: b, verify: verify, expected: expected}
@@ -241,9 +252,14 @@ func (q *brokerPeerOrder) unused() {
 }
 
 func (q *brokerPeerOrder) finish() {
-	_ = q.x.abandon()
+	_ = q.release()
+}
+
+func (q *brokerPeerOrder) release() error {
+	err := q.x.abandon()
 	<-q.peers.pending
 	q.x.owner.drivers.Done()
+	return err
 }
 
 // Read the original contact and the current relationship together.
@@ -267,6 +283,12 @@ func (q *brokerPeerOrder) checkLocked(
 	}
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return err
+	}
+	if x.paired != nil {
+		if pin != x.pin || candidate != q.expected || candidate != pin.Identity {
+			return ErrPeerKeyMismatch
+		}
+		return x.checkPaired(ctx)
 	}
 	if candidate != (attest.PublicIdentity{}) {
 		if pin.Number != 0 && pin.Identity != candidate ||
@@ -309,6 +331,12 @@ func (q *brokerPeerOrder) Snapshot(
 	x := q.x
 	x.owner.book.mu.Lock()
 	defer x.owner.book.mu.Unlock()
+	if x.paired != nil && x.paired.refusal != 0 {
+		if err := x.checkRefusal(ctx); err != nil {
+			return peerpin.Revision{}, err
+		}
+		return x.pin, nil
+	}
 	id := x.pin.Identity
 	if x.pin.Number == 0 {
 		id = q.expected
@@ -330,6 +358,10 @@ func (q *brokerPeerOrder) Commit(
 	}
 	if err := q.checkLocked(ctx, before, candidate); err != nil {
 		return peerpin.Revision{}, err
+	}
+	if x.paired != nil {
+		// The existing complete pin is the only permitted identity.
+		return before, nil
 	}
 	pin, err := x.owner.pins.Commit(ctx, before, candidate)
 	if err != nil {

@@ -19,6 +19,12 @@ func (x *setup) matches(a attachment) bool {
 	if x.start.firstOnly && !a.firstChat() {
 		return false
 	}
+	if p := x.paired; p != nil && (x.plan.Before != p.before ||
+		a.req.mode != wantNew || a.req.id != "" || a.result.outcome != newSession ||
+		a.req.generation != generation(p.before.Generation) ||
+		a.result.generation != a.req.generation) {
+		return false
+	}
 	gen := a.req.generation
 	if a.side == listener {
 		gen = a.result.generation
