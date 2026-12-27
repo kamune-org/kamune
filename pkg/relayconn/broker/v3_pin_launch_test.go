@@ -102,6 +102,12 @@ func (a *pinLaunchV3) invitation() (peer.V3TestBrokerMatch, error) {
 // before handoff. The invitation cutoff applied to acceptance only.
 // Snapshot a conservative channel cutoff for pending admission.
 func (a *pinLaunchV3) check() (time.Time, error) {
+	return a.checkLaunch(true)
+}
+
+// After RFC008 reports pure exhaustion, check every other live bound.
+// This observation never authorizes a packet or extends path setup.
+func (a *pinLaunchV3) checkLaunch(punch bool) (time.Time, error) {
 	p := a.p
 	d, o := p.driver, p.owner
 	d.mu.Lock()
@@ -123,13 +129,15 @@ func (a *pinLaunchV3) check() (time.Time, error) {
 	if err := a.ctx.Err(); err != nil {
 		return time.Time{}, err
 	}
-	end := a.v.until
+	end := c.start.Add(time.Duration(c.limits.age) * time.Second)
 	limit := func(t time.Time) {
 		if t.Before(end) {
 			end = t
 		}
 	}
-	limit(c.start.Add(time.Duration(c.limits.age) * time.Second))
+	if punch {
+		limit(a.v.until)
+	}
 	limit(c.active.Add(time.Duration(c.limits.idle) * time.Second))
 	if deadline, ok := a.ctx.Deadline(); ok {
 		limit(deadline)
@@ -147,7 +155,7 @@ func (a *pinLaunchV3) check() (time.Time, error) {
 		}
 		limit(a.pair.watch.Deadline())
 	}
-	if now.Before(a.v.delivery.accepted) || !now.Before(end) {
+	if a.v.delivery.accepted.IsZero() || now.Before(a.v.delivery.accepted) || !now.Before(end) {
 		return time.Time{}, errV3Expired
 	}
 	return end, nil
@@ -350,6 +358,12 @@ func (a *pinLaunchV3) dialWith(ctx context.Context, dial peer.V3TestBrokerDialer
 	pc.pending.Store(a)
 	d := a.v.delivery
 	path, err := udppath.DialBroker(wait, pc, target, d.accepted, d.discovery)
+	if a.p.driver.trial && a.pair != nil && wait.Err() == nil &&
+		err == udppath.ErrPunchExhausted { //nolint:errorlint // Mixed failure is terminal.
+		if _, check := a.checkLaunch(false); check == nil {
+			return zero, peer.ErrBrokerTransient
+		}
+	}
 	if err != nil {
 		return zero, err
 	}

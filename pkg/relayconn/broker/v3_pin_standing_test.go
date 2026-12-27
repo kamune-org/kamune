@@ -291,11 +291,14 @@ func (r *pinStandingRunV3) loop(h *v3Handle) error {
 // A wakeup, a refused Refresh or an uncertain outcome cannot authorize
 // a fresh Register. Consult the exact authenticated terminal operation.
 func retryStandingV3(state v3HandleState, refusals uint8) bool {
+	return refusals < v3RefusalRetries && retryRegisterV3(state)
+}
+
+func retryRegisterV3(state v3HandleState) bool {
 	t := state.end
 	if state.available || state.expired || state.canceled || !t.complete ||
 		t.request != v3Register || t.response != v3Refused ||
-		t.cause != errV3Denied || //nolint:errorlint // A joined failure is never definitive.
-		refusals >= v3RefusalRetries {
+		t.cause != errV3Denied { //nolint:errorlint // A joined failure is never definitive.
 		return false
 	}
 	switch t.reason {

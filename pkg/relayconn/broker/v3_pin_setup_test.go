@@ -31,6 +31,7 @@ type pinDriverV3 struct {
 	paths         *pinPathsV3
 	mu            sync.Mutex
 	busy, stopped bool
+	trial         bool // dedicated fresh dial only
 }
 
 type pinConnectV3 struct {
@@ -130,14 +131,20 @@ func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3
 	}
 	end, _ := ctx.Deadline()
 	s.budget = min(s.budget, end.Sub(s.start))
-	if err := driveFlightV3(ctx, e, x, probe, nil); err != nil {
+	var observe func(time.Time, error) error
+	if p.driver.trial {
+		observe = func(next time.Time, cause error) error {
+			return p.dialSilence(caller, ticket, next, cause)
+		}
+	}
+	if err := driveObservedFlightV3(ctx, e, x, probe, nil, observe); err != nil {
 		return none, err
 	}
 	wire, q, err := p.confirm()
 	if err != nil {
 		return q, err
 	}
-	if err := driveFlightV3(ctx, e, x, wire, p.recheck); err != nil {
+	if err := driveObservedFlightV3(ctx, e, x, wire, p.recheck, observe); err != nil {
 		return none, err
 	}
 	return none, nil

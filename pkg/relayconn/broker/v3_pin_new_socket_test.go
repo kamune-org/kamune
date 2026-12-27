@@ -15,7 +15,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Confine this network to three pre-bound udp4 loopback sockets.
+// Confine this network to pre-bound udp4 loopback sockets.
 // Simulate fixed external endpoints with documentation addresses.
 // Every datagram still traverses the kernel. The normal policy, including
 // rejection of an actual loopback Match, remains in force above this.
@@ -25,11 +25,11 @@ type nativePeerSocketV3 struct {
 	in, out map[netip.AddrPort]netip.AddrPort
 }
 
-func nativePeerSocketsV3(t testing.TB) map[netip.AddrPort]net.PacketConn {
+func nativePeerSocketsV3(t testing.TB, extra ...netip.AddrPort) map[netip.AddrPort]net.PacketConn {
 	t.Helper()
 	in, out := make(map[netip.AddrPort]netip.AddrPort), make(map[netip.AddrPort]netip.AddrPort)
 	pcs := make(map[netip.AddrPort]net.PacketConn)
-	for _, addr := range []netip.AddrPort{serverAddrV3, clientAddrV3, otherAddrV3} {
+	for _, addr := range append([]netip.AddrPort{serverAddrV3, clientAddrV3, otherAddrV3}, extra...) {
 		pc := loopbackV3(t)
 		physical := addressOfV3(t, pc)
 		in[physical], out[addr] = addr, physical

@@ -247,6 +247,13 @@ func driveSetupV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]
 // The gated driver stops here with no outgoing packet at the proof
 // boundary. It supplies a fresh permit check for every Confirm write.
 func driveFlightV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]byte, confirm func() error) error {
+	return driveObservedFlightV3(ctx, e, x, wire, confirm, nil)
+}
+
+func driveObservedFlightV3(
+	ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]byte,
+	confirm func() error, observe func(time.Time, error) error,
+) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -287,6 +294,9 @@ func driveFlightV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][
 		}
 		wait, cancel := context.WithDeadline(ctx, next)
 		packet, err := e.readBroker(wait)
+		if observe != nil && err != nil {
+			err = observe(next, err)
+		}
 		cancel()
 		if errors.Is(err, context.DeadlineExceeded) {
 			continue
