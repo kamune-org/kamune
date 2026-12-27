@@ -4,9 +4,8 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"testing"
-
-	bolt "go.etcd.io/bbolt"
 
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
@@ -69,15 +68,9 @@ func (p V3TestLedger) read(
 	if !p.claimed || s.closed || !s.key.SameActive(s.key) {
 		return ErrV3Closed
 	}
-	table := s.memory
-	if s.db != nil {
-		if err := s.db.View(func(tx *bolt.Tx) error {
-			var err error
-			_, table, err = s.load(tx)
-			return err
-		}); err != nil {
-			return err
-		}
+	table, err := s.pinTableLocked()
+	if err != nil {
+		return err
 	}
 	if allowEmpty && pin != nil && pin.Number == 0 {
 		_, exists := table.find(pin.Contact)
@@ -109,5 +102,20 @@ func (p V3TestLedger) Apply(
 	if !p.claimed {
 		return ErrV3Closed
 	}
-	return s.updateLocked(context.Background(), v3Change{pin: pin, apply: edit})
+	// A failed maintenance transaction cannot leave route decisions
+	// running between release of the store and fencing the peer owner.
+	// The owner returns protocol refusals separately from store faults.
+	var editErr error
+	change := v3Change{pin: pin}
+	if edit != nil {
+		change.apply = func(l *peerstate.Ledger) error {
+			editErr = edit(l)
+			return editErr
+		}
+	}
+	err := s.updateLocked(context.Background(), change)
+	if err != nil && editErr == nil && !errors.Is(err, peerpin.ErrChanged) {
+		s.stopPairUse()
+	}
+	return err
 }

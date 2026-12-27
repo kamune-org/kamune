@@ -10,6 +10,39 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
+// One lazy witness per open store for the fixed-contact test adapter.
+// No root, token or ownership rights. Only the store closes done.
+// An old reader can never follow the store to a newer witness.
+type v3PairEpoch struct {
+	done   chan struct{}
+	pin    peerpin.Revision
+	before peerstate.PairRevision
+}
+
+func (s *v3Context) stopPairUse() {
+	if live := s.pairUse; live != nil {
+		close(live.done)
+		s.pairUse = nil
+	}
+}
+
+// Check even a failed edit before validation, persistence or publication.
+// An orphaned check can block the same revision. Ordinary checkpoints
+// and active checks leave a confirmed pair's authority unchanged.
+func (s *v3Context) checkPairUse(table v3PinTable, next *peerstate.Ledger) {
+	live := s.pairUse
+	if live == nil {
+		return
+	}
+	id := live.pin.Identity
+	old, after := s.ledger.Peers[id], next.Peers[id]
+	if !s.matches(table, live.pin) || old == nil || after == nil ||
+		!old.Automatic(live.before) || !after.Automatic(live.before) ||
+		old.Root != after.Root {
+		s.stopPairUse()
+	}
+}
+
 // Only trusted internal transitions may stage ledger edits. Pin approval
 // commits earlier and independently. A new pin and the unchanged ledger
 // must be resealed together because the peer AD includes sealed pins.
@@ -31,9 +64,11 @@ func (s *v3Context) checkLedger(
 	table v3PinTable, l *peerstate.Ledger,
 ) error {
 	if err := l.Validate(); err != nil {
+		s.stopPairUse()
 		return err
 	}
 	if l.Local != s.key.Identity() || !table.covers(l) {
+		s.stopPairUse()
 		return ErrV3Peers
 	}
 	return nil
@@ -87,10 +122,13 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			return peerpin.ErrChanged
 		}
 		next = s.ledger.Clone()
+		var editErr error
 		if change.apply != nil {
-			if err := change.apply(next); err != nil {
-				return err
-			}
+			editErr = change.apply(next)
+		}
+		s.checkPairUse(table, next)
+		if editErr != nil {
+			return editErr
 		}
 		if next.Floor < s.ledger.Floor || s.ledger.Uncertain && !next.Uncertain {
 			return peerstate.ErrTime
@@ -123,6 +161,7 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 		err := s.db.Update(func(tx *bolt.Tx) error {
 			b, table, err := s.load(tx)
 			if err != nil {
+				s.stopPairUse()
 				return err
 			}
 			return stage(b, table)

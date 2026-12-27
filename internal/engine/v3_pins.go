@@ -32,10 +32,11 @@ type v3Database interface {
 type v3Store struct{ *v3Context }
 
 type v3Context struct {
-	db     v3Database
-	scope  *peerpin.Scope
-	memory v3PinTable
-	trust  v3Trust
+	db      v3Database
+	scope   *peerpin.Scope
+	pairUse *v3PairEpoch
+	memory  v3PinTable
+	trust   v3Trust
 	v3Secrets
 	mu     sync.Mutex
 	closed bool
@@ -76,6 +77,7 @@ func (s *v3Context) closeLocked() error {
 		return nil
 	}
 	s.closed = true
+	s.stopPairUse()
 	s.retireServices()
 	s.discard()
 	s.scope = nil
@@ -139,10 +141,9 @@ func (s *v3Context) load(tx *bolt.Tx) (*bolt.Bucket, v3PinTable, error) {
 	return b, table, nil
 }
 
-func (p v3Contact) snapshotLocked(
-	ctx context.Context,
-) (peerpin.Revision, error) {
-	s := p.store
+// A failed image read cannot leave an earlier automatic-use witness
+// live. Hold the store lock through all decisions based on this table.
+func (s *v3Context) pinTableLocked() (v3PinTable, error) {
 	table := s.memory
 	if s.db != nil {
 		err := s.db.View(func(tx *bolt.Tx) error {
@@ -151,8 +152,20 @@ func (p v3Contact) snapshotLocked(
 			return err
 		})
 		if err != nil {
-			return peerpin.Revision{}, err
+			s.stopPairUse()
+			return nil, err
 		}
+	}
+	return table, nil
+}
+
+func (p v3Contact) snapshotLocked(
+	ctx context.Context,
+) (peerpin.Revision, error) {
+	s := p.store
+	table, err := s.pinTableLocked()
+	if err != nil {
+		return peerpin.Revision{}, err
 	}
 	r := peerpin.Revision{Scope: s.scope, Contact: p.ref}
 	if i, ok := table.find(p.ref); ok {

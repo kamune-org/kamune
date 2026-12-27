@@ -1,0 +1,128 @@
+//go:build kamune_v3_integration
+
+package engine
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
+)
+
+// Opaque evidence of the originally selected relationship and grant.
+// No root, service operation, registration ID or session eligibility.
+// The store invalidates all copies of this contact revision together.
+type V3TestBrokerPair struct {
+	testBrokerSecret
+	epoch     *v3PairEpoch
+	authority V3TestBrokerAuthority
+}
+
+func (a V3TestBrokerAuthority) selected(
+	p V3TestLedger, selected V3TestBrokerTarget, ch V3TestBrokerChannel,
+) bool {
+	b := a.active
+	if b == nil || p.testLedgerOwner == nil || p.store == nil ||
+		b.gate != &p.store.trust.gate ||
+		ch != b.channel || selected.Role != ch.Role {
+		return false
+	}
+	t, err := selected.target()
+	if err != nil || t.ref != b.target.ref || t.role != b.target.role ||
+		t.operation != b.target.operation ||
+		t.address.Key() != b.target.address.Key() {
+		return false
+	}
+	// Automatic affects setup enrollment only. An explicit selection
+	// must satisfy any independent constraint in the selected address.
+	want, err := t.expectations()
+	return err == nil && want.matches(ch.Identity)
+}
+
+// Capture under the same store lock as pin, image and ledger validation.
+// The caller holds the peer book, never a broker channel or writer lock.
+func (p V3TestLedger) CaptureBrokerPair(
+	ctx context.Context, pin peerpin.Revision, selected V3TestBrokerTarget,
+	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
+) (V3TestBrokerPair, error) {
+	var zero V3TestBrokerPair
+	if !testing.Testing() || !a.selected(p, selected, ch) {
+		return zero, ErrV3Grant
+	}
+	if pin.Contact != (peerpin.Contact{1}) || pin.Number == 0 {
+		return zero, peerpin.ErrChanged
+	}
+	if err := peerpin.CheckContext(ctx); err != nil {
+		return zero, err
+	}
+	if _, err := a.Decide(ch, id); err != nil {
+		return zero, err
+	}
+	var got V3TestBrokerPair
+	err := p.Read(&pin, func(l *peerstate.Ledger) error {
+		s := p.store
+		r := l.Peers[pin.Identity]
+		if r == nil || !r.Automatic(r.PairRevision) {
+			return peerstate.ErrEligibility
+		}
+		if err := peerpin.CheckContext(ctx); err != nil {
+			return err
+		}
+		if w := s.pairUse; w != nil && (w.pin != pin || !r.Automatic(w.before)) {
+			s.stopPairUse()
+			return peerstate.ErrStale
+		}
+		if s.pairUse == nil {
+			s.pairUse = &v3PairEpoch{
+				done: make(chan struct{}), pin: pin, before: r.PairRevision,
+			}
+		}
+		got = V3TestBrokerPair{epoch: s.pairUse, authority: a}
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	if _, err := got.Decide(a, ch, id); err != nil {
+		return zero, err
+	}
+	if err := peerpin.CheckContext(ctx); err != nil {
+		return zero, err
+	}
+	return got, nil
+}
+
+// Only meaningful inside the original owner's validated ledger read.
+// Cleanly resolved checks do not change the captured authorization.
+func (p V3TestBrokerPair) Automatic(r *peerstate.Relationship) bool {
+	return p.Done() != nil && !servicePathLost(p.Done()) &&
+		r != nil && r.Automatic(p.epoch.before)
+}
+
+func (p V3TestBrokerPair) Done() <-chan struct{} {
+	if p.epoch == nil {
+		return nil
+	}
+	return p.epoch.done
+}
+
+// No store access here. First sample the exact grant's decision time.
+// Poll irreversible loss synchronously after that sample. The caller
+// also checks local policy, operation and channel budgets at this time.
+func (p V3TestBrokerPair) Decide(
+	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
+) (time.Time, error) {
+	if p.Done() == nil || a != p.authority {
+		return time.Time{}, ErrV3Grant
+	}
+	at, err := a.Decide(ch, id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if servicePathLost(p.Done()) {
+		return time.Time{}, peerstate.ErrStale
+	}
+	return at, nil
+}

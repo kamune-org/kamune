@@ -73,16 +73,9 @@ func (s *v3Context) checkServiceImage(ctx context.Context) error {
 	if err := s.serviceCheck(ctx); err != nil {
 		return err
 	}
-	table := s.memory
-	if s.db != nil {
-		err := s.db.View(func(tx *bolt.Tx) error {
-			var err error
-			_, table, err = s.load(tx)
-			return err
-		})
-		if err != nil {
-			return err
-		}
+	table, err := s.pinTableLocked()
+	if err != nil {
+		return err
 	}
 	if err := s.checkLedger(table, s.ledger); err != nil {
 		return err
@@ -174,6 +167,7 @@ func (s *v3Context) writeServices(
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		b, table, err := s.load(tx)
 		if err != nil {
+			s.stopPairUse()
 			return err
 		}
 		if err := s.checkLedger(table, s.ledger); err != nil {
