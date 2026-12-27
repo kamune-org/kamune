@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -53,6 +54,7 @@ const (
 
 // dialer is the state of one Dial.
 type dialer struct {
+	punch    *punchBudget // nil for plain UDP and direct P2P
 	pc       net.PacketConn
 	priv     *ecdh.PrivateKey // c_eph, while INIT_SENT
 	raddrUDP *net.UDPAddr
@@ -87,6 +89,13 @@ type dialer struct {
 func Dial(
 	ctx context.Context, pc net.PacketConn, raddr netip.AddrPort, cfg Config,
 ) (*Path, error) {
+	return dial(ctx, pc, raddr, cfg, nil)
+}
+
+func dial(
+	ctx context.Context, pc net.PacketConn, raddr netip.AddrPort,
+	cfg Config, punch *punchBudget,
+) (*Path, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
@@ -98,6 +107,7 @@ func Dial(
 	}
 	raddr = unmap(raddr)
 	d := &dialer{
+		punch:    punch,
 		pc:       pc,
 		raddr:    raddr,
 		raddrUDP: net.UDPAddrFromAddrPort(raddr),
@@ -105,9 +115,35 @@ func Dial(
 		knock:    cfg.KnockKey,
 		budget:   MaxHellos,
 	}
-	dl := newReadDeadline(ctx, pc)
-	defer dl.finish()
+	if err := d.checkPunch(time.Now()); err != nil {
+		return nil, err
+	}
+	if err := punch.begin(pc); err != nil {
+		return nil, err
+	}
+	dl := newReadDeadline(ctx, pc, punch != nil)
+	p, err := d.exchange(ctx, dl)
+	clearErr := dl.finish()
+	if punch != nil {
+		if timing := d.checkPunch(time.Now()); timing != nil {
+			err = timing
+		}
+		if clearErr != nil {
+			err = errors.Join(err,
+				fmt.Errorf("udp path deadline reset: %w", clearErr))
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.rd = newReader(pc, clientSocket{p: p}, d.stats)
+	go p.rd.run()
+	return p, nil
+}
 
+func (d *dialer) exchange(
+	ctx context.Context, dl *readDeadline,
+) (*Path, error) {
 	if err := d.startHello(time.Now()); err != nil {
 		return nil, err
 	}
@@ -115,10 +151,16 @@ func Dial(
 	errs := 0
 	var backoff time.Duration
 	for {
-		if err := dl.set(d.nextAt); err != nil {
+		if err := d.punchTimer(time.Now()); err != nil {
+			return nil, err
+		}
+		if err := dl.set(d.punch.bound(d.nextAt)); err != nil {
 			return nil, fmt.Errorf("udp path handshake: %w", err)
 		}
-		n, from, err := pc.ReadFrom(buf)
+		n, from, err := d.pc.ReadFrom(buf)
+		if timing := d.checkPunch(time.Now()); timing != nil {
+			return nil, timing
+		}
 		if err != nil {
 			if cerr := ctx.Err(); cerr != nil {
 				return nil, fmt.Errorf("udp path handshake: %w", cerr)
@@ -135,7 +177,12 @@ func Dial(
 				// errors on Windows are.
 				if errs++; errs >= maxReadErrors {
 					backoff = nextBackoff(backoff)
-					if !pauseUntil(ctx.Done(), backoff) {
+					delay := backoff
+					if d.punch != nil {
+						next := d.punch.bound(d.nextAt)
+						delay = min(delay, time.Until(next))
+					}
+					if !pauseUntil(ctx.Done(), delay) {
 						return nil, fmt.Errorf(
 							"udp path handshake: %w", ctx.Err(),
 						)
@@ -153,9 +200,6 @@ func Dial(
 			return nil, err
 		}
 		if p != nil {
-			dl.finish()
-			p.rd = newReader(pc, clientSocket{p: p}, d.stats)
-			go p.rd.run()
 			return p, nil
 		}
 	}
@@ -206,6 +250,9 @@ func (d *dialer) onTimer(now time.Time) error {
 		return d.sendHello(now)
 	}
 	if d.tries >= initTries || now.Sub(d.cookieAt) > cookieUseLimit {
+		if d.punch != nil {
+			return ErrPunchExhausted
+		}
 		return d.startHello(now)
 	}
 	if err := d.write(d.initPkt); err != nil {
@@ -268,7 +315,14 @@ func (d *dialer) sendInit(cookie [cookieLen]byte, now time.Time) error {
 }
 
 func (d *dialer) write(pkt []byte) error {
-	if _, err := d.pc.WriteTo(pkt, d.raddrUDP); err != nil {
+	if err := d.checkPunch(time.Now()); err != nil {
+		return err
+	}
+	n, err := d.pc.WriteTo(pkt, d.raddrUDP)
+	if err == nil && n != len(pkt) && d.punch != nil {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
 		return fmt.Errorf("udp path handshake: %w", err)
 	}
 	return nil
@@ -282,10 +336,13 @@ type readDeadline struct {
 	mu       sync.Mutex
 	ended    bool
 	finished bool
+	broker   bool
 }
 
-func newReadDeadline(ctx context.Context, pc net.PacketConn) *readDeadline {
-	r := &readDeadline{pc: pc}
+func newReadDeadline(
+	ctx context.Context, pc net.PacketConn, broker bool,
+) *readDeadline {
+	r := &readDeadline{pc: pc, broker: broker}
 	r.stop = context.AfterFunc(ctx, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -293,7 +350,7 @@ func newReadDeadline(ctx context.Context, pc net.PacketConn) *readDeadline {
 			return
 		}
 		r.ended = true
-		_ = r.pc.SetReadDeadline(time.Unix(1, 0))
+		_ = r.apply(time.Unix(1, 0))
 	})
 	return r
 }
@@ -308,14 +365,21 @@ func (r *readDeadline) set(t time.Time) error {
 	return r.pc.SetReadDeadline(t)
 }
 
-// finish clears the read deadline. A ctx that ends later changes nothing.
-// It may be called more than once.
-func (r *readDeadline) finish() {
+// Only broker mode borrows both deadlines.
+func (r *readDeadline) apply(t time.Time) error {
+	if r.broker {
+		return r.pc.SetDeadline(t)
+	}
+	return r.pc.SetReadDeadline(t)
+}
+
+// Fence cancellation before handing the socket to the path reader.
+func (r *readDeadline) finish() error {
 	r.stop()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.finished = true
-	_ = r.pc.SetReadDeadline(time.Time{})
+	return r.apply(time.Time{})
 }
 
 // nextBackoff returns the wait after a run of read errors that followed a
