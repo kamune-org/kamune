@@ -73,6 +73,19 @@ func (x *brokerRelease) pathOrder(
 	}}
 }
 
+// A local equality key for serializing standing and individual orders.
+// Use the same route as UDP admission. No peer owner, activation,
+// selection, registration credential or per-order mark escapes.
+type V3TestBrokerListenerKey struct{ brokerRouteKey }
+
+func (p V3TestBrokerPathOrder) ListenerKey() (V3TestBrokerListenerKey, error) {
+	x := p.order
+	if x == nil || x.side != listener || x.used.Load() {
+		return V3TestBrokerListenerKey{}, ErrAssociation
+	}
+	return V3TestBrokerListenerKey{x.origin.pair.route(listener)}, nil
+}
+
 // The listener's route book belongs to its socket, never the current
 // signaling channel. A dialer has a dedicated socket and no admission.
 type V3TestBrokerPairSlot struct {

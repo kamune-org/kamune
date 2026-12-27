@@ -439,6 +439,52 @@ func TestBrokerRouteOwnerFault(t *testing.T) {
 	a.ErrorIs(p.Close(), ErrOwnerUnavailable)
 }
 
+func TestBrokerRouteObserve(t *testing.T) {
+	a := require.New(t)
+	self, other := confirmedBrokerEndpoints(t)
+	b := routeGrant(t, self, engine.V3TestListen, 1)
+	choice := b.selectFor(t, self, other.id)
+	ctx, stop := context.WithCancel(brokerPeerCtx(t))
+	defer stop()
+	order, err := choice.Order(ctx)
+	a.NoError(err)
+	var empty V3TestBrokerRouteOrder
+	_, err = empty.Observe(self.V3TestBrokerPeers)
+	a.ErrorIs(err, ErrAssociation)
+	for _, owner := range []V3TestBrokerPeers{{}, other.V3TestBrokerPeers} {
+		w, err := order.Observe(owner)
+		a.ErrorIs(err, ErrAssociation)
+		a.Zero(w)
+	}
+	w, err := order.Observe(self.V3TestBrokerPeers)
+	a.NoError(err)
+	a.NoError(w.CheckAt(time.Now()))
+	a.ErrorIs(w.CheckAt(w.Deadline()), context.DeadlineExceeded)
+	held, err := order.Prepare(b.a, b.ch, b.id)
+	a.NoError(err)
+	defer held.Discard()
+	_, err = order.Observe(self.V3TestBrokerPeers)
+	a.ErrorIs(err, ErrAssociation)
+	use, err := held.Take(b.a, b.ch, b.id)
+	a.NoError(err)
+	defer clear(use.RID[:])
+	a.True(w == use.Life.Watch())
+	next, err := choice.Order(ctx)
+	a.NoError(err)
+	defer next.Discard()
+	stop()
+	a.ErrorIs(w.CheckAt(time.Now()), context.Canceled)
+	_, err = next.Observe(self.V3TestBrokerPeers)
+	a.ErrorIs(err, context.Canceled)
+
+	independent, err := choice.Order(brokerPeerCtx(t))
+	a.NoError(err)
+	defer independent.Discard()
+	b.grant.Close()
+	_, err = independent.Observe(self.V3TestBrokerPeers)
+	a.ErrorIs(err, engine.ErrV3Grant)
+}
+
 func TestBrokerRouteWatch(t *testing.T) {
 	for _, tc := range []struct {
 		name string

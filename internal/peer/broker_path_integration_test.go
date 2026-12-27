@@ -161,6 +161,37 @@ func TestBrokerPairedAssociation(t *testing.T) {
 	}
 }
 
+func TestBrokerPairedListenerKey(t *testing.T) {
+	a := require.New(t)
+	x, y := confirmedBrokerEndpoints(t)
+	b := routeGrant(t, x, engine.V3TestListen, 1)
+	c := routeGrant(t, x, engine.V3TestListen, 2)
+	d := routeGrant(t, y, engine.V3TestDial, 3)
+	path := b.pathFor(t, b.selectFor(t, x, y.id))
+	key, err := path.ListenerKey()
+	a.NoError(err)
+	for _, channel := range []routeBinding{b, c} {
+		actual, err := channel.pathFor(t, channel.selectFor(t, x, y.id)).ListenerKey()
+		a.NoError(err)
+		a.True(key == actual)
+	}
+	a.Equal("[redacted]", fmt.Sprintf("%#v", key))
+	a.Equal("[redacted]", slog.AnyValue(key).Resolve().String())
+	raw, err := json.Marshal(key)
+	a.NoError(err)
+	a.Equal(`"[redacted]"`, string(raw))
+	l := testBrokerDispatch(t)
+	slot, err := path.Reserve(l, V3TestBrokerListen, b.id, b.ch.Channel, 1, b.at())
+	a.NoError(err)
+	defer slot.Retire()
+	a.True(key.brokerRouteKey == slot.ticket.origin.pair.route(listener))
+	for _, bad := range []V3TestBrokerPathOrder{{}, path, d.pathFor(t, d.selectFor(t, y, x.id))} {
+		rejected, err := bad.ListenerKey()
+		a.ErrorIs(err, ErrAssociation)
+		a.Zero(rejected)
+	}
+}
+
 func TestBrokerPairedRouteKey(t *testing.T) {
 	a := require.New(t)
 	l := testBrokerDispatch(t)

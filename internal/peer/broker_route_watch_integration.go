@@ -29,6 +29,29 @@ func (q *brokerRouteOrder) watch() V3TestBrokerRouteWatch {
 	}
 }
 
+// Observe lets an explicitly selected listener wait between orders.
+// Reject a foreign peer owner before preparing any routing credential.
+// This observation cannot authorize a registration or a peer setup.
+func (o V3TestBrokerRouteOrder) Observe(
+	b V3TestBrokerPeers,
+) (V3TestBrokerRouteWatch, error) {
+	var zero V3TestBrokerRouteWatch
+	q := o.order
+	if q == nil || q.choice == nil || b.peers == nil ||
+		q.choice.peers != b.peers || q.spent.Load() {
+		return zero, ErrAssociation
+	}
+	at, err := q.choice.pair.Current()
+	if err != nil {
+		return zero, err
+	}
+	w := q.watch()
+	if err := w.CheckAt(at); err != nil {
+		return zero, err
+	}
+	return w, nil
+}
+
 func (r V3TestBrokerRouteLife) Watch() V3TestBrokerRouteWatch {
 	return r.order.watch()
 }
