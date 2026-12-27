@@ -937,6 +937,9 @@ and both clients. Extend the
    Race first enrollment and replacement against relay setup. A winning
    ready broker can register immediately without a second setup. A losing
    one releases no RID. Keep active peer paths on the shared socket.
+   Repeat replacement through an unbound UDP endpoint for an explicitly
+   selected installation. Commit its association and pin together.
+   Reject a changed binding or an endpoint owned by another installation.
 2. Measure complete packet sizes and flight counts. Check response
    budgets before validation. Reorder, duplicate, lose and truncate
    fragments. Test invalid lengths, expired cookies, conflicting pieces,

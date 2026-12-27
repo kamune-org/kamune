@@ -167,6 +167,15 @@ other constraint, including any supplied address fingerprint. Never
 retry an old invitation, unverified recommendation or background job
 against the candidate.
 
+An explicitly selected installation can be replaced through an
+endpoint with no saved association. Verify the new identity and
+requested role on that exact endpoint. Recheck that the endpoint
+remains unbound and commit its association to the selected installation
+in the same transaction as the new pin. Reject an endpoint bound to
+another installation. Keep existing associations to the selected
+installation. They grant no channel rights and do not change service
+preferences or override supplied constraints.
+
 Serialize both roles against the same deployment revision. A relay
 commits after validated Registered and a broker after authenticated
 channel readiness before releasing a RID. Allow the replacement relay
@@ -684,6 +693,10 @@ Run these against the revised implementation before enabling the protocol.
     without re-registration. A late broker completion cannot publish
     state. Reauthenticate that role separately. Reverse the winner and
     repeat on first enrollment. Check unrelated peer paths remain live.
+    Replace the explicitly selected installation through an unbound
+    endpoint. Race a competing association and simulate a failed commit.
+    Check that only the winner binds the endpoint and that the pin and
+    association change together. Reject a foreign association.
 12. Deliver Matched before, at and after expiry. Delay the first peer
     frame independently. Reject a duplicate or wrong instance and a
     peer frame arriving first. Check that reusable legs never receive
