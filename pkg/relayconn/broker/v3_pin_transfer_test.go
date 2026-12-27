@@ -63,6 +63,12 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 	if err := caller.Err(); err != nil {
 		return nil, err
 	}
+	// A fast Ready can beat the asynchronous cancellation of the I/O
+	// context. Consult the original ticket before attempting adoption.
+	// Successful adoption itself ends this ticket.
+	if err := p.exchange.WireContext().Err(); err != nil {
+		return nil, err
+	}
 	grant, err := p.permit.Ready(ready.channel)
 	if err != nil {
 		return nil, err

@@ -239,6 +239,12 @@ func (p *pinFlightV3) recheck() error {
 // Exercise the boundaries separately to prove neither the raw fixture
 // nor a second driver can take over a paused or completed exchange.
 func TestV3PinnedExclusiveTransfer(t *testing.T) {
+	t.Run("adopt", func(t *testing.T) { testPinnedTransferV3(t, false) })
+	t.Run("canceled after ready", func(t *testing.T) { testPinnedTransferV3(t, true) })
+}
+
+func testPinnedTransferV3(t *testing.T, canceled bool) {
+	t.Helper()
 	a := require.New(t)
 	b := pinPortV3(t)
 	n := udptest.New()
@@ -272,6 +278,21 @@ func TestV3PinnedExclusiveTransfer(t *testing.T) {
 	_, err = takeRecordsV3(x.attempt)
 	a.ErrorIs(err, errV3Trust)
 	a.NotNil(s.pending.keys)
+	if canceled {
+		setup.Cancel()
+		<-p.exchange.Done()
+		live, err := p.adopt(t.Context())
+		a.ErrorIs(err, context.Canceled)
+		a.Nil(live)
+		a.Nil(d.active)
+		a.NotNil(s.pending.keys)
+		x.attempt.close()
+		a.Nil(s.pending)
+		goal.Automatic = true
+		_, err = b.Begin(t.Context(), goal, server.signer.Identity())
+		a.ErrorIs(err, engine.ErrV3ServiceTrust)
+		return
+	}
 	live, err := p.adopt(t.Context())
 	a.NoError(err)
 	defer live.close()
