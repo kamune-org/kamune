@@ -66,8 +66,8 @@ func historyCapsV3() v3HistoryLimits {
 
 // The service owner serializes all channels under one registry lock.
 // Channel transitions also take the channel lock, always after the
-// registry lock. No application callbacks or
-// socket operations may run within these transitions.
+// registry lock. No application callbacks or socket operations may
+// run within these transitions.
 type v3History struct {
 	v3Redacted
 	channels map[*v3Channel]*v3Journal
@@ -247,14 +247,10 @@ func (j *v3Journal) repeat(
 	return v3Outcome{body: refusalV3(op.v3Tuple, v3Unknown)}, nil
 }
 
-// The caller has opened and strictly decoded a request, checked any
-// terminal match, and selected only a current live owner. ACK uses the
-// separate match history. commit is a synchronous registry transition.
-// An error from it must precede all effects. After success no remaining
-// operation may fail or release the lock before the outcome is recorded.
-func (j *v3Journal) apply(
+// Check before preparing a fresh identifier or reserving a slot.
+// Only a zero result with no error permits a new mutation.
+func (j *v3Journal) preflight(
 	now time.Time, op v3Operation, live *v3Serial,
-	commit func() (v3Operation, error),
 ) (v3Outcome, error) {
 	c, h := j.channel, j.history
 	if c == nil || c.keys == nil {
@@ -280,17 +276,44 @@ func (j *v3Journal) apply(
 		// No admission, no definitive reply and no forgotten IDs.
 		return v3Outcome{}, errV3Limit
 	}
-	next, use := j.creates, op.use
 	if op.kind == v3Register {
-		var ok bool
-		next, ok = next.admit(op.create)
-		if !ok || live != nil {
+		if _, ok := j.creates.admit(op.create); !ok || live != nil {
 			return v3Outcome{}, errV3Conflict
 		}
-	} else {
-		if live == nil || live.ref != op.ref || live.number+1 != op.number {
-			return v3Outcome{}, errV3Association
+	} else if live == nil || live.ref != op.ref || live.number+1 != op.number {
+		return v3Outcome{}, errV3Association
+	}
+	return v3Outcome{}, nil
+}
+
+// Retiring a slot leaves the operation IDs, never its old grants.
+// Walk only the bounded channel queue, including any cached refreshes.
+func (j *v3Journal) forgetGrants(create uint64) {
+	for item := j.recent.Front(); item != nil; {
+		next := item.Next()
+		e := item.Value.(*v3Cached)
+		if e.request.create == create && e.result.body.kind == v3Registered {
+			e.discard()
 		}
+		item = next
+	}
+}
+
+// The caller has opened and strictly decoded a request, checked any
+// terminal match, and selected only a current live owner. ACK uses the
+// separate match history. commit is a synchronous registry transition.
+// An error from it must precede all effects. After success no remaining
+// operation may fail or release the lock before the outcome is recorded.
+func (j *v3Journal) apply(
+	now time.Time, op v3Operation, live *v3Serial,
+	commit func() (v3Operation, error),
+) (v3Outcome, error) {
+	if result, err := j.preflight(now, op, live); err != nil ||
+		result.body.kind != 0 {
+		return result, err
+	}
+	use := op.use
+	if live != nil {
 		use = live.origin.use
 	}
 	body, err := commit()
@@ -299,8 +322,9 @@ func (j *v3Journal) apply(
 	}
 	if live != nil {
 		live.number = op.number
+	} else {
+		j.creates, _ = j.creates.admit(op.create)
 	}
-	j.creates = next
 	result := v3Outcome{committed: now, body: body, use: use}
 	j.record(op, result)
 	return result, nil
