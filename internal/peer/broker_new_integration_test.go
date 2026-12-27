@@ -35,23 +35,57 @@ type pairedSide struct {
 
 func newPairedSide(t testing.TB, self, other brokerPeerFixture, side role, wire net.Conn) *pairedSide {
 	t.Helper()
-	ctx := brokerPeerCtx(t)
-	var l V3TestBrokerListener
+	s := pendingPairedSide(t, self, other, side, wire)
+	order, err := s.route.Order(s.ctx)
+	require.New(t).NoError(err)
+	s.matchOrder(t, order)
+	return s
+}
+
+func pendingPairedSide(t testing.TB, self, other brokerPeerFixture, side role, wire net.Conn) *pairedSide {
+	t.Helper()
 	service := engine.V3TestDial
-	addr := netip.MustParseAddrPort("192.0.2.10:8540")
 	if side == listener {
 		service = engine.V3TestListen
+	}
+	b := routeGrant(t, self, service, byte(side))
+	r := b.selectFor(t, self, other.id)
+	s := &pairedSide{local: self, route: r, binding: b, ctx: brokerPeerCtx(t), wire: &brokerPeerWire{Conn: wire}}
+	s.verify = func(ctx context.Context, c V3TestBrokerComparison) error {
+		s.calls.Add(1)
+		if !c.Pinned || c.Candidate != other.id || c.Local != self.id || c.Role != V3TestBrokerRole(side) {
+			return ErrVerification
+		}
+		return ctx.Err()
+	}
+	return s
+}
+
+func (s *pairedSide) matchOrder(t testing.TB, order V3TestBrokerRouteOrder) {
+	t.Helper()
+	a := require.New(t)
+	b := s.binding
+	side := V3TestBrokerDial
+	var l V3TestBrokerListener
+	addr := netip.MustParseAddrPort("192.0.2.10:8540")
+	if b.ch.Role == engine.V3TestListen {
+		side = V3TestBrokerListen
 		addr = netip.MustParseAddrPort("198.51.100.14:9261")
 		l = testBrokerDispatch(t)
 		l.dispatch.pool = newAdmission(initialBudgets())
 		t.Cleanup(l.dispatch.pool.shutdown)
 	}
-	b := routeGrant(t, self, service, byte(side))
-	r := b.selectFor(t, self, other.id)
-	m := b.reusable(V3TestBrokerRole(side))
-	ticket := b.reserve(t, r, l, m)
+	m := b.reusable(side)
+	release, err := order.Prepare(b.a, b.ch, b.id)
+	a.NoError(err)
+	use, err := release.Take(b.a, b.ch, b.id)
+	a.NoError(err)
+	clear(use.RID[:])
+	ticket, err := use.Path.Reserve(l, m.Role, b.id, m.Channel, m.Create, b.at())
+	a.NoError(err)
+	t.Cleanup(ticket.Retire)
 	v := b.deliver(t, ticket, m, addr)
-	s := &pairedSide{local: self, route: r, binding: b, path: v, ctx: ctx, wire: &brokerPeerWire{Conn: wire}}
+	s.path = v
 	s.open = func(context.Context) (V3TestBrokerStream, error) {
 		if !v.bound.used.CompareAndSwap(false, true) {
 			return V3TestBrokerStream{}, ErrAssociation
@@ -59,14 +93,6 @@ func newPairedSide(t testing.TB, self, other brokerPeerFixture, side role, wire 
 		w := &brokerStream{wire: stream{s.wire}, start: time.Now(), path: brokerPath(addr, true, v.bound.match)}
 		return V3TestBrokerStream{stream: w, spent: new(atomic.Bool)}, nil
 	}
-	s.verify = func(ctx context.Context, c V3TestBrokerComparison) error {
-		s.calls.Add(1)
-		if !c.Pinned || c.Candidate != other.id || c.Local != self.id || c.Role != m.Role {
-			return ErrVerification
-		}
-		return ctx.Err()
-	}
-	return s
 }
 
 func newPairedWire(t testing.TB, left, right brokerPeerFixture) (*pairedSide, *pairedSide) {

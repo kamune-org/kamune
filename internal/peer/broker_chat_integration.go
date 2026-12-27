@@ -194,9 +194,7 @@ func (q *brokerPeerOrder) accept(
 	// Only a fully written terminal Confirm returns Busy or Stop.
 	// A KCP write queues the frame. Immediate close can discard it.
 	if r.outcome == busy || r.outcome == stop {
-		if k, ok := s.wire.Conn.(*kcp.UDPSession); ok {
-			slot.lingerRefusal(k.GetSRTT())
-		}
+		s.linger(slot)
 	}
 	if err == nil {
 		err = s.wire.SetDeadline(time.Time{})
@@ -212,6 +210,12 @@ func (q *brokerPeerOrder) accept(
 		return V3TestBrokerChat{}, err
 	}
 	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
+}
+
+func (s *brokerStream) linger(slot *slot) {
+	if k, ok := s.wire.Conn.(*kcp.UDPSession); ok {
+		slot.lingerRefusal(k.GetSRTT())
+	}
 }
 
 // Retain the original bounded slot, with no owner or admission lock

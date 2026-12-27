@@ -15,6 +15,7 @@ type reconnectPath struct {
 	wire   carrier
 	pool   *admission
 	verify verifier
+	linger func(*slot)
 	at     time.Time
 	route  path
 	from   firstFrameOrigin
@@ -97,6 +98,9 @@ func (x *setup) reconnectPeer(
 		return x.endPeer(w, nil, directResult{}, err)
 	}
 	result, err := x.acceptPeer(s, directOptions{})
+	if in.linger != nil && (result.outcome == stop || result.outcome == busy) {
+		in.linger(s)
+	}
 	return x.endPeer(w, s, result, err)
 }
 

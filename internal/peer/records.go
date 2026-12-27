@@ -80,6 +80,7 @@ type recordState struct {
 	attached        attachment
 	writeMu, readMu sync.Mutex
 	mu              sync.Mutex
+	transportLost   bool // published once on close(done)
 }
 
 // activate is the last action of the serial handshake driver. The shared
@@ -317,7 +318,7 @@ func (r records) write(msg outbound) error {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
-		cleanup = r.retireLocked(interrupted)
+		cleanup = r.wireFailureLocked(err)
 		return err
 	}
 	if r.out == nil {
@@ -355,8 +356,8 @@ func (r records) read(evidence bool) (record, error) {
 		return record{}, ErrRetired
 	}
 	if err != nil {
-		if !errors.Is(err, ErrIdle) {
-			cleanup = r.retireLocked(interrupted)
+		if !errors.Is(err, ErrIdle) || !transportError(err) {
+			cleanup = r.wireFailureLocked(err)
 		}
 		return record{}, err
 	}

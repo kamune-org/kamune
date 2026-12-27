@@ -104,6 +104,6 @@ func (r V3TestBrokerRestore) Rebind(
 	}
 	return V3TestBrokerRoute{choice: &brokerRouteChoice{
 		peers: c.peers, ownerDone: c.ownerDone, brokerPreference: c.brokerPreference,
-		pin: c.pin, pair: pair,
+		pin: c.pin, pair: pair, deployment: c.deployment, role: c.role,
 	}}, nil
 }

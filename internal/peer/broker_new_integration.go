@@ -8,23 +8,31 @@ import (
 	"time"
 )
 
+// The local binding is separate from the association. An ordinary
+// New cannot spend a prior-ID or shared-listener path, or vice versa.
+func (v V3TestBrokerPairPath) claim(b V3TestBrokerPeers, binding *byte) error {
+	p := v.bound
+	if p == nil || p.ticket == nil || p.ticket.binding != binding ||
+		b.peers == nil || !b.peers.pairing ||
+		p.ticket.origin.owner != b.peers.mark || !p.match.bound(p.ticket.side) ||
+		p.ticket.origin != p.match.origin || !p.target.Addr().Is4() ||
+		p.target.Port() == 0 || p.used.Load() ||
+		!p.peerClaim.CompareAndSwap(false, true) {
+		return ErrAssociation
+	}
+	return p.ticket.watch.CheckAt(time.Now())
+}
+
 // Bind one fresh setup to the authenticated, immutable ticket. Keep
 // broker credentials outside the peer and the peer outside signaling.
 func (v V3TestBrokerPairPath) newOrder(
 	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
 ) (*brokerPeerOrder, error) {
-	p := v.bound
-	if p == nil || p.ticket == nil || b.peers == nil || !b.peers.pairing ||
-		p.ticket.origin.owner != b.peers.mark || !p.match.bound(p.ticket.side) ||
-		p.ticket.origin != p.match.origin || !p.target.Addr().Is4() ||
-		p.target.Port() == 0 || p.used.Load() ||
-		!p.peerClaim.CompareAndSwap(false, true) {
-		return nil, ErrAssociation
-	}
-	w := p.ticket.watch
-	if err := w.CheckAt(time.Now()); err != nil {
+	if err := v.claim(b, nil); err != nil {
 		return nil, err
 	}
+	p := v.bound
+	w := p.ticket.watch
 	x, err := b.setup(ctx, p.ticket.side, verify)
 	if err != nil {
 		return nil, err
@@ -80,7 +88,6 @@ func (q *brokerPeerOrder) runNew(
 	open func(context.Context) (V3TestBrokerStream, error),
 ) (V3TestBrokerChat, error) {
 	var zero V3TestBrokerChat
-	p := v.bound
 	stop := q.x.watchPaired()
 	defer stop()
 	s, err := open(q.x.ctx)
@@ -88,17 +95,9 @@ func (q *brokerPeerOrder) runNew(
 		_ = s.Close()
 		return zero, err
 	}
-	if s.spent == nil || !s.spent.CompareAndSwap(false, true) {
-		return zero, ErrAssociation
-	}
-	if s.stream == nil || s.stream.wire.Conn == nil {
-		return zero, ErrAssociation
-	}
-	w := s.stream
-	if !p.used.Load() || p.ticket.origin != p.match.origin ||
-		!v.Captured(s, w.path.remote) || w.path.remote.Port() == 0 ||
-		w.start.Before(p.accepted) || w.start.After(time.Now()) {
-		return zero, errors.Join(ErrAssociation, w.wire.Close())
+	w, err := v.capture(s)
+	if err != nil {
+		return zero, err
 	}
 	if err := q.check(q.x.ctx, q.expected); err != nil {
 		return zero, errors.Join(err, w.wire.Close())
@@ -106,15 +105,38 @@ func (q *brokerPeerOrder) runNew(
 	if q.x.side == dialer {
 		return q.dial(*w)
 	}
-	d := p.ticket.l.dispatch
-	if d == nil {
-		return zero, errors.Join(ErrAssociation, w.wire.Close())
-	}
-	d.mu.Lock()
-	pool := d.pool
-	d.mu.Unlock()
+	pool := v.pool()
 	if pool == nil {
 		return zero, errors.Join(ErrAssociation, w.wire.Close())
 	}
 	return q.accept(pool, *w)
+}
+
+func (v V3TestBrokerPairPath) capture(
+	s V3TestBrokerStream,
+) (*brokerStream, error) {
+	p := v.bound
+	if s.spent == nil || !s.spent.CompareAndSwap(false, true) {
+		return nil, ErrAssociation
+	}
+	if s.stream == nil || s.stream.wire.Conn == nil {
+		return nil, ErrAssociation
+	}
+	w := s.stream
+	if !p.used.Load() || p.ticket.origin != p.match.origin ||
+		!v.Captured(s, w.path.remote) || w.path.remote.Port() == 0 ||
+		w.start.Before(p.accepted) || w.start.After(time.Now()) {
+		return nil, errors.Join(ErrAssociation, w.wire.Close())
+	}
+	return w, nil
+}
+
+func (v V3TestBrokerPairPath) pool() *admission {
+	d := v.bound.ticket.l.dispatch
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pool
 }

@@ -102,19 +102,29 @@ type brokerPeerOrder struct {
 	used     atomic.Bool
 }
 
-func (p V3TestBrokerPeers) setup(
-	ctx context.Context, side role, verify V3TestBrokerVerifier,
-) (*setup, error) {
+func (p V3TestBrokerPeers) acquire(
+	ctx context.Context, verify V3TestBrokerVerifier,
+) error {
 	b := p.peers
 	if _, ok := ctx.Deadline(); !ok || !testing.Testing() ||
 		b == nil || verify == nil {
-		return nil, ErrState
+		return ErrState
 	}
 	select {
 	case b.pending <- struct{}{}:
 	default:
-		return nil, ErrAdmission
+		return ErrAdmission
 	}
+	return nil
+}
+
+func (p V3TestBrokerPeers) setup(
+	ctx context.Context, side role, verify V3TestBrokerVerifier,
+) (*setup, error) {
+	if err := p.acquire(ctx, verify); err != nil {
+		return nil, err
+	}
+	b := p.peers
 	x, err := b.owner.begin(ctx, side, "", true)
 	if err != nil {
 		<-b.pending

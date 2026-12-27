@@ -29,8 +29,10 @@ type brokerRouteChoice struct {
 	peers     *brokerPeers
 	ownerDone <-chan struct{}
 	*brokerPreference
-	pair engine.V3TestBrokerPair
-	pin  peerpin.Revision
+	pair       engine.V3TestBrokerPair
+	pin        peerpin.Revision
+	deployment attest.PublicIdentity
+	role       engine.V3TestBrokerRole
 }
 
 // A change of channel cannot turn registration back on. All successors
@@ -81,7 +83,7 @@ func (p V3TestBrokerPeers) SelectBrokerRoute(
 	return V3TestBrokerRoute{choice: &brokerRouteChoice{
 		peers: b, ownerDone: o.routeStop,
 		brokerPreference: &brokerPreference{disabled: make(chan struct{})},
-		pin:              pin, pair: pair,
+		pin:              pin, pair: pair, deployment: ch.Identity, role: ch.Role,
 	}}, nil
 }
 
@@ -102,6 +104,7 @@ type V3TestBrokerRouteOrder struct {
 type brokerRouteOrder struct {
 	routingSecret
 	choice   *brokerRouteChoice
+	binding  *byte
 	canceled <-chan struct{}
 	end      time.Time
 	spent    atomic.Bool

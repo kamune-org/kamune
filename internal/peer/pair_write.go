@@ -139,7 +139,9 @@ func (w *pairWrite) send() error {
 	wire, cleanup, err := w.begin()
 	if err == nil {
 		if err = writeFrame(r.wire, wire); err != nil {
-			cleanup = r.invalidate()
+			r.mu.Lock()
+			cleanup = r.wireFailureLocked(err)
+			r.mu.Unlock()
 			close(w.done)
 		} else {
 			err = w.complete()

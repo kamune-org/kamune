@@ -42,10 +42,11 @@ type V3TestBrokerPathOrder struct {
 
 type brokerPathOrder struct {
 	routingSecret
-	watch  V3TestBrokerRouteWatch
-	origin brokerOrigin
-	side   role
-	used   atomic.Bool
+	binding *byte
+	watch   V3TestBrokerRouteWatch
+	origin  brokerOrigin
+	side    role
+	used    atomic.Bool
 }
 
 func (x *brokerRelease) pathOrder(
@@ -66,7 +67,7 @@ func (x *brokerRelease) pathOrder(
 		contact: c.pin.Contact, service: id,
 	}
 	return V3TestBrokerPathOrder{order: &brokerPathOrder{
-		side: side, watch: x.order.watch(),
+		side: side, watch: x.order.watch(), binding: x.order.binding,
 		origin: brokerOrigin{
 			owner: c.peers.mark, pair: p, channel: ch.Channel,
 		},
@@ -95,6 +96,7 @@ type V3TestBrokerPairSlot struct {
 
 type brokerPairTicket struct {
 	routingSecret
+	binding    *byte
 	l          V3TestBrokerListener
 	slot       udppath.BrokerSlot
 	life       udppath.BrokerLifetime
@@ -122,7 +124,7 @@ func (p V3TestBrokerPathOrder) Reserve(
 		return zero, err
 	}
 	t := &brokerPairTicket{
-		l: l, watch: x.watch, origin: x.origin, side: x.side,
+		l: l, watch: x.watch, origin: x.origin, side: x.side, binding: x.binding,
 	}
 	t.origin.create = create
 	w := t.watch

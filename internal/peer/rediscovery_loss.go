@@ -2,10 +2,39 @@ package peer
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
+
+// Only an actual carrier failure that wins retirement can supply the
+// retry classification. No late write may relabel a protocol failure,
+// shutdown, explicit interruption or peer close.
+func (r records) wireFailureLocked(err error) func() {
+	if r.out != nil {
+		r.transportLost = transportError(err) && !errors.Is(err, ErrIdle) &&
+			!errors.Is(err, context.DeadlineExceeded)
+	}
+	return r.retireLocked(interrupted)
+}
+
+// Read only after retirement publishes the cause. An early attempt
+// cannot consume a subsequent loss of this same connection.
+func (r records) dropCause() (attemptResult, error) {
+	if r.recordState == nil {
+		return 0, peerstate.ErrOwner
+	}
+	select {
+	case <-r.done:
+		if r.transportLost {
+			return searchTransport, nil
+		}
+		return searchTerminal, nil
+	default:
+		return 0, peerstate.ErrBusy
+	}
+}
 
 // One local interruption, consumable once under book.mu. Never retain
 // records, a carrier, exporter, root or credential. A reopened owner
