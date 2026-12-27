@@ -1,12 +1,11 @@
 package peer
 
 import (
-	"crypto/hmac"
-	"crypto/sha512"
 	"errors"
 	"fmt"
 	"log/slog"
 
+	"github.com/kamune-org/kamune/internal/brokerrid"
 	"github.com/kamune-org/kamune/internal/domain"
 	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/pkg/attest"
@@ -196,17 +195,10 @@ func (s brokerService) oneTime(raw []byte) (brokerToken, error) {
 	return brokerToken{c, id}, nil
 }
 
-// Unlike K, the MAC input is D(broker-rid) followed by the raw service
-// digest, without an entry length. Use the entire token as the MAC key.
 func (t *brokerToken) rid() (brokerRID, error) {
-	if t.value == ([tokenSize]byte{}) {
+	rid, ok := brokerrid.Derive(&t.value, t.service)
+	if !ok {
 		return brokerRID{}, ErrRouting
 	}
-	m := hmac.New(sha512.New, t.value[:])
-	m.Write(domain.BrokerRID.Prefix())
-	m.Write(t.service[:])
-	sum := m.Sum(nil)
-	defer clear(sum)
-	c, err := checkedCredential(sum[:tokenSize])
-	return brokerRID{c}, err
+	return brokerRID{credential{value: rid}}, nil
 }

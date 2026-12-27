@@ -46,17 +46,18 @@ jobs:
       - name: Check deployment pins and invitation endpoints
         run: >-
           go test -race -count=1 ./internal/servicepin
-          ./internal/serviceaddr ./internal/invitation
+          ./internal/serviceaddr ./internal/invitation ./internal/brokerrid
       - name: Check durable transitions and UDP admission
         run: go test -race -count=1 ./internal/peerstate ./internal/udppath
       - name: Check native relay and broker exchanges and frozen vectors
         run: >-
           go test -race -count=1 -run '^(TestV3|FuzzV3)'
           ./pkg/relayconn/relayleg ./pkg/relayconn/broker
-      - name: Check broker trust against both backends
+      - name: Check protected broker registrations and trust
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3(Broker|Pinned)' ./internal/engine ./pkg/relayconn/broker
+          -run '^TestV3(Broker|Pinned)' ./internal/engine
+          ./internal/invitation ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
       - name: Check live UDP chat and verifier capacity

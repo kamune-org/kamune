@@ -73,6 +73,17 @@ func (e Endpoint) Digest() [32]byte     { return e.address.digest }
 func (e Endpoint) String() string       { return e.address.String() }
 func (e Endpoint) Address() Address     { return e.address }
 
+// Shared attaches a verified deployment fingerprint to this exact
+// route. A preexisting constraint, even all zeroes, must still agree.
+// This conversion neither chooses a route nor grants trust.
+func (a Address) Shared(verified [32]byte) (Endpoint, error) {
+	if a.key == (Key{}) || a.constrained && a.digest != verified {
+		return Endpoint{}, ErrEndpoint
+	}
+	a.digest, a.constrained = verified, true
+	return ParseShared(a.String())
+}
+
 func ParseShared(s string) (Endpoint, error) {
 	a, err := parse(s, MaxShared)
 	if err != nil || !a.constrained || a.String() != s {

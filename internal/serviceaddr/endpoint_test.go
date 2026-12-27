@@ -125,3 +125,31 @@ func FuzzSharedEndpoint(f *testing.F) {
 		a.Equal(e, again)
 	})
 }
+
+func TestSharedAddressConstraint(t *testing.T) {
+	a := require.New(t)
+	const addr = "udp://192.0.2.3:3030"
+	selected, err := Parse(addr, Broker, Manual)
+	a.NoError(err)
+	for _, id := range [][32]byte{{}, {1}} {
+		endpoint, err := selected.Shared(id)
+		a.NoError(err)
+		a.Equal(selected.Key(), endpoint.Address().Key())
+		a.Equal(id, endpoint.Digest())
+		again, err := endpoint.Address().Shared(id)
+		a.NoError(err)
+		a.Equal(endpoint, again)
+		id[0]++
+		bad, err := endpoint.Address().Shared(id)
+		a.ErrorIs(err, ErrEndpoint)
+		a.Zero(bad)
+	}
+	_, ok := selected.Constraint()
+	a.False(ok)
+	long, err := Parse("wss://a:1/"+strings.Repeat("x", MaxShared), Relay, Manual)
+	a.NoError(err)
+	for _, route := range []Address{{}, long} {
+		_, err := route.Shared([32]byte{1})
+		a.ErrorIs(err, ErrEndpoint)
+	}
+}
