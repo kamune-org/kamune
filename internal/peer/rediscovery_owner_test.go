@@ -131,7 +131,7 @@ func TestOwnedSearchPublicationBeforeUse(t *testing.T) {
 	defer cleanup()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	a.ErrorIs(x.waitForEnd(ctx), context.Canceled)
+	a.ErrorIs(x.waitForEnd(ctx, s), context.Canceled)
 	a.Empty(dial.drops)
 	const n = 12
 	results := make(chan error, n)

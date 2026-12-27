@@ -71,7 +71,7 @@ func interruptedChat(l *peerstate.Ledger, link *localLink) *droppedChat {
 // Retirement closes done before owner cleanup. Wait for publication
 // without holding any lock, even if the carrier's Close then blocks.
 // An active chat cannot be interrupted to manufacture a loss.
-func (r records) waitForEnd(ctx context.Context) error {
+func (r records) waitForEnd(ctx context.Context, s retrySelection) error {
 	if r.recordState == nil || r.settled == nil {
 		return peerstate.ErrOwner
 	}
@@ -80,11 +80,33 @@ func (r records) waitForEnd(ctx context.Context) error {
 	default:
 		return peerstate.ErrBusy
 	}
+	// A published result belongs to the owner. Preserve its one-shot
+	// loss consumption and terminal diagnosis even on concurrent loss.
+	select {
+	case <-r.settled:
+		return peerpin.CheckContext(ctx)
+	default:
+	}
+	// A selected driver can be joined by owner shutdown even before
+	// publication. Do not let a delayed or foreign retirement hold it.
+	// When two directions exist only the search can choose between them.
+	var disabled <-chan struct{}
+	if s.listen == nil {
+		disabled = s.dial
+	} else if s.dial == nil {
+		disabled = s.listen
+	}
 	select {
 	case <-r.settled:
 		return peerpin.CheckContext(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-s.owner:
+		return ErrOwnerUnavailable
+	case <-s.epoch:
+		return peerstate.ErrStale
+	case <-disabled:
+		return ErrRouting
 	}
 }
 

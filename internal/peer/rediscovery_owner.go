@@ -150,7 +150,7 @@ func (o *localOwner) rediscover(
 	selected retrySelection, denyFallback bool,
 ) (*ownedSearch, retryDecision, error) {
 	stop := retryDecision{action: retryStop}
-	if err := previous.waitForEnd(ctx); err != nil {
+	if err := previous.waitForEnd(ctx, selected); err != nil {
 		return nil, stop, err
 	}
 	q := &ownedSearch{owner: o, selection: selected, caller: ctx.Done()}

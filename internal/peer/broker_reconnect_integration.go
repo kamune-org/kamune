@@ -189,7 +189,9 @@ func (d brokerReconnect) open(
 	}
 	s, err := open(ctx)
 	if err != nil {
-		_ = s.Close()
+		if s.stream != nil {
+			return zero, errors.Join(err, ErrAssociation, s.Close())
+		}
 		return zero, err
 	}
 	w, err := v.capture(s)
@@ -224,7 +226,12 @@ func (d brokerReconnect) run(
 		stop()
 	}
 	if err != nil {
-		next, cleanup := x.failRoute(searchTerminal)
+		cause := searchTerminal
+		//nolint:errorlint // A mixed result cannot authorize a retry.
+		if transient, ok := err.(brokerTrialError); ok {
+			cause, err = searchTransport, transient.error
+		}
+		next, cleanup := x.failRoute(cause)
 		return zero, next, errors.Join(err, cleanup)
 	}
 	r, next, err := x.reconnectPeer(path)

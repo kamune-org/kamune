@@ -63,28 +63,42 @@ func (p V3TestBrokerPeers) SelectBrokerRoute(
 	}
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
-	if o.drained != nil {
-		return zero, ErrShutdown
-	}
-	if err := o.available(); err != nil {
+	if err := o.checkBrokerPin(pin, expected); err != nil {
 		return zero, err
-	}
-	if pin.Scope != o.book.scope || pin.Number == 0 || !pin.ValidFor(o.book.key) ||
-		pin.Identity != expected {
-		return zero, ErrPeerKeyMismatch
 	}
 	pair, err := b.ledger.CaptureBrokerPair(ctx, pin, target, a, ch, id)
 	if err != nil {
 		return zero, err
 	}
-	if o.routeStop == nil {
-		o.routeStop = make(chan struct{})
-	}
 	return V3TestBrokerRoute{choice: &brokerRouteChoice{
-		peers: b, ownerDone: o.routeStop,
+		peers: b, ownerDone: o.brokerStop(),
 		brokerPreference: &brokerPreference{disabled: make(chan struct{})},
 		pin:              pin, pair: pair, deployment: ch.Identity, role: ch.Role,
 	}}, nil
+}
+
+// Hold the owner book through selection of the matching store epoch.
+func (o *localOwner) checkBrokerPin(
+	pin peerpin.Revision, expected attest.PublicIdentity,
+) error {
+	if o.drained != nil {
+		return ErrShutdown
+	}
+	if err := o.available(); err != nil {
+		return err
+	}
+	if pin.Scope != o.book.scope || pin.Number == 0 || !pin.ValidFor(o.book.key) ||
+		pin.Identity != expected {
+		return ErrPeerKeyMismatch
+	}
+	return nil
+}
+
+func (o *localOwner) brokerStop() <-chan struct{} {
+	if o.routeStop == nil {
+		o.routeStop = make(chan struct{})
+	}
+	return o.routeStop
 }
 
 func (r V3TestBrokerRoute) Close() {

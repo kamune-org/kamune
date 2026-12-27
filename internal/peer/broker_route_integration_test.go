@@ -98,7 +98,14 @@ func routeGrant(t testing.TB, p brokerPeerFixture, role engine.V3TestBrokerRole,
 	setup, err := p.store.Brokers.Begin(t.Context(), target, dep)
 	a.NoError(err)
 	defer setup.Cancel()
-	path := engine.V3TestBrokerAttempt{Role: role, Socket: uint64(attempt), Attempt: [16]byte{attempt}, Local: netip.MustParseAddrPort("192.0.2.8:7101"), Remote: netip.MustParseAddrPort("192.0.2.5:7000")}
+	return grantBrokerSetup(t, t.Context(), setup, target, attempt)
+}
+
+func grantBrokerSetup(t testing.TB, ctx context.Context, setup engine.V3TestBrokerSetup, target engine.V3TestBrokerTarget, attempt byte) routeBinding {
+	t.Helper()
+	a := require.New(t)
+	dep := routingDeployment(t)
+	path := engine.V3TestBrokerAttempt{Role: target.Role, Socket: uint64(attempt), Attempt: [16]byte{attempt}, Local: netip.MustParseAddrPort("192.0.2.8:7101"), Remote: netip.MustParseAddrPort("192.0.2.5:7000")}
 	lost := make(chan struct{})
 	flight, err := setup.Claim(path, lost)
 	a.NoError(err)
@@ -109,7 +116,7 @@ func routeGrant(t testing.TB, p brokerPeerFixture, role engine.V3TestBrokerRole,
 	grant, err := permit.Ready(ch)
 	a.NoError(err)
 	t.Cleanup(grant.Close)
-	auth, id, err := grant.Activate(t.Context(), ch)
+	auth, id, err := grant.Activate(ctx, ch)
 	a.NoError(err)
 	return routeBinding{a: auth, ch: ch, id: id, grant: grant, target: target, lost: lost}
 }
