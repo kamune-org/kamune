@@ -255,7 +255,9 @@ func TestV3Association(t *testing.T) {
 	cases := examplesV3()
 	id := v3ID{1}
 	reg, issue, matched := cases[0].op, cases[4].op, cases[8].op
-	assoc := v3Association{self: clientAddrV3, register: reg, current: reg, channel: id}
+	policy, err := (v3AddressConfig{}).bind(serverAddrV3, nil)
+	a.NoError(err)
+	assoc := v3Association{addresses: policy, self: clientAddrV3, register: reg, current: reg, channel: id}
 	check := func(o v3Operation, want error) {
 		t.Helper()
 		dir := byte(v3S2C)
@@ -337,7 +339,7 @@ func TestV3Association(t *testing.T) {
 	check(issue, errV3Association)
 
 	dial := cases[1].op
-	assoc = v3Association{self: clientAddrV3, register: dial, current: dial, channel: id}
+	assoc = v3Association{addresses: policy, self: clientAddrV3, register: dial, current: dial, channel: id}
 	matched.role = v3Dial
 	check(matched, errV3Association)
 	matched.expiry = dial.expiry
@@ -345,7 +347,7 @@ func TestV3Association(t *testing.T) {
 	matched.instance.value[0]++
 	check(matched, errV3Association)
 	reuse := cases[2].op
-	assoc = v3Association{self: clientAddrV3, register: reuse, current: reuse, channel: id}
+	assoc = v3Association{addresses: policy, self: clientAddrV3, register: reuse, current: reuse, channel: id}
 	check(cases[3].op, nil)
 	check(cases[7].op, nil)
 	_, err = assoc.check(id, raw, 2)

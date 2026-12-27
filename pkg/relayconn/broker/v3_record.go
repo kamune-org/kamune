@@ -81,6 +81,7 @@ type v3Channel struct {
 	window        v3Window
 	id            v3ID
 	mu            sync.Mutex
+	observed      [6]byte
 	client        bool
 }
 
@@ -90,6 +91,7 @@ func (c *v3Channel) retire() {
 		c.keys = nil
 	}
 	c.window = v3Window{}
+	clear(c.observed[:])
 }
 
 func (r v3Records) close() {
@@ -191,6 +193,10 @@ func (r v3Records) open(route v3Route, raw []byte) ([]byte, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.openLocked(route, raw)
+}
+
+func (c *v3Channel) openLocked(route v3Route, raw []byte) ([]byte, error) {
 	if err := c.check(false); err != nil {
 		return nil, err
 	}

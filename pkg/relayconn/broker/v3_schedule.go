@@ -90,9 +90,10 @@ type v3Traffic struct {
 // Nothing is installed unless the received F matches in its entirety.
 type v3Pending struct {
 	v3Redacted
-	keys  *v3Traffic
-	ready *[chacha20poly1305.KeySize]byte
-	f     [v3ConfirmLen]byte
+	keys     *v3Traffic
+	ready    *[chacha20poly1305.KeySize]byte
+	f        [v3ConfirmLen]byte
+	observed [6]byte
 }
 
 func (p *v3Pending) discard() {
@@ -117,7 +118,12 @@ func (c *v3Challenge) provisional(
 		return nil, err
 	}
 	defer clear(f)
-	p := &v3Pending{ready: new([chacha20poly1305.KeySize]byte)}
+	// Retain the observed tuple authenticated by this transcript.
+	// The assembly and its challenge do not survive until Ready.
+	p := &v3Pending{
+		ready:    new([chacha20poly1305.KeySize]byte),
+		observed: [6]byte(c.b[v3Header:]),
+	}
 	putHeaderV3(p.f[:], v3Confirm, c.id())
 	copy(p.f[v3Header:], f)
 	final := c.transcript(client, server, p.f[:])

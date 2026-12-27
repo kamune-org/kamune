@@ -7,6 +7,7 @@ import "net/netip"
 // clock. Installation, eligibility and terminal state are separate.
 type v3Association struct {
 	v3Redacted
+	addresses  v3AddressPolicy
 	self, peer netip.AddrPort
 	register   v3Operation
 	current    v3Operation
@@ -48,9 +49,11 @@ func (a *v3Association) accepts(channel v3ID, o v3Operation) bool {
 		return o.v3Tuple == r.v3Tuple && o.ref == a.ref && o.match == a.match
 	}
 	if o.kind == v3Matched {
-		return o.v3Tuple == r.v3Tuple && o.role == r.role && o.self == a.self &&
+		return o.v3Tuple == r.v3Tuple && o.role == r.role &&
+			o.self == endpointV3(a.self) &&
 			(a.ref == (v3Ref{}) || o.ref == a.ref) &&
-			(a.match == (v3Match{}) || o.match == a.match && o.peer == a.peer) &&
+			(a.match == (v3Match{}) || o.match == a.match &&
+				o.peer == endpointV3(a.peer)) &&
 			a.invitation(o)
 	}
 	if a.match != (v3Match{}) {
@@ -78,7 +81,7 @@ func (a *v3Association) accepts(channel v3ID, o v3Operation) bool {
 	case v3Withdrawn:
 		return m.kind == v3Withdraw && o.ref == a.ref
 	case v3Registered:
-		return m.kind != v3Withdraw && o.self == a.self &&
+		return m.kind != v3Withdraw && o.self == endpointV3(a.self) &&
 			(a.ref == (v3Ref{}) || o.ref == a.ref) && a.invitation(o)
 	}
 	return false
@@ -93,6 +96,41 @@ func (a *v3Association) check(
 	}
 	if !a.accepts(channel, o) {
 		return v3Operation{}, errV3Association
+	}
+	if o.kind == v3Matched && !a.addresses.permits(a.self, o.peer) {
+		return v3Operation{}, errV3Destination
+	}
+	return o, nil
+}
+
+// Open a client-side reply against the owner's current registration.
+// Capture the authenticated mapping under the channel lock because
+// the last valid record can retire the channel. The caller still owns
+// eligibility, first delivery and the final check before dispatch.
+func (r v3Records) openReply(
+	route v3Route, raw []byte, a *v3Association,
+) (v3Operation, error) {
+	c := r.ch
+	if c == nil || !c.client {
+		return v3Operation{}, errV3Closed
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	observed := readAddressV3(c.observed[:])
+	body, err := c.openLocked(route, raw)
+	if err != nil {
+		return v3Operation{}, err
+	}
+	defer clear(body)
+	if a == nil || observed != endpointV3(a.self) {
+		return v3Operation{}, errV3Association
+	}
+	o, err := a.check(c.id, body, v3S2C)
+	if err != nil {
+		return v3Operation{}, err
+	}
+	if o.kind == v3Matched && a.addresses.broker != c.route.remote {
+		return v3Operation{}, errV3Destination
 	}
 	return o, nil
 }

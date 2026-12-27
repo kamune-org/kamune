@@ -194,7 +194,16 @@ func recordStepsV3(t testing.TB, v v3SetupVector, dial bool, want []v3RecordVect
 	if want != nil {
 		a.Len(want, len(steps))
 	}
+	var assoc v3Association
+	policy, err := (v3AddressConfig{}).bind(client.ch.route.remote, nil)
+	a.NoError(err)
 	for i, tc := range steps {
+		if tc.op.kind == v3Register {
+			assoc = v3Association{
+				channel: client.ch.id, self: readAddressV3(client.ch.observed[:]), addresses: policy,
+				register: tc.op, current: tc.op,
+			}
+		}
 		src, dst := client, server
 		if tc.dir == 2 {
 			src, dst = server, client
@@ -241,7 +250,15 @@ func recordStepsV3(t testing.TB, v v3SetupVector, dial bool, want []v3RecordVect
 				a.ErrorIs(err, errV3Operation)
 			}
 		}
-		openedV3(t, dst, wire, plain)
+		if tc.op.kind == v3Matched {
+			result, err := dst.openReply(dst.ch.route, wire, &assoc)
+			a.NoError(err)
+			a.Equal(tc.op, result)
+			assoc.ref, assoc.match, assoc.peer = result.ref, result.match, result.peer
+			assoc.instance, assoc.expiry = result.instance, result.expiry
+		} else {
+			openedV3(t, dst, wire, plain)
+		}
 		got, err := decodeOperationV3(plain, tc.dir, tc.use)
 		a.NoError(err)
 		a.Equal(tc.op, got)

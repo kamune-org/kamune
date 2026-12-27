@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -54,11 +55,16 @@ func newSetupV3(t testing.TB) *setupV3 {
 
 func testSetupV3(t testing.TB, d peercred.Deployment, approval v3Approval) *setupV3 {
 	t.Helper()
+	return mappedSetupV3(t, d, approval, approval.route.local)
+}
+
+func mappedSetupV3(t testing.TB, d peercred.Deployment, approval v3Approval, observed netip.AddrPort) *setupV3 {
+	t.Helper()
 	a := require.New(t)
 	now := timeV3()
 	r := &v3Cookies{clock: now}
 	client, service := approval.route, serverRouteV3
-	service.remote = client.local
+	service.remote = observed
 	c, wire, err := beginV3(reserveV3(now, client), approval)
 	a.NoError(err)
 	a.Len(wire, 1)

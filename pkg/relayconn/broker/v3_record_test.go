@@ -30,7 +30,7 @@ func takeRecordsV3(a v3Attempt) (v3Records, error) {
 	c := &v3Channel{
 		clock: s.clock, keys: s.pending.keys, route: s.route,
 		limits: s.limits, id: s.channel, client: len(s.flight) == 0,
-		start: s.timeZero, active: s.timeZero,
+		start: s.timeZero, active: s.timeZero, observed: s.pending.observed,
 	}
 	s.pending.keys = nil
 	s.discard()

@@ -34,6 +34,77 @@ func punchFixtureV3(n byte) punchSnapshotV3 {
 	}
 }
 
+// One channel per endpoint. Share the listener channel across
+// registrations and give each dial a fresh socket and channel.
+type punchChannelV3 struct {
+	e               *v3Endpoint
+	n               *udptest.Net
+	client, service v3Records
+	policy          v3AddressPolicy
+}
+
+func punchChannelForV3(t testing.TB, n *udptest.Net, e *v3Endpoint) punchChannelV3 {
+	t.Helper()
+	c, s := mappedRecordsV3(t, e.route, e.route.local)
+	return punchChannelV3{e, n, c, s, addrPolicyV3(t, true, "192.0.2.1/25")}
+}
+
+// Feed authenticated Matched records through the actual endpoint. A
+// rejected destination produces no result for either path consumer.
+func (ch punchChannelV3) checked(t testing.TB, role, id byte, peer netip.AddrPort) v3Operation {
+	t.Helper()
+	a := require.New(t)
+	route := ch.e.route
+	owner, op := matchStateV3(ch.client, ch.policy, route.local, peer, role)
+	op.match = punchFixtureV3(id).match
+	if role == v3Listen {
+		op.ref = punchFixtureV3(id).ref
+		op.create, op.operation = uint64(id), uint64(id)
+		owner.register.v3Tuple = op.v3Tuple
+		owner.current = owner.register
+	}
+	deliver := func(m v3Operation) (v3Operation, error) {
+		t.Helper()
+		ch.n.Inject(route.remote, route.local, matchRecordV3(t, ch.service, m))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		d, err := ch.e.readBroker(ctx)
+		a.NoError(err)
+		a.Equal(route.remote, d.from)
+		return ch.client.openReply(route, d.data, &owner)
+	}
+	for _, dest := range []string{"192.0.2.127:2000", "100.64.0.2:2000", "127.0.0.1:2000"} {
+		bad := op
+		bad.peer = netip.MustParseAddrPort(dest)
+		got, err := deliver(bad)
+		a.ErrorIs(err, errV3Destination)
+		a.Zero(got)
+	}
+	got, err := deliver(op)
+	a.NoError(err)
+	a.Equal(op, got)
+	return got
+}
+
+func (ch punchChannelV3) admit(t testing.TB, server *udppath.BrokerListener[punchSnapshotV3], id byte, peer netip.AddrPort) v3Match {
+	t.Helper()
+	a := require.New(t)
+	listen := ch.checked(t, v3Listen, id, peer)
+	start := time.Now()
+	slot := server.Route().Begin()
+	snapshot := punchFixtureV3(id)
+	snapshot.ref, snapshot.match, snapshot.role = listen.ref, listen.match, listen.role
+	a.NoError(server.Install(slot, listen.peer, start, start.Add(10*time.Second), snapshot))
+	pc := ch.e.PacketConn()
+	a.NoError(pc.SetWriteDeadline(start.Add(time.Second)))
+	dst, ok := slot.TakeKick()
+	a.True(ok)
+	_, err := pc.WriteTo([]byte{0}, net.UDPAddrFromAddrPort(dst))
+	a.NoError(err)
+	a.NoError(pc.SetWriteDeadline(time.Time{}))
+	return listen.match
+}
+
 func TestV3EndpointPunch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
@@ -45,12 +116,15 @@ func TestV3EndpointPunch(t *testing.T) {
 		server, err := udppath.NewBrokerListener[punchSnapshotV3](s.PacketConn(), udppath.Config{})
 		a.NoError(err)
 		defer server.Close()
+		listener := punchChannelForV3(t, n, s)
+		match := listener.admit(t, server, 1, clientAddrV3)
+		dial := punchChannelForV3(t, n, c).checked(t, v3Dial, 1, otherAddrV3)
+		a.Equal(match, dial.match)
 		start := time.Now()
-		a.NoError(server.Install(server.Route().Begin(), clientAddrV3, start, start.Add(10*time.Second), punchFixtureV3(1)))
 		_, _, h, _, _ := wireV3(t)
 		n.Inject(serverAddrV3, clientAddrV3, h.b[:])
 		ctx, cancel := context.WithCancel(t.Context())
-		p, err := udppath.DialBroker(ctx, c.PacketConn(), otherAddrV3, start, time.Time{})
+		p, err := udppath.DialBroker(ctx, c.PacketConn(), dial.peer, start, time.Time{})
 		cancel()
 		a.NoError(err)
 		defer p.Close()
@@ -71,8 +145,10 @@ func TestV3EndpointPunch(t *testing.T) {
 		secondAddr := netip.MustParseAddrPort("192.0.2.1:2003")
 		other := memoryEndpointV3(t, n, secondAddr)
 		defer other.Close()
-		a.NoError(server.Install(server.Route().Begin(), secondAddr, start, start.Add(10*time.Second), punchFixtureV3(2)))
-		p2, err := udppath.DialBroker(t.Context(), other.PacketConn(), otherAddrV3, start, time.Time{})
+		match = listener.admit(t, server, 2, secondAddr)
+		second := punchChannelForV3(t, n, other).checked(t, v3Dial, 2, otherAddrV3)
+		a.Equal(match, second.match)
+		p2, err := udppath.DialBroker(t.Context(), other.PacketConn(), second.peer, time.Now(), time.Time{})
 		a.NoError(err)
 		defer p2.Close()
 		_, err = p2.WriteTo([]byte{7}, nil)
