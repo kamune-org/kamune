@@ -82,7 +82,10 @@ type instant struct {
 }
 
 func (c *timeline) now() instant {
-	t := time.Now()
+	return c.at(time.Now())
+}
+
+func (c *timeline) at(t time.Time) instant {
 	return instant{c, t.UTC(), t.Sub(c.start)}
 }
 
