@@ -183,6 +183,7 @@ func (o *localOwner) shutdown() error {
 		<-done
 		return o.fault
 	}
+	o.stopRoutes()
 	o.drained = make(chan struct{})
 	for x := range o.pending {
 		x.cancel()

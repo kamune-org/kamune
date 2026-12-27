@@ -27,20 +27,21 @@ var ErrOwnerUnavailable = errors.New("peer owner needs a validated reopen")
 // check dispositions, publication and terminal transitions. Lock order
 // is book, affected connections, then store. Never wait on a carrier.
 type localOwner struct {
-	port     ledgerPort
-	pins     peerpin.Owner
-	fault    error
-	book     *pairBook
-	clock    *peerstate.Clock
-	now      func() time.Time
-	links    map[sessionID]*localLink
-	pending  map[*setup]struct{}
-	held     map[sessionID]*setup
-	replaced map[sessionID]peerstate.Replacement
-	drained  chan struct{}
-	drivers  sync.WaitGroup
-	chats    sync.WaitGroup
-	stopped  bool
+	port      ledgerPort
+	pins      peerpin.Owner
+	fault     error
+	book      *pairBook
+	clock     *peerstate.Clock
+	now       func() time.Time
+	links     map[sessionID]*localLink
+	pending   map[*setup]struct{}
+	held      map[sessionID]*setup
+	replaced  map[sessionID]peerstate.Replacement
+	drained   chan struct{}
+	routeStop chan struct{}
+	drivers   sync.WaitGroup
+	chats     sync.WaitGroup
+	stopped   bool
 }
 
 // Keep the original handle through detach for a selected, mutually
@@ -115,10 +116,20 @@ func (o *localOwner) available() error {
 	return nil
 }
 
+// Called under the book lock. Published route decisions cannot acquire
+// this lock while checking a broker writer. Stop them synchronously.
+func (o *localOwner) stopRoutes() {
+	if o.routeStop != nil {
+		close(o.routeStop)
+		o.routeStop = nil
+	}
+}
+
 // A failed journal must fence the owner before deferred cancellation
 // can touch a marker. Only a new validated open can supply a new owner.
 func (o *localOwner) fence(cause error) error {
 	if o.fault == nil {
+		o.stopRoutes()
 		o.fault = errors.Join(ErrOwnerUnavailable, cause)
 		for x := range o.pending {
 			x.cancel()

@@ -108,6 +108,17 @@ func (p V3TestBrokerPair) Done() <-chan struct{} {
 	return p.epoch.done
 }
 
+// Recheck the captured activation before allocating an order. Prepare
+// and release additionally prove that the consuming channel is that
+// exact activation.
+func (p V3TestBrokerPair) Current() (time.Time, error) {
+	b := p.authority.active
+	if b == nil {
+		return time.Time{}, ErrV3Grant
+	}
+	return p.Decide(p.authority, b.channel, b.id)
+}
+
 // No store access here. First sample the exact grant's decision time.
 // Poll irreversible loss synchronously after that sample. The caller
 // also checks local policy, operation and channel budgets at this time.
