@@ -15,12 +15,25 @@ type pinStandingControlV3 struct {
 	v3Redacted
 	stopped  chan struct{}
 	finished atomic.Bool
+	// Protected by the channel lock through registration retirement.
+	offer    *pinStandingOfferV3
+	departed bool
 }
 
-func (c *pinStandingControlV3) stop() {
-	if c.finished.CompareAndSwap(false, true) {
-		close(c.stopped)
+func (c *pinStandingControlV3) stop() bool {
+	if !c.finished.CompareAndSwap(false, true) {
+		return false
 	}
+	close(c.stopped)
+	return true
+}
+
+// No peer reference enters the channel. Only the single winner of
+// restore or discard can publish an outcome by closing done.
+type pinStandingOfferV3 struct {
+	done        chan struct{}
+	superseded  <-chan struct{}
+	transferred bool
 }
 
 // Check the extra cancellation sources only through publication of

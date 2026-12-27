@@ -27,7 +27,7 @@ type pinDriverV3 struct {
 	role          engine.V3TestBrokerRole
 	active        *pinnedV3
 	starting      *pinConnectV3
-	generation    *byte // one marker per local setup reservation
+	generation    chan struct{} // superseded by an unrelated setup
 	paths         *pinPathsV3
 	mu            sync.Mutex
 	busy, stopped bool
@@ -54,7 +54,7 @@ func (d *pinDriverV3) connect(caller context.Context, setup engine.V3TestBrokerS
 }
 
 func (d *pinDriverV3) connectAfter(
-	caller context.Context, setup engine.V3TestBrokerSetup, previous *byte,
+	caller context.Context, setup engine.V3TestBrokerSetup, previous <-chan struct{},
 ) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
 	var none engine.V3TestBrokerQuestion
 	d.mu.Lock()
@@ -65,7 +65,10 @@ func (d *pinDriverV3) connectAfter(
 	caller, cancel := context.WithCancel(caller)
 	start := &pinConnectV3{cancel: cancel, done: make(chan struct{})}
 	d.busy, d.starting = true, start
-	d.generation = new(byte)
+	if previous == nil && d.generation != nil {
+		close(d.generation)
+	}
+	d.generation = make(chan struct{})
 	d.mu.Unlock()
 	defer func() {
 		cancel()

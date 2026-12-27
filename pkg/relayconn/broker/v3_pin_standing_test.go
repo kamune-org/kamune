@@ -79,6 +79,7 @@ type pinStandingChoiceV3 struct {
 	route  peer.V3TestBrokerRoute
 	local  peer.V3TestBrokerPeers
 	verify peer.V3TestBrokerVerifier
+	peer   *pinStandingPeerV3
 }
 
 type pinStandingRunV3 struct {
@@ -100,15 +101,27 @@ func (p *pinnedV3) startStanding(
 	caller context.Context, route peer.V3TestBrokerRoute,
 	local peer.V3TestBrokerPeers, verify peer.V3TestBrokerVerifier,
 ) (*pinStandingV3, error) {
-	return p.startChoice(pinStandingChoiceV3{
+	if p.owner.role != v3Listen || verify == nil {
+		return nil, errV3Association
+	}
+	selected, err := route.Standing(caller, local)
+	if err != nil {
+		return nil, err
+	}
+	s, err := p.startChoice(pinStandingChoiceV3{
 		caller: caller, route: route, local: local, verify: verify,
+		peer: &pinStandingPeerV3{listener: selected},
 	}, make(chan struct{}, standingWindowV3), nil)
+	if err != nil {
+		selected.Close()
+	}
+	return s, err
 }
 
 func (p *pinnedV3) startChoice(
 	choice pinStandingChoiceV3, window chan struct{}, transfer *pinStandingTransferV3,
 ) (*pinStandingV3, error) {
-	if p.owner.role != v3Listen || choice.verify == nil {
+	if p.owner.role != v3Listen || choice.verify == nil || choice.peer == nil {
 		return nil, errV3Association
 	}
 	ctx, cancel := context.WithCancel(choice.caller)
@@ -123,7 +136,7 @@ func (p *pinnedV3) startChoice(
 func (r *pinStandingRunV3) begin(
 	window chan struct{}, transfer *pinStandingTransferV3,
 ) (*pinStandingV3, error) {
-	order, err := r.route.Order(r.ctx)
+	order, err := r.peer.listener.Order(r.route)
 	if err != nil {
 		return nil, err
 	}
@@ -168,10 +181,15 @@ func (r *pinStandingRunV3) begin(
 	r.jitter = o.loss
 	o.c.mu.Unlock()
 	control := &pinStandingControlV3{stopped: make(chan struct{})}
-	cancel := r.cancel
+	cancel, selected := r.cancel, r.peer.listener
 	s := &pinStandingV3{
 		done: make(chan struct{}), origin: r.pinStandingChoiceV3, control: control,
-		stop:  func() { control.stop(); cancel() },
+		stop: func() {
+			if control.stop() {
+				cancel()
+				selected.Close()
+			}
+		},
 		total: book.credits, window: window,
 		results: make(chan pinStandingResultV3, standingWindowV3),
 	}
@@ -204,6 +222,11 @@ func (r *pinStandingRunV3) serve(h *v3Handle) {
 	if r.held {
 		s.giveBack()
 	}
+	o := r.p.owner
+	o.c.mu.Lock()
+	s.control.departed = true
+	offer := s.control.offer
+	o.c.mu.Unlock()
 	r.seat.release()
 	close(s.done)
 	r.p.jobs.Done()
@@ -212,6 +235,7 @@ func (r *pinStandingRunV3) serve(h *v3Handle) {
 	r.workers.Wait()
 	r.cancel()
 	close(s.results)
+	r.releasePeer(offer)
 }
 
 func (r *pinStandingRunV3) loop(h *v3Handle) error {
@@ -253,7 +277,7 @@ func (r *pinStandingRunV3) loop(h *v3Handle) error {
 		if err = r.seat.check(); err != nil {
 			return err
 		}
-		order, err := r.route.Order(r.ctx)
+		order, err := r.peer.listener.Order(r.route)
 		if err != nil {
 			return err
 		}
@@ -318,10 +342,14 @@ func (r *pinStandingRunV3) dispatch(h *v3Handle) error {
 		_ = r.p.owner.cancel(h)
 		return err
 	}
+	if !r.peer.hold() {
+		a.dropUnusedPair()
+		return errV3Closed
+	}
 	a.dispatched = make(chan struct{})
 	r.held = false
 	r.workers.Go(func() {
-		r.listener.results <- a.runNew(r.ctx, r.local, r.verify)
+		r.listener.results <- r.runPeer(a)
 	})
 	<-a.dispatched
 	return nil

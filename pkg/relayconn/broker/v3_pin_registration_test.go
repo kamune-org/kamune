@@ -95,6 +95,11 @@ func (p *pinnedV3) registerPrepared(
 		defer transfer.interrupt(ctx, cancel)()
 	}
 	h, err := p.run.send(ctx, pinWorkV3{register: &req, transfer: transfer})
+	// Only beginWrite can have consumed this exact permit. An
+	// unpublished write can already own the dedicated dial socket.
+	o.c.mu.Lock()
+	prep.spent = req.permit.original == (v3Intent{}) && o.ids.create != 0
+	o.c.mu.Unlock()
 	if err != nil {
 		o.c.mu.Lock()
 		g.release()

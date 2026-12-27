@@ -24,8 +24,11 @@ func (r pinLossV3) restore(
 	ctx context.Context, selected ...*pinStandingV3,
 ) (*pinnedV3, []pinRestoredV3, error) {
 	q := r.request
-	if q == nil || !q.used.CompareAndSwap(false, true) ||
-		len(selected) == 0 || len(selected) > v3HandleLimit {
+	if q == nil || !q.used.CompareAndSwap(false, true) {
+		return nil, nil, errV3Association
+	}
+	defer q.resolve()
+	if len(selected) == 0 || len(selected) > v3HandleLimit {
 		return nil, nil, errV3Association
 	}
 	select {
@@ -47,7 +50,6 @@ func (r pinLossV3) restore(
 		}
 		items = append(items, item)
 	}
-	clear(q.eligible)
 	if len(items) == 0 {
 		return nil, reports, restoreErrorsV3(reports)
 	}
@@ -73,7 +75,10 @@ func (r pinLossV3) restore(
 		it := &items[i]
 		res := &reports[it.index]
 		res.listener, res.err = it.start(p)
-		keep = keep || res.listener != nil
+		if res.listener != nil {
+			it.transfer.from.offer.transferred = true
+			keep = true
+		}
 	}
 	if !keep {
 		p.close()

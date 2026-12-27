@@ -18,6 +18,7 @@ type pinRoutePrepV3 struct {
 	trust *pinAuthorityV3
 	held  peer.V3TestBrokerRelease
 	id    [32]byte
+	spent bool // this exact request committed its create
 }
 
 // A standing successor can wait for a contended preparation without

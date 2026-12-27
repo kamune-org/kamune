@@ -23,7 +23,7 @@ type pinLostChannelV3 struct {
 	v3Redacted
 	old        *pinnedV3
 	restart    engine.V3TestBrokerRestart
-	generation *byte
+	generation <-chan struct{}
 	eligible   map[*pinStandingControlV3]uint64
 	used       atomic.Bool
 }
@@ -72,7 +72,8 @@ func (p *pinnedV3) signalLoss() (pinLossV3, error) {
 			continue
 		}
 		c := path.seat.control
-		if c != nil && !c.finished.Load() {
+		if c != nil && !c.departed && !c.finished.Load() && c.offer == nil {
+			c.offer = &pinStandingOfferV3{done: make(chan struct{}), superseded: gen}
 			q.eligible[c] = h.create
 		}
 	}
@@ -122,11 +123,11 @@ func (q *pinLostChannelV3) item(
 	if old == nil || old.self != old || old.control == nil {
 		return item, errV3Association
 	}
-	id, ok := q.eligible[old.control]
-	if !ok {
+	id := q.eligible[old.control]
+	if id == 0 {
 		return item, errV3Association
 	}
-	delete(q.eligible, old.control)
+	q.eligible[old.control] = 0 // Keep the offer until the batch settles.
 	if old.published.create != id {
 		return item, errV3Association
 	}
@@ -149,4 +150,19 @@ func (i *pinRestoreItemV3) check() error {
 		return err
 	}
 	return i.route.Watch().CheckAt(now)
+}
+
+// Abandoning a validated loss spends the same single-use decision as
+// restore. The old registration may still be retiring on its own.
+func (r pinLossV3) discard() {
+	if q := r.request; q != nil && q.used.CompareAndSwap(false, true) {
+		q.resolve()
+	}
+}
+
+func (q *pinLostChannelV3) resolve() {
+	for c := range q.eligible {
+		close(c.offer.done)
+	}
+	clear(q.eligible)
 }
