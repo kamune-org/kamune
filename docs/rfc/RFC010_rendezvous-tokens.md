@@ -801,6 +801,13 @@ pool attempts. Cancel the attempt's unclaimed registrations and pending
 setup. Let an attempt already handed to RFC007 finish under its deadlines.
 Honor terminal outcomes and ownership. If still eligible and unattached,
 switch once to stable paired rendezvous.
+If the previous local role is disabled when reconnection begins,
+skip the pool even if its root is present. Use only the same relay's
+already enabled stable direction under the ordering below. If that
+direction is unavailable, report interruption. Disabling the active
+route during a search stops it. Never switch roles to bypass a
+cancellation.
+
 After restart skip the fast path if its remaining budget is unknown.
 Do not replenish an interrupted discovery budget on restart. If its
 remaining time is uncertain, report interruption.
@@ -1058,6 +1065,9 @@ selected route only. Never treat a final failure as pool exhaustion.
   roles and bounded discovery on an enabled route. Repeat with a disabled
   direction, an unavailable listener, an active owner and a final refusal.
   Never enable a service, change history or restart the pool on expiry.
+  Start with the previous pool role disabled. Require an explicitly
+  enabled stable direction on that same relay or report interruption.
+  Disable the active role during a retry and require the search to stop.
 - Complete registration, matching and first hello validation just before,
   exactly at and after each phase deadline. Delay verification beyond
   discovery expiry, then return success, transient failure or refusal.

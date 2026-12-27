@@ -1333,6 +1333,10 @@ A random invitation is a bearer secret. Only reveal it for explicit sharing.
     `ErrHandshakeRejected`, `ErrPeerKeyMismatch`, `ErrSelfConnection`,
     `ErrUnsupportedProtocol`), a final continuation
     refusal or a relay trust error under RFC009.
+  - If the last pool role is disabled when reconnection begins, skip
+    the pool. Use only the same relay's enabled stable direction under
+    RFC010 §9.3 or report interruption. Disabling the active route
+    during the search stops it.
   - In the relay pool the dialer advances to the next index on
     `relayconn.ErrTokenNotFound`, `relayconn.ErrTokenInUse` or a
     first-frame timeout waiting for a valid ServerHello. The listener
