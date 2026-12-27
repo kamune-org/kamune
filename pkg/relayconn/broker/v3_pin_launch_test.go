@@ -22,6 +22,7 @@ import (
 type pinLaunchV3 struct {
 	v3Redacted
 	p       *pinnedV3
+	pair    *pinRoutePathV3
 	h       *v3Handle
 	ctx     context.Context
 	v       v3LocalMatch
@@ -130,6 +131,15 @@ func (a *pinLaunchV3) check() (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	if a.pair != nil {
+		if o.draining || a.h.pair == nil || a.v.pair != a.h.pair {
+			return time.Time{}, errV3Association
+		}
+		if err := a.pair.check(now); err != nil {
+			return time.Time{}, err
+		}
+		limit(a.pair.watch.Deadline())
+	}
 	if now.Before(a.v.delivery.accepted) || !now.Before(end) {
 		return time.Time{}, errV3Expired
 	}
@@ -169,7 +179,22 @@ func (l *pinPathsV3) owns(p *pinnedV3) bool {
 func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3TestBrokerMatch, start time.Time) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	p := a.p
-	if !l.owns(p) || m.Attempt != a.h.peerOrder || !a.started.CompareAndSwap(false, true) {
+	if a.pair != nil || a.h.pair != nil || !l.owns(p) || m.Attempt != a.h.peerOrder {
+		return zero, errV3Association
+	}
+	return l.kickWith(ctx, a, start, func(end time.Time, canceled <-chan struct{}) (udppath.BrokerSlot, error) {
+		life := udppath.BrokerLifetime{
+			Canceled: canceled, Channel: p.owner.results.ended, Grant: p.grant.Done(),
+		}
+		return l.listener.Install(m, a.v.response.peer, a.v.delivery.accepted, end, life)
+	})
+}
+
+func (l *pinPathsV3) kickWith(
+	ctx context.Context, a *pinLaunchV3, start time.Time, install peer.V3TestBrokerInstall,
+) (udppath.BrokerSlot, error) {
+	var zero udppath.BrokerSlot
+	if !l.owns(a.p) || !a.started.CompareAndSwap(false, true) {
 		return zero, errV3Association
 	}
 	end, err := a.check()
@@ -179,10 +204,9 @@ func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3TestBrok
 	if capAt := start.Add(time.Second); capAt.Before(end) {
 		end = capAt
 	}
-	wait, cancel := context.WithCancel(ctx)
-	stop := p.interruptOnRetirement(cancel)
+	wait, cancel, release := a.dispatchWait(ctx)
 	closing := l.interruptOnShutdown(cancel)
-	defer func() { stop(); closing(); cancel() }()
+	defer func() { closing(); release() }()
 	w, err := l.driver.endpoint.reserveBroker(wait, end)
 	if err != nil {
 		return zero, err
@@ -195,11 +219,8 @@ func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3TestBrok
 	if err = w.check(time.Now()); err != nil {
 		return zero, err
 	}
-	life := udppath.BrokerLifetime{
-		Canceled: ctx.Done(), Channel: p.owner.results.ended, Grant: p.grant.Done(),
-	}
 	target := a.v.response.peer
-	slot, err := l.listener.Install(m, target, a.v.delivery.accepted, end, life)
+	slot, err := install(end, ctx.Done())
 	if err != nil {
 		return zero, err
 	}
@@ -296,27 +317,32 @@ func (a *pinLaunchV3) establish(ctx context.Context) (pinHandoffV3, error) {
 
 func (a *pinLaunchV3) dialTo(ctx context.Context, m peer.V3TestBrokerMatch) (pinHandoffV3, error) {
 	var zero pinHandoffV3
-	if a.v.response.role != v3Dial || m.Attempt != a.h.peerOrder || !a.started.CompareAndSwap(false, true) {
+	if a.pair != nil || a.h.pair != nil || a.v.response.role != v3Dial || m.Attempt != a.h.peerOrder {
 		return zero, errV3Association
 	}
-	p := a.p
-	e := p.driver.endpoint
-	target := a.v.response.peer
-	dial, err := m.Dialer(target)
+	dial, err := m.Dialer(a.v.response.peer)
 	if err != nil {
 		return zero, err
 	}
-	if _, err = a.check(); err != nil {
+	return a.dialWith(ctx, dial)
+}
+
+func (a *pinLaunchV3) dialWith(ctx context.Context, dial peer.V3TestBrokerDialer) (pinHandoffV3, error) {
+	var zero pinHandoffV3
+	if !a.started.CompareAndSwap(false, true) {
+		return zero, errV3Association
+	}
+	e := a.p.driver.endpoint
+	target := a.v.response.peer
+	if _, err := a.check(); err != nil {
 		return zero, err
 	}
-	wait, cancel := context.WithCancel(ctx)
-	stop := p.interruptOnRetirement(cancel)
+	wait, _, release := a.dispatchWait(ctx)
+	defer release()
 	pc := &pinDialSocketV3{v3PacketConn: v3PacketConn{e}}
 	pc.pending.Store(a)
 	d := a.v.delivery
 	path, err := udppath.DialBroker(wait, pc, target, d.accepted, d.discovery)
-	stop()
-	cancel()
 	if err != nil {
 		return zero, err
 	}

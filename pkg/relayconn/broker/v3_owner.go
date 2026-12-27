@@ -357,6 +357,13 @@ func (o *v3ClientOwner) beginWrite(
 		if err := req.pair.check(o, at); err != nil {
 			return err
 		}
+		if g := req.pair; g != nil {
+			when, err := g.path.reserve(o, w, op.create, at)
+			if err != nil {
+				return err
+			}
+			at = when
+		}
 		r.sent, r.wait = at, at.Add(v3MatchWait)
 		return r.check(at)
 	})

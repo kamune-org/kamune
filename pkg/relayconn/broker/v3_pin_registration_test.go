@@ -24,8 +24,19 @@ func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBroker
 	a := prep.trust
 	o := p.owner
 	watch := use.Life.Watch()
+	path := &pinRoutePathV3{
+		order: use.Path, watch: watch, grant: p.grant.Done(),
+		endpoint: p.driver.endpoint,
+	}
+	if o.role == v3Listen {
+		path.paths, err = p.listenPaths()
+		if err != nil {
+			clear(use.RID[:])
+			return nil, err
+		}
+	}
 	g := &v3RouteGuard{
-		authority: a, watch: watch, stop: make(chan struct{}),
+		authority: a, watch: watch, path: path, stop: make(chan struct{}),
 		permit: &v3Permit{owner: o},
 	}
 	req := v3Intent{

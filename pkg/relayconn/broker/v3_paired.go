@@ -13,12 +13,24 @@ type v3RouteWatch interface {
 	Deadline() time.Time
 }
 
+// Only the tagged adapter can supply a binding. Reserve the original
+// owner at Register handoff and decide succession during delivery.
+// These transitions hold the channel lock and may take the path lock.
+// They must never enter a store, peer authority or network operation.
+type v3RoutePath interface {
+	reserve(*v3ClientOwner, *v3BrokerWriter, uint64, time.Time) (time.Time, error)
+	accept(*v3ClientOwner, v3Operation, time.Time, time.Time) (time.Time, error)
+	superseded() <-chan struct{}
+	retire()
+}
+
 // One protected reusable operation. The handle retains a spent marker
 // after release to keep it out of the raw and invitation paths. Guard
 // all transitions with the channel lock, including early replies.
 type v3RouteGuard struct {
 	v3Redacted
 	watch     v3RouteWatch
+	path      v3RoutePath
 	authority v3ClientAuthority
 	permit    *v3Permit
 	handle    *v3Handle
@@ -28,6 +40,10 @@ type v3RouteGuard struct {
 func (g *v3RouteGuard) release() {
 	if g != nil && g.watch != nil {
 		close(g.stop)
+		if g.path != nil {
+			g.path.retire()
+			g.path = nil
+		}
 		g.watch, g.authority, g.handle, g.permit = nil, nil, nil, nil
 	}
 }
@@ -38,11 +54,16 @@ func (g *v3RouteGuard) check(o *v3ClientOwner, at time.Time) error {
 	if g == nil {
 		return nil
 	}
-	if g.watch == nil || g.stop == nil || g.authority == nil ||
+	if g.watch == nil || g.path == nil || g.stop == nil || g.authority == nil ||
 		o.c.binding == nil || o.c.binding.authority != g.authority {
 		return errV3Trust
 	}
-	return g.watch.CheckAt(at)
+	select {
+	case <-g.path.superseded():
+		return errV3Association
+	default:
+		return g.watch.CheckAt(at)
+	}
 }
 
 func (o *v3ClientOwner) checkOrder(req *v3Intent, now time.Time) error {

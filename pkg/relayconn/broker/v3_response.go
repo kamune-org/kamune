@@ -218,7 +218,18 @@ func (o *v3ClientOwner) deliver(
 	if m.closing {
 		cause = errV3Uncertain
 	} else {
+		cutoff := m.reg.wait
 		d, err := m.reg.matched(now, o.c.id, op)
+		if g := t.handle.pair; g != nil && err == nil {
+			// matched has validated and consumed the exact tuple.
+			// Decide replacement before making this result visible.
+			at, lost := g.path.accept(o, op, now, cutoff)
+			if lost != nil {
+				o.finish(t, now, errV3Uncertain, true)
+				return v3Event{ack: o.receipt(op)}, nil
+			}
+			now, d.accepted = at, at
+		}
 		if err == nil {
 			d.inviter = t.inviter
 			o.retain(t, op, d)
