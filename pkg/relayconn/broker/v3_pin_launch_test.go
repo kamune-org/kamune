@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/invitation"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/internal/udppath"
 )
@@ -28,6 +29,10 @@ type pinLaunchV3 struct {
 }
 
 func (p *pinnedV3) launch(ctx context.Context, h *v3Handle, side byte) (*pinLaunchV3, error) {
+	return p.launchFor(ctx, h, side, invitation.Attempt{})
+}
+
+func (p *pinnedV3) launchFor(ctx context.Context, h *v3Handle, side byte, order invitation.Attempt) (*pinLaunchV3, error) {
 	o := p.owner
 	discard := false
 	o.c.mu.Lock()
@@ -38,7 +43,7 @@ func (p *pinnedV3) launch(ctx context.Context, h *v3Handle, side byte) (*pinLaun
 		}
 	}()
 	if p.run == nil || p.run.p != p || o.role != side || !o.tracks(h) ||
-		!h.report.published || o.draining {
+		!h.report.published || h.peerOrder != order || o.draining {
 		return nil, errV3Association
 	}
 	if _, ok := o.results.waiting[h]; !ok {
@@ -79,7 +84,7 @@ func (a *pinLaunchV3) invitation() (peer.V3TestBrokerMatch, error) {
 		return peer.V3TestBrokerMatch{}, errV3Association
 	}
 	return peer.V3TestBrokerMatch{
-		Create: m.create, Channel: v.channel, Reference: m.ref.value,
+		Attempt: a.h.peerOrder, Create: m.create, Channel: v.channel, Reference: m.ref.value,
 		Match: m.match.value, Instance: m.instance.value, Role: role,
 		HasInviter: i.present, Inviter: i.digest, Expected: i.expected,
 	}, nil
@@ -137,13 +142,7 @@ func (a *pinLaunchV3) check() (time.Time, error) {
 func (l *pinPathsV3) admit(ctx context.Context, p *pinnedV3, h *v3Handle) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	start := time.Now()
-	if p == nil || p.driver != l.driver || p.driver.role != engine.V3TestListen || l.life.Err() != nil {
-		return zero, errV3Association
-	}
-	l.driver.mu.Lock()
-	exact := l.driver.paths == l && l.driver.active == p && !l.driver.stopped
-	l.driver.mu.Unlock()
-	if !exact {
+	if !l.owns(p) {
 		return zero, errV3Association
 	}
 	a, err := p.launch(ctx, h, v3Listen)
@@ -154,6 +153,24 @@ func (l *pinPathsV3) admit(ctx context.Context, p *pinnedV3, h *v3Handle) (udppa
 	m, err := a.invitation()
 	if err != nil {
 		return zero, err
+	}
+	return l.kick(ctx, a, m, start)
+}
+
+func (l *pinPathsV3) owns(p *pinnedV3) bool {
+	if l == nil || p == nil || p.driver != l.driver || p.driver.role != engine.V3TestListen || l.life.Err() != nil {
+		return false
+	}
+	l.driver.mu.Lock()
+	defer l.driver.mu.Unlock()
+	return l.driver.paths == l && l.driver.active == p && !l.driver.stopped
+}
+
+func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3TestBrokerMatch, start time.Time) (udppath.BrokerSlot, error) {
+	var zero udppath.BrokerSlot
+	p := a.p
+	if !l.owns(p) || m.Attempt != a.h.peerOrder || !a.started.CompareAndSwap(false, true) {
+		return zero, errV3Association
 	}
 	end, err := a.check()
 	if err != nil {
@@ -267,16 +284,23 @@ type pinHandoffV3 struct {
 
 // Hold the unpublished path only until the final authority decision.
 func (a *pinLaunchV3) establish(ctx context.Context) (pinHandoffV3, error) {
+	m, err := a.invitation()
+	if err != nil {
+		return pinHandoffV3{}, err
+	}
+	if m.Attempt != (invitation.Attempt{}) {
+		return pinHandoffV3{}, errV3Association
+	}
+	return a.dialTo(ctx, m)
+}
+
+func (a *pinLaunchV3) dialTo(ctx context.Context, m peer.V3TestBrokerMatch) (pinHandoffV3, error) {
 	var zero pinHandoffV3
-	if a.v.response.role != v3Dial || !a.started.CompareAndSwap(false, true) {
+	if a.v.response.role != v3Dial || m.Attempt != a.h.peerOrder || !a.started.CompareAndSwap(false, true) {
 		return zero, errV3Association
 	}
 	p := a.p
 	e := p.driver.endpoint
-	m, err := a.invitation()
-	if err != nil {
-		return zero, err
-	}
 	target := a.v.response.peer
 	dial, err := m.Dialer(target)
 	if err != nil {

@@ -16,6 +16,22 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
+// Keep registration settlement separate from local match expiry.
+func (s v3HandleState) terminalError() error {
+	switch {
+	case s.canceled:
+		return context.Canceled
+	case s.expired:
+		return errV3Expired
+	case !s.end.complete || s.available:
+		return nil
+	case s.end.cause != nil:
+		return s.end.cause
+	default:
+		return errV3Association
+	}
+}
+
 // Wait only on this registration. Canceling the wait itself grants no
 // rights and never changes another registration's result or deadline.
 func (p *pinnedV3) await(ctx context.Context, h *v3Handle, lease bool) error {
@@ -27,16 +43,13 @@ func (p *pinnedV3) await(ctx context.Context, h *v3Handle, lease bool) error {
 		if err != nil {
 			return err
 		}
-		if state.canceled {
-			return context.Canceled
+		if err := state.terminalError(); err != nil {
+			return err
 		}
 		if lease && state.lease.After(time.Now()) || !lease && state.available {
 			return nil
 		}
 		if state.end.complete {
-			if state.end.cause != nil {
-				return state.end.cause
-			}
 			return errV3Association
 		}
 		select {

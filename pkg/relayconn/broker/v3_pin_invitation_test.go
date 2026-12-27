@@ -40,7 +40,7 @@ func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
 // Generation is explicitly requested. Do not hold a protocol lock
 // over the random source. Check the channel again before deriving.
 func (p *pinnedV3) invite(ctx context.Context, expiry uint64) (*v3Handle, error) {
-	return p.startOrder(ctx, nil, expiry)
+	return p.startOrder(ctx, nil, expiry, invitation.Attempt{})
 }
 
 // Parse and check known conflicts before Probe. A one-time dial is
@@ -84,7 +84,7 @@ func (d *pinDriverV3) redeemOn(
 	return p, h, nil
 }
 
-func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder) (v3Intent, error) {
+func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder, ticket invitation.Attempt) (v3Intent, error) {
 	o := p.owner
 	c := o.c
 	c.mu.Lock()
@@ -109,8 +109,13 @@ func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder) 
 		use.Share.Discard()
 		return v3Intent{}, err
 	}
+	if ticket != (invitation.Attempt{}) && (ticket != r.Attempt || p.run == nil) {
+		use.Share.Discard()
+		return v3Intent{}, errV3Association
+	}
 	req := v3Intent{
-		permit: &v3Permit{owner: o}, link: r.Clock, service: o.service,
+		peerOrder: ticket,
+		permit:    &v3Permit{owner: o}, link: r.Clock, service: o.service,
 		register: v3Operation{
 			kind: v3Register, role: o.role, use: v3Once,
 			rid: v3RID{value: r.RID}, instance: v3Instance{value: r.Instance},
@@ -127,10 +132,10 @@ func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder) 
 }
 
 func (p *pinnedV3) consume(ctx context.Context, order engine.V3TestBrokerOrder) (*v3Handle, error) {
-	return p.startOrder(ctx, &order, 0)
+	return p.startOrder(ctx, &order, 0, invitation.Attempt{})
 }
 
-func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBrokerOrder, expiry uint64) (*v3Handle, error) {
+func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBrokerOrder, expiry uint64, ticket invitation.Attempt) (*v3Handle, error) {
 	c := p.owner.c
 	c.mu.Lock()
 	a, err := p.authorityLocked()
@@ -167,7 +172,7 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBroker
 	} else {
 		order = *imported
 	}
-	req, err := p.prepare(ctx, order)
+	req, err := p.prepare(ctx, order, ticket)
 	if err != nil {
 		return nil, err
 	}

@@ -75,6 +75,7 @@ type v3Permit struct {
 type v3Intent struct {
 	v3Redacted
 	offer     v3OfferOwner
+	peerOrder invitation.Attempt
 	inviter   v3Inviter
 	permit    *v3Permit
 	link      invitation.Window
@@ -89,11 +90,12 @@ type v3Intent struct {
 // channel reports remote uncertainty even on silence or channel loss.
 type v3Handle struct {
 	v3Redacted
-	report  *v3Report
-	done    chan struct{}
-	settled chan error
-	cause   error
-	create  uint64
+	report    *v3Report
+	peerOrder invitation.Attempt
+	done      chan struct{}
+	settled   chan error
+	cause     error
+	create    uint64
 }
 
 func (h *v3Handle) finish(err error) {
@@ -315,6 +317,10 @@ func (o *v3ClientOwner) beginWrite(
 		req != req.permit.original {
 		return nil, v3Handoff{}, errV3Trust
 	}
+	if req.peerOrder != (invitation.Attempt{}) &&
+		(op.use != v3Once || o.results == nil || c.binding.authority == nil) {
+		return nil, v3Handoff{}, errV3Trust
+	}
 	if req.offer != nil && (op.use != v3Once || o.role != v3Listen) ||
 		req.inviter != (v3Inviter{}) && (op.use != v3Once || o.role != v3Dial ||
 			!req.inviter.consistent()) {
@@ -343,7 +349,8 @@ func (o *v3ClientOwner) beginWrite(
 		return nil, v3Handoff{}, err
 	}
 	h := &v3Handle{
-		done: make(chan struct{}), settled: make(chan error, 1), create: op.create,
+		peerOrder: req.peerOrder,
+		done:      make(chan struct{}), settled: make(chan error, 1), create: op.create,
 	}
 	if o.results != nil {
 		h.report = &v3Report{

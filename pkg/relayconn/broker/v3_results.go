@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/kamune-org/kamune/internal/invitation"
 )
 
 // The serialized client owns all results. Only the automatic test
@@ -36,11 +38,11 @@ func (o *v3ClientOwner) stopAdmission() {
 
 type v3Report struct {
 	v3Redacted
-	book                *v3Results
-	self                *v3Handle
-	changed             chan struct{}
-	end                 v3Terminal
-	published, canceled bool
+	book                         *v3Results
+	self                         *v3Handle
+	changed                      chan struct{}
+	end                          v3Terminal
+	published, canceled, expired bool
 }
 
 // Settlement is separate from both local cancellation and possession
@@ -54,10 +56,10 @@ type v3Terminal struct {
 
 type v3HandleState struct {
 	v3Redacted
-	changed             <-chan struct{}
-	lease               time.Time
-	end                 v3Terminal
-	canceled, available bool
+	changed                      <-chan struct{}
+	lease                        time.Time
+	end                          v3Terminal
+	canceled, available, expired bool
 }
 
 // A first timely match has its own deadline. No token, link, RID or
@@ -153,6 +155,7 @@ func (o *v3ClientOwner) expireMatches(now time.Time) {
 	}
 	for h, v := range o.results.waiting {
 		if !now.Before(v.until) {
+			h.report.expired = true
 			o.abandon(h)
 		}
 	}
@@ -180,7 +183,7 @@ func (o *v3ClientOwner) status(h *v3Handle) (v3HandleState, error) {
 		}
 	}
 	_, s.available = o.results.waiting[h]
-	s.canceled = h.report.canceled
+	s.canceled, s.expired = h.report.canceled, h.report.expired
 	s.changed, s.end = h.report.changed, h.report.end
 	return s, nil
 }
@@ -193,6 +196,9 @@ func (o *v3ClientOwner) take(
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if h != nil && h.peerOrder != (invitation.Attempt{}) {
+		return v3LocalMatch{}, errV3Association
+	}
 	return o.takeLocked(ctx, h)
 }
 
