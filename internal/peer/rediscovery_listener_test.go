@@ -43,6 +43,12 @@ func (f *listenerFixture) start(t testing.TB, i int, window time.Duration) *list
 	return w
 }
 
+func (t *sharedWaits) open(s *listenerRevision, id sessionID, end time.Time) (*listenerWait, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.openLocked(listenerStamp{at: t.now(), route: s, order: t.sequence}, id, end)
+}
+
 func (t *sharedWaits) hello(s *listenerRevision, deadline time.Time) (*provisionalHello, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

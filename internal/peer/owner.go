@@ -35,6 +35,7 @@ type localOwner struct {
 	now       func() time.Time
 	links     map[sessionID]*localLink
 	drops     map[sessionID]*droppedChat
+	listeners *sharedWaits
 	pending   map[*setup]struct{}
 	held      map[sessionID]*setup
 	replaced  map[sessionID]peerstate.Replacement
@@ -122,6 +123,9 @@ func (o *localOwner) available() error {
 // this lock while checking a broker writer. Stop them synchronously.
 func (o *localOwner) stopRoutes() {
 	clear(o.drops)
+	if o.listeners != nil {
+		o.listeners.invalidate(attest.PublicIdentity{}, true)
+	}
 	if o.routeStop != nil {
 		close(o.routeStop)
 		o.routeStop = nil

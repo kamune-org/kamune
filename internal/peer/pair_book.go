@@ -57,8 +57,9 @@ type pairBook struct {
 }
 
 type pairSlot struct {
-	selected *pairAttempt
-	changed  uint64
+	listeners chan struct{} // exact lifetime of selected paired listeners
+	selected  *pairAttempt
+	changed   uint64
 }
 
 // Capture before starting the dial or entering listener admission,

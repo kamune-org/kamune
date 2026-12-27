@@ -26,13 +26,15 @@ type sharedWaits struct {
 	sequence uint64
 	capacity int
 	mu       sync.Mutex
+	closed   bool
 }
 
 type listenerRevision struct {
-	self    *listenerRevision
-	table   *sharedWaits
-	unknown []*provisionalHello // receipt order, under table.mu
-	retired bool
+	self     *listenerRevision
+	selected *selectedListener
+	table    *sharedWaits
+	unknown  []*provisionalHello // receipt order, under table.mu
+	retired  bool
 }
 
 type waitResult byte
@@ -53,9 +55,10 @@ type listenerStamp struct {
 
 type listenerWait struct {
 	routingSecret
-	bound *provisionalHello
-	done  chan struct{}
-	end   time.Time
+	search *ownedSearch
+	bound  *provisionalHello
+	done   chan struct{}
+	end    time.Time
 	listenerStamp
 	id     sessionID
 	result waitResult // published once on close(done)
@@ -82,7 +85,8 @@ func (t *sharedWaits) selection() *listenerRevision {
 }
 
 func (t *sharedWaits) current(s *listenerRevision) bool {
-	return s != nil && s.self == s && s.table == t && !s.retired
+	return !t.closed && s != nil && s.self == s && s.table == t &&
+		!s.retired && (s.selected == nil || s.selected.active())
 }
 
 func (t *sharedWaits) stamp(s *listenerRevision, now time.Time) listenerStamp {
@@ -93,12 +97,10 @@ func (t *sharedWaits) stamp(s *listenerRevision, now time.Time) listenerStamp {
 // Open once, when entering the stable listener phase. Keep the
 // original absolute deadline. Do not reopen on a new registration.
 // Start and hello samples both happen under the table lock.
-func (t *sharedWaits) open(
-	s *listenerRevision, id sessionID, end time.Time,
+func (t *sharedWaits) openLocked(
+	start listenerStamp, id sessionID, end time.Time,
 ) (*listenerWait, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !id.valid() || !t.current(s) {
+	if !id.valid() || !t.current(start.route) {
 		return nil, ErrRouting
 	}
 	if t.waits[id] != nil {
@@ -107,15 +109,16 @@ func (t *sharedWaits) open(
 	if len(t.waits) >= peerstate.SessionLimit || t.sequence == math.MaxUint64 {
 		return nil, ErrAdmission
 	}
-	now := t.now()
-	if !now.Before(end) {
+	if !start.at.Before(end) {
 		return nil, context.DeadlineExceeded
 	}
-	if now.IsZero() || end.Sub(now) > stableBudget {
+	if start.at.IsZero() || end.Sub(start.at) > stableBudget ||
+		start.order > t.sequence {
 		return nil, ErrState
 	}
+	t.sequence++
 	w := &listenerWait{
-		listenerStamp: t.stamp(s, now),
+		listenerStamp: start,
 		end:           end, id: id, done: make(chan struct{}),
 	}
 	t.waits[id] = w
@@ -182,7 +185,16 @@ func (t *sharedWaits) end(w *listenerWait, result waitResult) {
 // At expiry stop initiating work. A bound connection or an unresolved
 // timely hello may still finish, even if the timer was delayed.
 func (t *sharedWaits) expireLocked(w *listenerWait, now time.Time) {
-	if now.Before(w.end) || w.bound != nil {
+	if w.bound != nil {
+		return
+	}
+	// The last unknown can retire before the waiter wakes. A caller
+	// or route cancellation still takes precedence over phase expiry.
+	if !t.current(w.route) || w.search != nil && w.search.signalsAt(now) != nil {
+		t.end(w, waitStopped)
+		return
+	}
+	if now.Before(w.end) {
 		return
 	}
 	// Both time and order are monotonic on this selection. The first
@@ -219,7 +231,7 @@ func (t *sharedWaits) stop(w *listenerWait) {
 func (t *sharedWaits) retire(s *listenerRevision) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.current(s) {
+	if s == nil || s.self != s || s.table != t || s.retired {
 		return
 	}
 	s.retired = true

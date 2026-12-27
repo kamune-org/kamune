@@ -13,7 +13,7 @@ func (q *ownedSearch) queued(
 	action retryAction, p retryPlan, busy bool,
 ) (retryDecision, error) {
 	r := q.clock
-	if !r.sample(q.owner.now()) ||
+	if !r.sample(q.transitionTime()) ||
 		r.plan.mode == peerstate.ContinueOnly && p.mode != r.plan.mode ||
 		r.plan.mode == peerstate.Fallback && p.mode != r.plan.mode {
 		return r.end(retryStop), peerstate.ErrEligibility
@@ -32,11 +32,17 @@ func (q *ownedSearch) queued(
 		r.backoff()
 		action = retryBusy
 	}
+	if q.sharing() {
+		return q.delegate()
+	}
 	if !r.last.Before(r.phaseEnd) || r.phase == poolPhase &&
 		(!p.hasPool || p.mode == peerstate.Fallback) {
 		d := r.stable()
 		if d.action == retryStop {
 			return d, ErrRouting
+		}
+		if q.sharing() {
+			return q.delegate()
 		}
 		return d, nil
 	}
@@ -89,7 +95,7 @@ func (q *ownedSearch) report(
 		return retryDecision{}, nil
 	}
 	// The old direction and the phase switch share one decision instant.
-	now := o.now()
+	now := q.transitionTime()
 	if result != searchCommitted && result != searchTerminal {
 		if err := q.policyAt(now); err != nil {
 			return r.end(retryStop), err

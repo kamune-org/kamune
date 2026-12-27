@@ -157,6 +157,9 @@ func (x *setup) attach(
 		handle: installed.Handle, revision: after,
 	}
 	o.links[a.id] = link
+	if o.listeners != nil && a.req.id != "" {
+		o.listeners.attached(a.req.id, x.slot)
+	}
 	x.release(true)
 	go o.watch(link, life.done)
 	return nil

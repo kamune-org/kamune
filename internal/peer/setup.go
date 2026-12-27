@@ -138,6 +138,13 @@ func (x *setup) localPolicy() error {
 }
 
 func (o *localOwner) cancelPeer(id attest.PublicIdentity, except *setup) {
+	if slot := o.book.peers[id]; slot != nil && slot.listeners != nil {
+		close(slot.listeners)
+		slot.listeners = nil
+	}
+	if o.listeners != nil {
+		o.listeners.invalidate(id, false)
+	}
 	for key, d := range o.drops {
 		if d.pin.Identity == id {
 			delete(o.drops, key)

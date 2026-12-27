@@ -88,6 +88,7 @@ const (
 	waitingHello
 	handedToPeer
 	stoppingAttempt
+	sharedWindow
 	searchEnded
 )
 

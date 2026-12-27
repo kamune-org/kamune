@@ -16,6 +16,7 @@ import (
 // These checks cannot validate a service proof or release a credential.
 type retrySelection struct {
 	routingSecret
+	shared                     *selectedListener
 	owner, epoch, dial, listen <-chan struct{}
 	deployment                 attest.PublicIdentity
 	pin                        peerpin.Revision
@@ -43,6 +44,8 @@ func (s *retrySelection) enabled(side role) bool {
 // ID, ownership evidence and fallback preference on the peer side.
 type ownedSearch struct {
 	routingSecret
+	wait      *listenerWait
+	boundary  listenerStamp
 	owner     *localOwner
 	loss      *droppedChat
 	clock     *rediscovery
@@ -59,11 +62,20 @@ func (q *ownedSearch) policyAt(now time.Time) error {
 	if err := o.available(); err != nil {
 		return err
 	}
+	if s.shared != nil && (s.shared.owner != o || s.shared.choice != *s) {
+		return ErrRouting
+	}
 	if s.owner == nil || s.owner != o.routeStop || s.epoch == nil ||
 		s.pin != q.loss.pin || s.before != q.loss.prior.Before ||
 		s.pin.Scope != o.book.scope || !s.pin.ValidFor(o.book.key) {
 		return ErrRouting
 	}
+	return q.signalsAt(now)
+}
+
+// Safe under the shared table lock. No owner or key operation here.
+func (q *ownedSearch) signalsAt(now time.Time) error {
+	s := &q.selection
 	if !q.until.IsZero() && !now.Before(q.until) {
 		return context.DeadlineExceeded
 	}
@@ -156,7 +168,7 @@ func (o *localOwner) rediscover(
 	}
 	q.loss = loss
 	loss.prior.DenyFallback = loss.prior.DenyFallback || denyFallback
-	start := o.now()
+	start := q.transitionTime()
 	p, busy, err := q.inspect()
 	if err != nil {
 		return nil, stop, err
