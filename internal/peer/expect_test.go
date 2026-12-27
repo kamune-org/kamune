@@ -78,7 +78,8 @@ func TestCapturedBrokerExpectations(t *testing.T) {
 	fp, err := x.PeerFingerprint()
 	a.NoError(err)
 	original := association{
-		side: listener, registration: [16]byte{1}, match: [16]byte{2},
+		origin: brokerOrigin{create: 1, channel: [16]byte{4}},
+		side:   listener, registration: [16]byte{1}, match: [16]byte{2},
 		required: generation{3}, expected: expectations{}.withPeers(x),
 	}
 	addr := netip.MustParseAddrPort("192.0.2.20:3333")

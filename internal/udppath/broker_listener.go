@@ -123,6 +123,35 @@ func (r BrokerRoute) Begin() BrokerSlot {
 	return BrokerSlot{r.state.latest}
 }
 
+// BrokerLifetime carries close-only signals. The protocol owner
+// can retire its channel before its grant is released. Never call
+// the owner or the store under the path table lock.
+type BrokerLifetime struct {
+	Canceled, Channel, Grant <-chan struct{}
+}
+
+func (b BrokerLifetime) live() bool {
+	select {
+	case <-b.Canceled:
+	case <-b.Channel:
+	case <-b.Grant:
+	default:
+		return true
+	}
+	return false
+}
+
+// InstallScoped requires the original channel and grant signals.
+// Canceled may be nil for a noncancelable caller. Use the earliest
+// applicable deadline. Insertion freezes the path association. Later
+// retirement stops new attempts and INIT retries only.
+func (l *BrokerListener[T]) InstallScoped(
+	slot BrokerSlot, peer netip.AddrPort, received, deadline time.Time,
+	association T, lifetime BrokerLifetime,
+) error {
+	return l.install(slot, peer, received, deadline, association, &lifetime)
+}
+
 // Install consumes the first validated delivery, including on refusal.
 // received is the original local acceptance time. Supply the earlier
 // punch or discovery deadline when applicable. Use zero only without
@@ -130,6 +159,13 @@ func (r BrokerRoute) Begin() BrokerSlot {
 func (l *BrokerListener[T]) Install(
 	slot BrokerSlot, peer netip.AddrPort, received, deadline time.Time,
 	association T,
+) error {
+	return l.install(slot, peer, received, deadline, association, nil)
+}
+
+func (l *BrokerListener[T]) install(
+	slot BrokerSlot, peer netip.AddrPort, received, deadline time.Time,
+	association T, lifetime *BrokerLifetime,
 ) error {
 	s := l.srv
 	o := slot.owner
@@ -148,6 +184,11 @@ func (l *BrokerListener[T]) Install(
 	m := &brokerMatch{
 		owner: o, peer: peer, received: received, end: end,
 		association: &brokerSnapshot[T]{s, value},
+	}
+	if lifetime != nil {
+		m.lifetime = *lifetime
+		ok = ok && lifetime.Channel != nil && lifetime.Grant != nil &&
+			!deadline.IsZero()
 	}
 	_, _ = rand.Read(m.secret[:])
 	s.mu.Lock()
@@ -220,6 +261,7 @@ type brokerAdmissions struct {
 
 type brokerMatch struct {
 	association brokerBinding
+	lifetime    BrokerLifetime
 	owner       *brokerOwner
 	claim       *Path
 	received    time.Time
@@ -237,7 +279,7 @@ func beforeBrokerDeadline(a, b time.Time) bool {
 }
 
 func (m *brokerMatch) current(now time.Time) bool {
-	return !now.Before(m.received) &&
+	return m.lifetime.live() && !now.Before(m.received) &&
 		!now.Round(0).Before(m.received.Round(0)) &&
 		beforeBrokerDeadline(now, m.end)
 }
@@ -261,6 +303,7 @@ func (m *brokerMatch) discard() {
 	m.owner.route.installed = nil
 	m.claim = nil
 	m.association = nil
+	m.lifetime = BrokerLifetime{}
 	clear(m.cookie[:])
 	clear(m.secret[:])
 }

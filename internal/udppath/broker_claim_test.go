@@ -119,7 +119,7 @@ func TestBrokerClaimCookieScope(t *testing.T) {
 }
 
 func TestBrokerClaimRetirement(t *testing.T) {
-	for _, how := range []string{"superseded", "expired", "cancelled", "evicted"} {
+	for _, how := range []string{"superseded", "expired", "cancelled", "evicted", "channel", "grant", "caller"} {
 		t.Run(how, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
@@ -129,7 +129,9 @@ func TestBrokerClaimRetirement(t *testing.T) {
 				s := l.srv
 				r := l.Route()
 				slot := r.Begin()
-				a.NoError(l.Install(slot, matchPeer(21), testEpoch, testEpoch.Add(time.Second), fixture(1)))
+				caller, channel, grant := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				lifetime := BrokerLifetime{Canceled: caller, Channel: channel, Grant: grant}
+				a.NoError(l.InstallScoped(slot, matchPeer(21), testEpoch, testEpoch.Add(time.Second), fixture(1), lifetime))
 				c := newRawClient(t, n, directIP, listenAddr(s))
 				cookie := cookieBarrier(t, c, 7)
 				priv := newPrivate(t)
@@ -145,6 +147,12 @@ func TestBrokerClaimRetirement(t *testing.T) {
 					clk.Advance(time.Second)
 				case "cancelled":
 					slot.Retire()
+				case "channel":
+					close(channel)
+				case "grant":
+					close(grant)
+				case "caller":
+					close(caller)
 				case "evicted":
 					for i := 1; i <= brokerIPs+1; i++ {
 						if i != 21 {
@@ -156,6 +164,7 @@ func TestBrokerClaimRetirement(t *testing.T) {
 				a.Empty(c.drain(time.Millisecond))
 				synctest.Wait()
 				a.Nil(m.claim)
+				a.Zero(m.lifetime)
 				a.Zero(m.secret)
 				a.Equal(1, s.pathCount())
 				parsed, err := parseAccept(reply)
@@ -496,5 +505,27 @@ func TestBrokerClaimSocketLoss(t *testing.T) {
 		_, _, err = l.Accept()
 		a.ErrorIs(err, ErrListenerClosed)
 		a.Zero(s.Stats().CloseReceived)
+	})
+}
+
+func TestBrokerClaimChannelLossBeforeInit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		n := udptest.New()
+		l := matchListener(t, n, Config{Clock: testClock()})
+		c := newRawClient(t, n, directIP, listenAddr(l.srv))
+		channel := make(chan struct{})
+		lifetime := BrokerLifetime{Channel: channel, Grant: make(chan struct{})}
+		r := l.Route()
+		slot := r.Begin()
+		a.NoError(l.InstallScoped(slot, matchPeer(21), testEpoch, testEpoch.Add(time.Second), fixture(1), lifetime))
+		cookie := cookieBarrier(t, c, 7)
+		close(channel)
+		_, ok := c.initFor(7, cookie)
+		a.False(ok)
+		a.Empty(c.dropHello(8))
+		synctest.Wait()
+		a.Nil(r.state.installed)
+		a.Zero(l.srv.pathCount())
 	})
 }

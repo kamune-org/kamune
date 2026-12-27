@@ -176,6 +176,7 @@ func TestLiveAdmission(t *testing.T) {
 			leg := warmLeg(t, connect)
 			if name == "kcp" {
 				leg.server.path = brokerPath(leg.server.path.remote, true, association{
+					origin:   brokerOrigin{create: 1, channel: [16]byte{3}, instance: [16]byte{4}},
 					expected: expectations{}.withPeers(leg.client.key.Identity()),
 					match:    [16]byte{1}, registration: [16]byte{2}, side: listener,
 				})

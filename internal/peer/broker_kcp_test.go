@@ -17,6 +17,7 @@ import (
 
 func listenerMatch(e expectations) association {
 	return association{
+		origin:       brokerOrigin{create: 1, channel: [16]byte{3}, instance: [16]byte{4}},
 		registration: [16]byte{1}, match: [16]byte{2}, side: listener, expected: e,
 	}
 }
@@ -31,6 +32,21 @@ func TestBrokerSnapshot(t *testing.T) {
 		got, ok := bad.BrokerSnapshot()
 		a.False(ok)
 		a.Zero(got)
+	}
+	for _, change := range []func(*association){
+		func(a *association) { a.origin.create = 0 },
+		func(a *association) { a.origin.channel = [16]byte{} },
+		func(a *association) { a.origin.instance = [16]byte{} },
+		func(a *association) { a.registration = [16]byte{} },
+		func(a *association) { a.match = [16]byte{} },
+		func(a *association) { a.side = dialer },
+	} {
+		bad := listenerMatch(expectations{})
+		change(&bad)
+		_, ok := bad.BrokerSnapshot()
+		a.False(ok)
+		p := brokerPath(netip.MustParseAddrPort("192.0.2.1:9200"), true, bad)
+		a.ErrorIs(p.preflight(listener, freshKey(t).Identity()), ErrAssociation)
 	}
 	local, x, y := freshKey(t).Identity(), freshKey(t).Identity(), freshKey(t).Identity()
 	makePath := func(e expectations) path {

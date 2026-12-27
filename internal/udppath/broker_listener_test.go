@@ -210,3 +210,51 @@ func TestBrokerListenerCapacity(t *testing.T) {
 		a.Len(b.live, 1)
 	})
 }
+
+func TestBrokerListenerLifetime(t *testing.T) {
+	for _, how := range []string{"missing grant", "missing channel", "no cutoff", "caller", "channel", "grant"} {
+		t.Run(how, func(t *testing.T) {
+			a := require.New(t)
+			l := matchListener(t, udptest.New(), Config{Clock: testClock()})
+			caller, channel, grant := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			lifetime := BrokerLifetime{Canceled: caller, Channel: channel, Grant: grant}
+			end := testEpoch.Add(time.Second)
+			var revoke chan struct{}
+			switch how {
+			case "missing grant":
+				lifetime.Grant = nil
+			case "missing channel":
+				lifetime.Channel = nil
+			case "no cutoff":
+				end = time.Time{}
+			case "caller":
+				revoke = caller
+			case "channel":
+				revoke = channel
+			case "grant":
+				revoke = grant
+			}
+			route := l.Route()
+			slot := route.Begin()
+			install := func(slot BrokerSlot) error {
+				return l.InstallScoped(slot, matchPeer(21), testEpoch, end, fixture(1), lifetime)
+			}
+			if revoke == nil {
+				a.ErrorIs(install(slot), ErrBrokerMatch)
+				a.ErrorIs(l.Install(slot, matchPeer(21), testEpoch, end, fixture(1)), ErrBrokerMatch)
+				return
+			}
+			a.NoError(install(slot))
+			// The slot captures the signals by value.
+			lifetimeCopy := lifetime
+			lifetime = BrokerLifetime{}
+			close(revoke)
+			_, ok := slot.TakeKick()
+			a.False(ok)
+			a.Nil(route.state.installed)
+			lifetime = lifetimeCopy
+			a.ErrorIs(install(route.Begin()), ErrBrokerMatch)
+			a.Nil(route.state.installed)
+		})
+	}
+}

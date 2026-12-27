@@ -14,8 +14,7 @@ import (
 // Preserve a present empty set, a present zero digest and the generation.
 // The live owner still has to check current trust and generation.
 func (a association) BrokerSnapshot() (association, bool) {
-	if a.side != listener || a.registration == [16]byte{} ||
-		a.match == [16]byte{} {
+	if !a.bound(listener) {
 		return association{}, false
 	}
 	a.expected.allowed = maps.Clone(a.expected.allowed)
@@ -38,6 +37,14 @@ func acceptBrokerKCP(
 	if err != nil {
 		return brokerStream{}, err
 	}
+	return openBrokerKCP(p, snapshot)
+}
+
+// One KCP session on the exact path on either side. The private
+// association travels with the stream, independent of signaling.
+func openBrokerKCP(
+	p *udppath.Path, snapshot association,
+) (brokerStream, error) {
 	start := time.Now()
 	s, err := kcp.NewConn4(p.Conv(), p.RemoteUDPAddr(), nil, 0, 0, true, p)
 	if err != nil {

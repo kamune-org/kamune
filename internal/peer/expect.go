@@ -103,14 +103,33 @@ type path struct {
 	broker         bool
 }
 
+// A channel-local creation is distinct from both the registration
+// reference and the invitation's public instance. No live owner,
+// endpoint, credentials or capability survives in this value.
+type brokerOrigin struct {
+	create            uint64
+	channel, instance [16]byte
+}
+
 // Use the local peer role, not the broker's wire role code. Pair state
 // must still be checked against the live revision before acceptance.
 type association struct {
 	expected     expectations
+	origin       brokerOrigin
 	required     generation
 	registration [16]byte
 	match        [16]byte
 	side         role
+}
+
+// Every broker handoff carries a channel-local creation and an
+// owner-bound reference. One-time matches additionally require the
+// invitation instance. A reusable route requires a pair generation.
+func (a association) bound(side role) bool {
+	return a.side == side && a.registration != [16]byte{} &&
+		a.match != [16]byte{} && a.origin.channel != [16]byte{} &&
+		a.origin.create != 0 &&
+		(a.origin.instance != [16]byte{} || a.required != (generation{}))
 }
 
 func brokerPath(addr netip.AddrPort, routable bool, a association) path {
@@ -138,8 +157,7 @@ func (p path) preflight(side role, local attest.PublicIdentity) error {
 		return ErrAssociation
 	}
 	if m := p.match; m != nil {
-		if m.side != side || m.match == [16]byte{} ||
-			m.registration == [16]byte{} {
+		if !m.bound(side) {
 			return ErrAssociation
 		}
 	}
