@@ -109,7 +109,25 @@ RIDs. It can deny introductions. It receives no invitation link, token,
 pair root, contact name, logical session ID or peer messages. Observers
 may see addresses, the protocol, timing and traffic sizes. No anonymity
 guarantee is made. Apply the
-[RFC006 metadata rules](RFC006_protocol-rework.md#12-metadata-confidentiality).
+[RFC006 metadata rules][metadata].
+
+[metadata]: RFC006_protocol-rework.md#122-routing-and-traffic-observations
+
+**Size disclosure.** Section 7 encrypts role and use. A passive
+observer can infer use and, on a one-time Register, role from the
+UDP payload length. The following lengths include the 46 bytes of
+protected record framing and tag. A reusable Register has the same
+length on both roles.
+
+| Operation | Reusable | One-time listener | One-time dialer |
+| --- | --- | --- | --- |
+| Register | 105 | 121 | 137 |
+| Registered | 97 | 121 | 121 |
+| Matched | 116 | 140 | 140 |
+
+Keep the section 8 encodings unchanged. Packet length supplies no
+authority to classify a request or select a registration. Authenticate
+and validate each operation in its original context.
 
 ## 4. Channel lifetime and ownership
 

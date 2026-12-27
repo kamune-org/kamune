@@ -249,7 +249,7 @@ under those assumptions and classify the outcome.
 | Peer identity and session keys | Unaffected if the complete identity was verified independently, both proofs are required and fresh X-Wing keys protect each session. |
 | Forward secrecy per connection | Later disclosure of identity signing keys must leave recorded traffic from earlier connections confidential. Each handshake needs fresh ephemeral hybrid secrets and timely disposal of obsolete keys. |
 | Fingerprint verification | Unaffected if the comparison covers both keys and the independent channel remains authentic. Relying solely on a classical signature to authenticate a shared fingerprint would defeat first-contact verification. |
-| Metadata confidentiality | Section 12's confidentiality requirements must hold without classical TLS or UDP path protection. Routing information, timing and the stated listener exposure remain observable. |
+| Metadata confidentiality | Section 12's confidentiality requirements must hold without classical TLS or UDP path protection. Routing information, timing, sizes, the inferences in §12.2 and the stated listener exposure remain observable. |
 | Live peer frames | Unaffected for confidentiality, integrity and ordering under the session keys and sequence checks. Degraded for separate evidence of authorship under Ed25519. |
 | Feature advertisement | Unaffected under the session frame guarantees. Missing or incompatible features can limit optional functionality. No advertisement may alter mandatory protection or grant permission. |
 | Session continuity | Unaffected if both peers require fresh hybrid authentication of the same confirmed pair. The ID selects the session. Continuation makes no claim about possession of previous secrets or message delivery. |
@@ -1617,11 +1617,21 @@ subsequent traffic or connection closure.
 | Broker registration identifier | Hidden | Hidden | Visible |
 | Deployment identity and service role | Potentially visible | Own deployment and role | Own deployment and role |
 | Relay access mode | Potentially visible | Visible | Hidden |
-| Registration role, use, lease and invitation deadline | Hidden | Own registrations | Own registrations |
+| Registration role and use | Potentially inferred from sizes | Own registrations | Own registrations |
+| Lease and invitation deadline | Hidden | Own registrations | Own registrations |
 | Invitation instance | Hidden on service channel | Own invitations | Own invitations |
 | Registrations sharing a broker channel | Potentially inferred | Hidden | Linked within the channel |
 | Repeated rendezvous | Potentially inferred | Linkable by reused token | Linkable by reused identifier |
 | Protocol identification | Potentially inferred or visible | Visible | Visible |
+
+Service records encrypt registration role and use. Their lengths can
+still reveal whether a registration is one-time or reusable and which
+party listens or dials. In particular, the two one-time Register
+requests have distinct sizes in [RFC011 §3.2][broker-metadata].
+The broker channel still encrypts the registration identifier. The
+underlying broker token never crosses that channel.
+
+[broker-metadata]: RFC011_broker-v2.md#32-public-access-and-privacy
 
 Services must receive only the routing information for their role. A
 broker receives a derived registration identifier. The underlying broker
