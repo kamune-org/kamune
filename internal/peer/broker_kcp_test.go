@@ -174,8 +174,7 @@ func brokerKCPPair(t testing.TB, original association) (stream, func() brokerStr
 func brokerRecordedStreams(t testing.TB) (carrier, func() carrier) {
 	v := recorded(t)
 	id := v.key(t, "initiator").Identity()
-	original := listenerMatch(expectations{}.withPeers(id))
-	original.required = generation{3}
+	original := pairedSnapshot(v.key(t, "responder").Identity(), id)
 	c, accept := brokerKCPPair(t, original)
 	return c, func() carrier {
 		got := accept()

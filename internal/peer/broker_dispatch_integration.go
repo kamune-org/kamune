@@ -18,11 +18,20 @@ import (
 // channel rotation. A manual transport probe cannot compete for Accept.
 // This table carries only the frozen association and a single result.
 type brokerDispatcher struct {
-	waiting        map[invitation.Attempt]*brokerWait
-	pool           *admission
-	done           chan struct{}
-	mu             sync.Mutex
-	manual, closed bool
+	waiting                 map[brokerWaitKey]*brokerWait
+	pool                    *admission
+	done                    chan struct{}
+	mu                      sync.Mutex
+	manual, managed, closed bool
+}
+
+type brokerWaitKey struct {
+	order   *byte
+	attempt invitation.Attempt
+}
+
+func (o brokerOrigin) waiter() brokerWaitKey {
+	return brokerWaitKey{order: o.pair.order, attempt: o.attempt}
 }
 
 type brokerWait struct {
@@ -31,25 +40,38 @@ type brokerWait struct {
 	err       error
 	remote    netip.Addr
 	stream    brokerStream
-	match     V3TestBrokerMatch
+	match     association
 	delivered bool
 }
 
 func (l V3TestBrokerListener) prepare(
 	m V3TestBrokerMatch, peer netip.AddrPort,
 ) (*brokerWait, error) {
-	d := l.dispatch
-	if d == nil || l.listener == nil || m.owner == nil ||
-		m.Attempt == (invitation.Attempt{}) || !peer.Addr().Is4() ||
-		peer.Port() == 0 {
+	if m.owner == nil || m.Attempt == (invitation.Attempt{}) {
 		return nil, ErrAssociation
 	}
+	a, err := m.association(listener)
+	if err != nil {
+		return nil, err
+	}
+	return l.waiter(a, peer)
+}
+
+func (l V3TestBrokerListener) waiter(
+	m association, peer netip.AddrPort,
+) (*brokerWait, error) {
+	d := l.dispatch
+	if d == nil || l.listener == nil || m.origin.owner == nil ||
+		!m.bound(listener) || !peer.Addr().Is4() || peer.Port() == 0 {
+		return nil, ErrAssociation
+	}
+	key := m.origin.waiter()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return nil, ErrShutdown
 	}
-	if d.manual || d.waiting[m.Attempt] != nil {
+	if d.manual || d.waiting[key] != nil {
 		return nil, ErrAssociation
 	}
 	if len(d.waiting) >= maxBrokerSetups {
@@ -58,11 +80,11 @@ func (l V3TestBrokerListener) prepare(
 	if d.done == nil {
 		d.done = make(chan struct{})
 		d.pool = newAdmission(initialBudgets())
-		d.waiting = make(map[invitation.Attempt]*brokerWait)
+		d.waiting = make(map[brokerWaitKey]*brokerWait)
 		go l.run()
 	}
 	w := &brokerWait{match: m, remote: peer.Addr(), ready: make(chan struct{})}
-	d.waiting[m.Attempt] = w
+	d.waiting[key] = w
 	return w, nil
 }
 
@@ -92,7 +114,7 @@ func (l V3TestBrokerListener) run() {
 			return
 		}
 		s, err := openBrokerKCP(p, snapshot)
-		d.offer(snapshot.origin.attempt, s, err)
+		d.offer(snapshot.origin.waiter(), s, err)
 	}
 }
 
@@ -102,10 +124,10 @@ func (w *brokerWait) deliver(s brokerStream, err error) {
 }
 
 func (d *brokerDispatcher) offer(
-	attempt invitation.Attempt, s brokerStream, err error,
+	key brokerWaitKey, s brokerStream, err error,
 ) {
 	d.mu.Lock()
-	w := d.waiting[attempt]
+	w := d.waiting[key]
 	if w != nil && !w.delivered {
 		w.deliver(s, err)
 		d.mu.Unlock()
@@ -123,11 +145,11 @@ func (d *brokerDispatcher) take(
 	w *brokerWait, cause error,
 ) (brokerStream, error) {
 	d.mu.Lock()
-	if d.waiting[w.match.Attempt] != w {
+	if d.waiting[w.match.origin.waiter()] != w {
 		d.mu.Unlock()
 		return brokerStream{}, ErrAssociation
 	}
-	delete(d.waiting, w.match.Attempt)
+	delete(d.waiting, w.match.origin.waiter())
 	s, err := w.stream, w.err
 	w.stream = brokerStream{}
 	d.mu.Unlock()
@@ -139,7 +161,7 @@ func (d *brokerDispatcher) take(
 		// must still agree in full. Never resolve by the current IP.
 		v := V3TestBrokerStream{stream: &s}
 		if s.wire.Conn == nil || s.path.remote.Addr() != w.remote ||
-			s.path.remote.Port() == 0 || !v.Captured(w.match, s.path.remote) {
+			s.path.remote.Port() == 0 || !v.captured(w.match, s.path.remote) {
 			err = ErrAssociation
 		}
 	}

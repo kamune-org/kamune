@@ -103,9 +103,12 @@ type brokerRoute struct {
 type BrokerSlot struct{ owner *brokerOwner }
 
 type brokerOwner struct {
-	route *brokerRoute
-	lost  chan struct{}
-	used  bool
+	route      *brokerRoute
+	lost       chan struct{}
+	superseded chan struct{} // non-nil only for a managed registration
+	registered time.Time
+	delivered  bool
+	used       bool
 }
 
 func (l *BrokerListener[T]) Route() BrokerRoute {
@@ -144,7 +147,8 @@ func (slot BrokerSlot) LostBeforeAccept() <-chan struct{} {
 // can retire its channel before its grant is released. Never call
 // the owner or the store under the path table lock.
 type BrokerLifetime struct {
-	Canceled, Channel, Grant <-chan struct{}
+	Canceled, Channel, Grant, Endpoint <-chan struct{}
+	Owner, Pair, Disabled, Caller      <-chan struct{}
 }
 
 func (b BrokerLifetime) live() bool {
@@ -152,6 +156,11 @@ func (b BrokerLifetime) live() bool {
 	case <-b.Canceled:
 	case <-b.Channel:
 	case <-b.Grant:
+	case <-b.Endpoint:
+	case <-b.Owner:
+	case <-b.Pair:
+	case <-b.Disabled:
+	case <-b.Caller:
 	default:
 		return true
 	}
@@ -186,7 +195,7 @@ func (l *BrokerListener[T]) install(
 ) error {
 	s := l.srv
 	o := slot.owner
-	if o == nil || o.route.srv != s {
+	if o == nil || o.route.srv != s || o.superseded != nil {
 		return ErrBrokerMatch
 	}
 	value, ok := association.BrokerSnapshot()

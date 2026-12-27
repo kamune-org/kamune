@@ -63,6 +63,14 @@ func (w V3TestBrokerRouteWatch) CheckAt(at time.Time) error {
 // Wake blocked work even under silence. A false result means the
 // broker already released the operation. Decisions still use CheckAt.
 func (w V3TestBrokerRouteWatch) Wait(stop <-chan struct{}) bool {
+	return w.WaitForDispatch(stop, nil)
+}
+
+// Wake a waiting installer or dialer without transferring the channel
+// lock. Supersession no longer applies after insertion.
+func (w V3TestBrokerRouteWatch) WaitForDispatch(
+	stop, superseded <-chan struct{},
+) bool {
 	if w.CheckAt(time.Now()) != nil {
 		return true
 	}
@@ -71,6 +79,7 @@ func (w V3TestBrokerRouteWatch) Wait(stop <-chan struct{}) bool {
 	select {
 	case <-stop:
 		return false
+	case <-superseded:
 	case <-w.canceled:
 	case <-w.owner:
 	case <-w.disabled:

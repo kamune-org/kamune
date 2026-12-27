@@ -5,6 +5,8 @@ import (
 	"net/netip"
 
 	"github.com/kamune-org/kamune/internal/invitation"
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -108,10 +110,22 @@ type path struct {
 // reference and the invitation's public instance. No live owner,
 // endpoint, credentials or capability survives in this value.
 type brokerOrigin struct {
+	pair              brokerPairOrigin
 	owner             *byte
 	attempt           invitation.Attempt
 	create            uint64
 	channel, instance [16]byte
+}
+
+// Only immutable public constraints and opaque local marks cross to
+// the path. A peerpin.Revision would carry a signing key via Scope.
+type brokerPairOrigin struct {
+	routingSecret
+	order   *byte
+	before  peerstate.PairRevision
+	pin     uint64
+	contact peerpin.Contact
+	service [32]byte
 }
 
 // Use the local peer role, not the broker's wire role code. Pair state
@@ -129,11 +143,25 @@ type association struct {
 // owner-bound reference. One-time matches additionally require the
 // invitation instance. A reusable route requires a pair generation.
 func (a association) bound(side role) bool {
-	return a.side == side && a.registration != [16]byte{} &&
-		a.match != [16]byte{} && a.origin.channel != [16]byte{} &&
-		(a.origin.owner == nil || a.origin.attempt != (invitation.Attempt{})) &&
-		a.origin.create != 0 &&
-		(a.origin.instance != [16]byte{} || a.required != (generation{}))
+	o := a.origin
+	if a.side != side || side != listener && side != dialer ||
+		a.registration == [16]byte{} || a.match == [16]byte{} ||
+		o.channel == [16]byte{} || o.create == 0 {
+		return false
+	}
+	if o.instance != [16]byte{} {
+		return a.required == (generation{}) && o.pair == (brokerPairOrigin{}) &&
+			(o.owner == nil || o.attempt != (invitation.Attempt{}))
+	}
+	p := o.pair
+	_, expected := a.expected.allowed[p.before.Remote]
+	return o.owner != nil && o.attempt == (invitation.Attempt{}) &&
+		p.order != nil && p.pin != 0 && p.contact != (peerpin.Contact{}) &&
+		p.before.Valid() && p.before.Number != 0 &&
+		a.required != (generation{}) &&
+		a.required == generation(p.before.Generation) &&
+		expected && len(a.expected.allowed) == 1 && !a.expected.hasDigest &&
+		a.expected.fingerprint == [32]byte{}
 }
 
 func brokerPath(addr netip.AddrPort, routable bool, a association) path {
@@ -161,7 +189,8 @@ func (p path) preflight(side role, local attest.PublicIdentity) error {
 		return ErrAssociation
 	}
 	if m := p.match; m != nil {
-		if !m.bound(side) {
+		if !m.bound(side) ||
+			m.origin.pair.order != nil && m.origin.pair.before.Local != local {
 			return ErrAssociation
 		}
 	}

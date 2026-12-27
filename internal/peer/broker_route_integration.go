@@ -201,6 +201,7 @@ func (o V3TestBrokerRouteOrder) Prepare(
 		return zero, err
 	}
 	var rid brokerRID
+	var before peerstate.PairRevision
 	defer rid.discard()
 	var result error
 	err := c.peers.ledger.Read(&c.pin, func(l *peerstate.Ledger) error {
@@ -208,6 +209,7 @@ func (o V3TestBrokerRouteOrder) Prepare(
 		if !c.pair.Automatic(r) {
 			result = peerstate.ErrStale
 		} else if _, result = q.decide(a, ch, id); result == nil {
+			before = r.PairRevision
 			rid, result = pairedBrokerRID(l.Local, c.pin.Identity, &r.Root, ch, id)
 		}
 		return nil
@@ -224,5 +226,7 @@ func (o V3TestBrokerRouteOrder) Prepare(
 	if _, err := q.decide(a, ch, id); err != nil {
 		return zero, err
 	}
-	return V3TestBrokerRelease{pending: &brokerRelease{order: q, rid: rid}}, nil
+	return V3TestBrokerRelease{pending: &brokerRelease{
+		order: q, rid: rid, before: before,
+	}}, nil
 }

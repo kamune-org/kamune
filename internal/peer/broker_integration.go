@@ -85,6 +85,7 @@ func (m V3TestBrokerMatch) association(side role) (association, error) {
 type V3TestBrokerListener struct {
 	routingSecret
 	listener *udppath.BrokerListener[association]
+	routes   *udppath.BrokerRoutes[brokerRouteKey]
 	dispatch *brokerDispatcher
 }
 
@@ -96,7 +97,10 @@ func V3TestListenBroker(pc net.PacketConn) (V3TestBrokerListener, error) {
 	if err != nil {
 		return V3TestBrokerListener{}, err
 	}
-	return V3TestBrokerListener{listener: l, dispatch: new(brokerDispatcher)}, nil
+	return V3TestBrokerListener{
+		listener: l, routes: udppath.NewBrokerRoutes[brokerRouteKey](l),
+		dispatch: new(brokerDispatcher),
+	}, nil
 }
 
 func (l V3TestBrokerListener) Close() error {
@@ -147,7 +151,7 @@ func (l V3TestBrokerListener) Accept() (V3TestBrokerStream, error) {
 	}
 	d := l.dispatch
 	d.mu.Lock()
-	if d.done != nil {
+	if d.done != nil || d.managed {
 		d.mu.Unlock()
 		return V3TestBrokerStream{}, ErrAssociation
 	}
@@ -219,7 +223,17 @@ func (s V3TestBrokerStream) Close() error {
 func (s V3TestBrokerStream) Captured(
 	m V3TestBrokerMatch, actual netip.AddrPort,
 ) bool {
-	if s.stream == nil {
+	if s.stream == nil || s.stream.path.match == nil {
+		return false
+	}
+	want, err := m.association(s.stream.path.match.side)
+	return err == nil && s.captured(want, actual)
+}
+
+func (s V3TestBrokerStream) captured(
+	want association, actual netip.AddrPort,
+) bool {
+	if s.stream == nil || !want.bound(want.side) {
 		return false
 	}
 	p := s.stream.path
@@ -227,8 +241,7 @@ func (s V3TestBrokerStream) Captured(
 	if !p.broker || !p.returnRoutable || actual != p.remote || a == nil {
 		return false
 	}
-	want, err := m.association(a.side)
-	if err != nil || a.origin != want.origin ||
+	if !a.bound(want.side) || a.origin != want.origin ||
 		a.registration != want.registration ||
 		a.match != want.match || a.required != want.required {
 		return false

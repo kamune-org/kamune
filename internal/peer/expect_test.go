@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -72,16 +74,26 @@ func TestExpectEitherKeyChanged(t *testing.T) {
 	}
 }
 
+func pairedSnapshot(local, remote attest.PublicIdentity) association {
+	a := listenerMatch(expectations{}.withPeers(remote))
+	a.origin.owner, a.origin.instance = new(byte), [16]byte{}
+	a.required = generation{3}
+	a.origin.pair = brokerPairOrigin{
+		order: new(byte), pin: 1, contact: peerpin.Contact{1}, service: [32]byte{8},
+		before: peerstate.PairRevision{
+			PairID: peerstate.PairID{Local: local, Remote: remote, Version: peerstate.Version},
+			Number: 1, Generation: peerstate.Generation(a.required),
+		},
+	}
+	return a
+}
+
 func TestCapturedBrokerExpectations(t *testing.T) {
 	a := require.New(t)
 	local, x, y := freshKey(t).Identity(), freshKey(t).Identity(), freshKey(t).Identity()
 	fp, err := x.PeerFingerprint()
 	a.NoError(err)
-	original := association{
-		origin: brokerOrigin{create: 1, channel: [16]byte{4}},
-		side:   listener, registration: [16]byte{1}, match: [16]byte{2},
-		required: generation{3}, expected: expectations{}.withPeers(x),
-	}
+	original := pairedSnapshot(local, x)
 	addr := netip.MustParseAddrPort("192.0.2.20:3333")
 	for _, routable := range []bool{false, true} {
 		live := original

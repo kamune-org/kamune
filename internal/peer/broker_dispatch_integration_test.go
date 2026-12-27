@@ -65,19 +65,19 @@ func TestBrokerPeerDispatch(t *testing.T) {
 	_, err = l.Accept()
 	a.ErrorIs(err, ErrAssociation)
 	s, c := pipe(two, from)
-	d.offer(two.Attempt, s, nil)
+	d.offer(brokerWaitKey{attempt: two.Attempt}, s, nil)
 	select {
 	case <-w1.ready:
 		t.Fatal("other order woke")
 	default:
 	}
 	extra, duplicate := pipe(two, from)
-	d.offer(two.Attempt, extra, nil)
+	d.offer(brokerWaitKey{attempt: two.Attempt}, extra, nil)
 	closed(duplicate)
 	_, err = d.take(w1, context.Canceled)
 	a.ErrorIs(err, context.Canceled)
 	late, remote := pipe(one, from)
-	d.offer(one.Attempt, late, nil)
+	d.offer(brokerWaitKey{attempt: one.Attempt}, late, nil)
 	closed(remote)
 	<-w2.ready
 	got, err := d.take(w2, nil)
@@ -90,7 +90,7 @@ func TestBrokerPeerDispatch(t *testing.T) {
 	fail := errors.New("KCP setup failed")
 	w, err := l.prepare(testListeningMatch(t), peer)
 	a.NoError(err)
-	d.offer(w.match.Attempt, brokerStream{}, fail)
+	d.offer(w.match.origin.waiter(), brokerStream{}, fail)
 	<-w.ready
 	_, err = d.take(w, nil)
 	a.ErrorIs(err, fail)
@@ -118,7 +118,7 @@ func TestBrokerPeerDispatch(t *testing.T) {
 			cause = context.Canceled
 		}
 		s, conn := pipe(bad, src)
-		d.offer(m.Attempt, s, nil)
+		d.offer(brokerWaitKey{attempt: m.Attempt}, s, nil)
 		_, err = d.take(w, cause)
 		if cause == nil {
 			a.ErrorIs(err, ErrAssociation)

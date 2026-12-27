@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
 // One short-lived transfer. The driver must take or discard even if
@@ -18,9 +19,10 @@ type V3TestBrokerRelease struct {
 
 type brokerRelease struct {
 	routingSecret
-	order *brokerRouteOrder
-	rid   brokerRID
-	used  atomic.Bool
+	order  *brokerRouteOrder
+	before peerstate.PairRevision
+	rid    brokerRID
+	used   atomic.Bool
 }
 
 func (p V3TestBrokerRelease) Discard() {
@@ -34,6 +36,7 @@ func (p V3TestBrokerRelease) Discard() {
 type V3TestBrokerRID struct {
 	routingSecret
 	Life V3TestBrokerRouteLife
+	Path V3TestBrokerPathOrder
 	RID  [32]byte
 }
 
@@ -55,7 +58,8 @@ func (p V3TestBrokerRelease) Take(
 	if _, err := life.Decide(a, ch, id); err != nil {
 		return zero, err
 	}
-	return V3TestBrokerRID{Life: life, RID: x.rid.value}, nil
+	path := x.pathOrder(ch, id)
+	return V3TestBrokerRID{Life: life, Path: path, RID: x.rid.value}, nil
 }
 
 func (r V3TestBrokerRouteLife) Decide(
