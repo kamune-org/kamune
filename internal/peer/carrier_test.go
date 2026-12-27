@@ -217,6 +217,7 @@ func relayMessages(testing.TB) (carrier, func() carrier) {
 func TestRecordedCarriers(t *testing.T) {
 	for name, pair := range map[string]func(testing.TB) (carrier, func() carrier){
 		"TCP": tcpStreams, "KCP": kcpStreams, "relay-Message": relayMessages,
+		"broker-KCP": brokerRecordedStreams,
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)

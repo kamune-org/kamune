@@ -1,0 +1,55 @@
+package peer
+
+import (
+	"errors"
+	"maps"
+	"time"
+
+	"github.com/xtaci/kcp-go/v5"
+
+	"github.com/kamune-org/kamune/internal/udppath"
+)
+
+// BrokerSnapshot freezes the local listener constraints at admission.
+// Preserve a present empty set, a present zero digest and the generation.
+// The live owner still has to check current trust and generation.
+func (a association) BrokerSnapshot() (association, bool) {
+	if a.side != listener || a.registration == [16]byte{} ||
+		a.match == [16]byte{} {
+		return association{}, false
+	}
+	a.expected.allowed = maps.Clone(a.expected.allowed)
+	return a, true
+}
+
+// Keep the association with the stream, including through listener
+// shutdown. The transport close here interrupts I/O. Only the session
+// owner can send or recognize an authenticated peer close.
+type brokerStream struct {
+	wire  stream
+	start time.Time
+	path  path
+}
+
+func acceptBrokerKCP(
+	l *udppath.BrokerListener[association],
+) (brokerStream, error) {
+	p, snapshot, err := l.Accept()
+	if err != nil {
+		return brokerStream{}, err
+	}
+	start := time.Now()
+	s, err := kcp.NewConn4(p.Conv(), p.RemoteUDPAddr(), nil, 0, 0, true, p)
+	if err != nil {
+		return brokerStream{}, errors.Join(err, p.Close())
+	}
+	if !s.SetMtu(udppath.KCPMTU) {
+		return brokerStream{}, errors.Join(ErrState, s.Close())
+	}
+	s.SetACKNoDelay(true)
+	p.Start()
+	return brokerStream{
+		wire: stream{s}, start: start,
+		path: brokerPath(p.RemoteAddr(), true, snapshot),
+	}, nil
+}
