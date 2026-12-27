@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/internal/clock"
+	"github.com/kamune-org/kamune/internal/peercred"
 )
 
 // A test socket has one reader, one timer owner, and a writer shared
@@ -29,8 +30,13 @@ type serviceDriverV3 struct {
 
 func serveV3(t testing.TB, pc net.PacketConn) *serviceDriverV3 {
 	t.Helper()
+	return serveAsV3(t, pc, deploymentV3(t).Broker())
+}
+
+func serveAsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner) *serviceDriverV3 {
+	t.Helper()
 	s, err := newSetupServiceV3(clock.Real(), addressOfV3(t, pc),
-		socketGenerationV3.Add(1), deploymentV3(t).Broker(), setupCapsV3())
+		socketGenerationV3.Add(1), signer, setupCapsV3())
 	require.New(t).NoError(err)
 	d := &serviceDriverV3{v3SetupService: s, pc: pc}
 	d.ctx, d.cancel = context.WithCancel(context.Background())

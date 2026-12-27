@@ -7,10 +7,10 @@ import "time"
 // Only the test adapter can transfer a verified Ready into records.
 type v3SetupTimer struct {
 	v3Redacted
-	attempt        v3Attempt
-	retryAt        time.Time
-	jitter         uint8
-	writing, ready bool
+	attempt                       v3Attempt
+	retryAt                       time.Time
+	jitter                        uint8
+	gated, writing, paused, ready bool
 }
 
 func startSetupV3(
@@ -23,7 +23,9 @@ func startSetupV3(
 	if err != nil {
 		return nil, nil, err
 	}
-	x := &v3SetupTimer{attempt: a, jitter: jitter, writing: true}
+	x := &v3SetupTimer{
+		attempt: a, jitter: jitter, writing: true, gated: approval.pause,
+	}
 	return x, wire, nil
 }
 
@@ -83,7 +85,7 @@ func (x *v3SetupTimer) poll() ([][]byte, time.Time, error) {
 	if err := s.check(); err != nil {
 		return nil, time.Time{}, err
 	}
-	if x.writing || s.expect == v3Complete {
+	if x.writing || x.paused || s.expect == v3Complete {
 		return nil, time.Time{}, errV3Flight
 	}
 	next := s.cutoff()
@@ -106,7 +108,7 @@ func (x *v3SetupTimer) poll() ([][]byte, time.Time, error) {
 func (x *v3SetupTimer) accept(
 	route v3Route, raw []byte,
 ) (v3Result, bool, error) {
-	if x.writing || x.ready {
+	if x.writing || x.paused || x.ready {
 		return v3Result{}, false, errV3Flight
 	}
 	out, err := x.attempt.feed(route, raw)
@@ -115,6 +117,10 @@ func (x *v3SetupTimer) accept(
 	defer s.mu.Unlock()
 	if s.expect == 0 {
 		return out, false, err
+	}
+	if s.expect == v3Paused {
+		x.paused, x.retryAt = true, time.Time{}
+		return v3Result{}, false, nil
 	}
 	if s.expect == v3Complete {
 		x.ready, x.retryAt = true, time.Time{}

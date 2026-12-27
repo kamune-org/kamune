@@ -1,0 +1,240 @@
+//go:build kamune_v3_integration
+
+package broker
+
+import (
+	"net/netip"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/clock"
+	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/udppath/udptest"
+	"github.com/kamune-org/kamune/pkg/attest"
+)
+
+// A single test owner drives one endpoint. No caller supplies proof
+// or Ready fields. A successful dial and all failed dial attempts
+// consume their socket reservation. The path reader stays independent.
+type pinDriverV3 struct {
+	v3Redacted
+	endpoint *v3Endpoint
+	role     engine.V3TestBrokerRole
+	mu       sync.Mutex
+	busy     bool
+}
+
+func (d *pinDriverV3) release() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.role == engine.V3TestListen {
+		d.busy = false
+	}
+}
+
+func (d *pinDriverV3) connect(setup engine.V3TestBrokerSetup) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
+	var none engine.V3TestBrokerQuestion
+	d.mu.Lock()
+	if d.busy {
+		d.mu.Unlock()
+		return nil, none, errV3Flight
+	}
+	d.busy = true
+	d.mu.Unlock()
+	var adopted bool
+	defer func() {
+		if !adopted {
+			d.release()
+		}
+	}()
+	e := d.endpoint
+	r := v3Reservation{clock: clock.Real(), route: e.route, limits: capsV3(), budget: v3SetupBudget}
+	x, probe, err := startSetupV3(r, v3Approval{route: e.route, pause: true}, 20)
+	if err != nil {
+		return nil, none, err
+	}
+	defer x.attempt.close()
+	s := x.attempt.state
+	p := &pinFlightV3{timer: x, driver: d, attempt: pinAttemptV3(s, d.role)}
+	p.exchange, err = setup.Claim(p.attempt, e.stop)
+	if err != nil {
+		return nil, none, err
+	}
+	defer setup.Cancel()
+	ctx := p.exchange.WireContext()
+	deadline, ok := ctx.Deadline()
+	if !ok || !time.Now().Before(deadline) {
+		return nil, none, errV3Expired
+	}
+	s.budget = min(s.budget, deadline.Sub(s.start))
+	if err := driveFlightV3(ctx, e, x, probe, nil); err != nil {
+		return nil, none, err
+	}
+	wire, q, err := p.confirm()
+	if err != nil {
+		return nil, q, err
+	}
+	if err := driveFlightV3(ctx, e, x, wire, p.recheck); err != nil {
+		return nil, none, err
+	}
+	owner, err := p.adopt()
+	if err != nil {
+		return nil, none, err
+	}
+	adopted = true
+	return owner, none, nil
+}
+
+func pinAttemptV3(s *v3Setup, role engine.V3TestBrokerRole) engine.V3TestBrokerAttempt {
+	return engine.V3TestBrokerAttempt{
+		Local: s.route.local, Remote: s.route.remote, Socket: s.route.socket,
+		Attempt: s.id, Role: role,
+	}
+}
+
+// Only this serialized driver moves a verified attempt out of pause.
+// A local permit releases one Confirm flight and its identical retries.
+type pinFlightV3 struct {
+	v3Redacted
+	timer    *v3SetupTimer
+	driver   *pinDriverV3
+	exchange engine.V3TestBrokerExchange
+	attempt  engine.V3TestBrokerAttempt
+	permit   engine.V3TestBrokerConfirm
+}
+
+type pinProofV3 struct {
+	identity attest.PublicIdentity
+	pending  *v3Pending
+	observed netip.AddrPort
+}
+
+func (p *pinFlightV3) checkLocked(s *v3Setup) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	if !p.timer.gated || !s.approval.pause || s.route != p.driver.endpoint.route ||
+		pinAttemptV3(s, p.driver.role) != p.attempt ||
+		s.pending == nil || s.pending.keys == nil {
+		return errV3Trust
+	}
+	return nil
+}
+
+func (p *pinFlightV3) paused() (pinProofV3, error) {
+	s := p.timer.attempt.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := p.checkLocked(s); err != nil {
+		return pinProofV3{}, err
+	}
+	if !p.timer.paused || s.expect != v3Paused || s.pending.ready == nil ||
+		s.sends != 0 || len(s.flight) != 0 || !s.timeZero.IsZero() {
+		return pinProofV3{}, errV3Flight
+	}
+	return pinProofV3{
+		identity: s.peer, pending: s.pending,
+		observed: readAddressV3(s.pending.observed[:]),
+	}, nil
+}
+
+func (p *pinFlightV3) confirm() ([][]byte, engine.V3TestBrokerQuestion, error) {
+	var none engine.V3TestBrokerQuestion
+	proof, err := p.paused()
+	if err != nil {
+		return nil, none, err
+	}
+	// Never hold a transport or setup lock across a store wait.
+	permit, q, err := p.exchange.Proof(p.attempt, proof.identity, proof.observed)
+	if err != nil {
+		return nil, q, err
+	}
+	x := p.timer
+	s := x.attempt.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := p.checkLocked(s); err != nil {
+		return nil, none, err
+	}
+	if !x.paused || s.expect != v3Paused ||
+		s.pending != proof.pending || s.peer != proof.identity ||
+		readAddressV3(s.pending.observed[:]) != proof.observed ||
+		permit.First().Before(s.start) || permit.First().After(s.last) {
+		return nil, none, errV3Trust
+	}
+	p.permit = permit
+	s.timeZero = permit.First()
+	s.setFlight(v3Ready, [][]byte{s.pending.f[:]})
+	wire, err := s.send()
+	if err != nil {
+		return nil, none, err
+	}
+	x.paused, x.writing = false, true
+	return wire, none, nil
+}
+
+func (p *pinFlightV3) recheck() error {
+	if err := p.permit.Check(p.exchange.WireContext(), p.attempt); err != nil {
+		return err
+	}
+	s := p.timer.attempt.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := p.checkLocked(s); err != nil {
+		return err
+	}
+	if s.expect != v3Ready || !p.timer.writing || s.timeZero != p.permit.First() {
+		return errV3Flight
+	}
+	return nil
+}
+
+// Exercise the boundaries separately to prove neither the raw fixture
+// nor a second driver can take over a paused or completed exchange.
+func TestV3PinnedExclusiveTransfer(t *testing.T) {
+	a := require.New(t)
+	b := pinPortV3(t)
+	n := udptest.New()
+	server := serveV3(t, socketV3(t, n, serverAddrV3))
+	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), server.local, engine.V3TestListen)
+	goal := pinTargetV3(t, server.local, d.role)
+	setup := pinBeginV3(t, b, goal, server.signer.Identity())
+	e := d.endpoint
+	r := v3Reservation{clock: clock.Real(), route: e.route, limits: capsV3(), budget: v3SetupBudget}
+	x, probe, err := startSetupV3(r, v3Approval{route: e.route, pause: true}, 0)
+	a.NoError(err)
+	defer x.attempt.close()
+	s := x.attempt.state
+	p := &pinFlightV3{timer: x, driver: d, attempt: pinAttemptV3(s, d.role)}
+	p.exchange, err = setup.Claim(p.attempt, e.stop)
+	a.NoError(err)
+	ctx := p.exchange.WireContext()
+	a.NoError(driveFlightV3(ctx, e, x, probe, nil))
+	a.True(x.paused)
+	_, err = p.adopt()
+	a.ErrorIs(err, errV3Ready)
+	wire, _, err := p.confirm()
+	a.NoError(err)
+	_, _, err = p.confirm()
+	a.ErrorIs(err, errV3Flight)
+	_, err = x.attempt.retry()
+	a.ErrorIs(err, errV3Flight)
+	a.ErrorIs(driveFlightV3(ctx, e, x, wire, nil), errV3Trust)
+	a.NoError(driveFlightV3(ctx, e, x, wire, p.recheck))
+	a.True(x.ready)
+	_, err = takeRecordsV3(x.attempt)
+	a.ErrorIs(err, errV3Trust)
+	a.NotNil(s.pending.keys)
+	live, err := p.adopt()
+	a.NoError(err)
+	defer live.close()
+	a.Nil(s.pending)
+	a.Zero(s.peer)
+	_, err = p.adopt()
+	a.ErrorIs(err, errV3Closed)
+	_, err = takeRecordsV3(x.attempt)
+	a.ErrorIs(err, errV3Closed)
+}

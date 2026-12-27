@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Test-only transfer. The future owner also needs the original pin
-// revision, an atomic trust commit and its own Ready retry cache.
+// Transfer for the isolated fixtures only. A paused client must use
+// the separately tagged pin owner, even after authenticated Ready.
 func takeRecordsV3(a v3Attempt) (v3Records, error) {
 	s := a.state
 	if s == nil {
@@ -24,25 +24,35 @@ func takeRecordsV3(a v3Attempt) (v3Records, error) {
 	if err := s.check(); err != nil {
 		return v3Records{}, err
 	}
+	if s.approval.pause {
+		return v3Records{}, errV3Trust
+	}
 	if s.expect != v3Complete || s.pending == nil || s.pending.keys == nil || s.pending.ready != nil {
 		return v3Records{}, errV3Flight
 	}
-	c := &v3Channel{
-		clock: s.clock, keys: s.pending.keys, route: s.route,
-		limits: s.limits, id: s.channel, client: len(s.flight) == 0,
-		start: s.timeZero, active: s.timeZero, observed: s.pending.observed,
-	}
-	if c.client {
+	var binding *v3ClientBinding
+	if len(s.flight) == 0 {
 		service, err := s.peer.BrokerServiceID()
 		if err != nil {
 			s.discard()
 			return v3Records{}, err
 		}
-		c.binding = &v3ClientBinding{service: service}
+		binding = &v3ClientBinding{service: service}
+	}
+	return transferRecordsV3(s, binding), nil
+}
+
+// Both test owners transfer the pending keys only after their own
+// checks, with the setup locked. No traffic secret is copied.
+func transferRecordsV3(s *v3Setup, binding *v3ClientBinding) v3Records {
+	c := &v3Channel{
+		binding: binding, clock: s.clock, keys: s.pending.keys, route: s.route,
+		limits: s.limits, id: s.channel, client: len(s.flight) == 0,
+		start: s.timeZero, active: s.timeZero, observed: s.pending.observed,
 	}
 	s.pending.keys = nil
 	s.discard()
-	return v3Records{ch: c}, nil
+	return v3Records{ch: c}
 }
 
 func pairRecordsV3(t testing.TB, limits v3Limits) (*clockV3, v3Records, v3Records) {

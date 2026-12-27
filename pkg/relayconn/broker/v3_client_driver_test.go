@@ -241,6 +241,12 @@ func (d *clientDriverV3) open(f *openingV3) {
 // One driver serializes writes, reads and retries. A write failure
 // ends this attempt. An already transmitted datagram cannot be recalled.
 func driveSetupV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]byte) error {
+	return driveFlightV3(ctx, e, x, wire, nil)
+}
+
+// The gated driver stops here with no outgoing packet at the proof
+// boundary. It supplies a fresh permit check for every Confirm write.
+func driveFlightV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]byte, confirm func() error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -251,6 +257,14 @@ func driveSetupV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]
 				return err
 			}
 			for _, raw := range wire {
+				if x.gated && len(raw) >= v3Header && raw[5] == v3Confirm {
+					if confirm == nil {
+						return errV3Trust
+					}
+					if err = confirm(); err != nil {
+						return err
+					}
+				}
 				if err = e.writeBroker(ctx, until, raw); err != nil {
 					return err
 				}
@@ -283,7 +297,7 @@ func driveSetupV3(ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]
 		route := e.route
 		route.remote = packet.from
 		result, ready, err := x.accept(route, packet.data)
-		if err != nil || ready {
+		if err != nil || ready || x.paused {
 			return err
 		}
 		wire = result.wire

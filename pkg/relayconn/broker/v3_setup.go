@@ -17,6 +17,7 @@ import (
 const (
 	v3SetupBudget      = 10 * time.Second
 	v3MaxSends         = 3
+	v3Paused      byte = 0xfe // local only, verified and waiting for trust
 	v3Complete    byte = 0xff
 )
 
@@ -39,18 +40,19 @@ type v3Reservation struct {
 	budget time.Duration
 }
 
-// Only the test driver supplies a prior approval and an exclusive
-// reservation. There is no live enrollment or channel installation here.
+// A private attempt either uses a static fixture or stops immediately
+// after proof verification for the separate test-only pin owner.
 type v3Approval struct {
 	v3Redacted
 	pin         attest.PublicIdentity
 	route       v3Route
 	constraint  [32]byte
 	constrained bool
+	pause       bool
 }
 
 func (a v3Approval) check(route v3Route, id attest.PublicIdentity) error {
-	if a.route != route {
+	if a.pause || a.route != route {
 		return errV3Trust
 	}
 	if a.constrained {
@@ -126,7 +128,8 @@ func beginV3(
 	if err != nil {
 		return v3Attempt{}, nil, err
 	}
-	if approval.route != r.route {
+	if approval.route != r.route ||
+		approval.pause && approval != (v3Approval{route: r.route, pause: true}) {
 		return v3Attempt{}, nil, errV3Trust
 	}
 	s.id, err = randomIDV3()
@@ -225,7 +228,9 @@ func (s *v3Setup) send() ([][]byte, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	if s.sends == 0 && (s.expect == v3Ready || s.expect == v3Complete) {
+	// A resumed client keeps the permit's original Confirm time.
+	if s.sends == 0 && s.timeZero.IsZero() &&
+		(s.expect == v3Ready || s.expect == v3Complete) {
 		s.timeZero = s.last
 	}
 	s.sends++
@@ -239,6 +244,10 @@ func (a v3Attempt) retry() ([][]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.approval.pause && s.expect == v3Ready {
+		// Only the bound timer driver can authorize a Confirm retry.
+		return nil, errV3Flight
+	}
 	return s.send()
 }
 
@@ -265,6 +274,9 @@ func (a v3Attempt) feed(
 	}
 	if route != s.route {
 		return v3Result{}, errV3Source
+	}
+	if s.expect == v3Paused {
+		return v3Result{}, errV3Flight
 	}
 	p, err := parseV3(raw)
 	if err != nil {
@@ -308,7 +320,7 @@ func (a v3Attempt) feed(
 		s.discard()
 		return out, err
 	}
-	if s.expect == v3Complete && len(s.flight) == 0 {
+	if s.expect == v3Paused || s.expect == v3Complete && len(s.flight) == 0 {
 		return v3Result{}, s.check()
 	}
 	wire, err := s.send()
@@ -345,6 +357,10 @@ func (s *v3Setup) advance(p v3Packet) error {
 			return err
 		}
 		s.pending, s.peer = pending, id
+		if s.approval.pause {
+			s.setFlight(v3Paused, nil)
+			return nil
+		}
 		if err := s.approval.check(s.route, id); err != nil {
 			return err
 		}
