@@ -865,12 +865,27 @@ one pair. Keep the following state locally without changing either hello.
    provisional state on resolution or handshake timeout.
 
 Serialize timer callbacks, handoff and outcome against the attempt owner.
-Never undo a terminal decision or a successful attachment. Cancellation,
-revocation, trust failure and final refusal always stop the loop. A
-watchdog expiry can advance a pool index only while that phase has time
-left. On transient failure after handoff consult the original phase
-deadline without resetting it. If expired, leave the pool for discovery
-or end discovery. Expiry never cancels a shared listener's unrelated work.
+Ignore callbacks from earlier attempts, including a previous use of the
+same index. Never undo a terminal decision or a successful attachment.
+Cancellation, revocation, trust failure, verification or protocol failure
+and final refusal always stop the loop, including at expiry.
+
+**Pool retries.** Apply section 9.1 within the original pool deadline.
+
+- The dialer advances to the next index on a missing or occupied token
+  or a first-frame timeout waiting for a valid ServerHello.
+- The listener advances only on a stale occupied slot. A ClientHello
+  timeout after the first forwarded Message is a transient transport
+  failure. Close the failed connection, back off and restart at index 0.
+  The relay's silent-dialer grace cannot trigger this watchdog.
+
+Neither role may extend the pool deadline. Recheck it after backoff.
+If the pool deadline is reached, even at the same instant as the
+watchdog, or the indices run out, switch once to bounded stable
+rediscovery if still eligible. On transient failure after a timely
+handoff consult the original phase deadline. If expired, leave the
+pool for discovery or end discovery. Expiry never cancels a shared
+listener's unrelated work.
 
 **Eligibility.** Apply [RFC007 crash rules][crash] before using a pool
 or requesting fallback. Indeterminate eligibility stops both. For known

@@ -1333,13 +1333,21 @@ A random invitation is a bearer secret. Only reveal it for explicit sharing.
     `ErrHandshakeRejected`, `ErrPeerKeyMismatch`, `ErrSelfConnection`,
     `ErrUnsupportedProtocol`), a final continuation
     refusal or a relay trust error under RFC009.
-  - In the pool, move to the next index on `relayconn.ErrTokenNotFound`,
-    `relayconn.ErrTokenInUse` or a first-frame timeout only while the
-    phase budget remains. Terminal failures always stop the loop.
+  - In the relay pool the dialer advances to the next index on
+    `relayconn.ErrTokenNotFound`, `relayconn.ErrTokenInUse` or a
+    first-frame timeout waiting for a valid ServerHello. The listener
+    advances only on a stale occupied slot. If ClientHello times out
+    after the first forwarded Message, the listener closes the failed
+    connection, backs off and restarts at index 0.
+  - Both roles keep the original pool deadline through backoff and
+    retries. When the pool deadline is reached or the indices run out,
+    enter bounded stable rediscovery only if still eligible. Ignore
+    delayed callbacks from earlier attempts. Protocol and verification
+    failures always stop retries, including at expiry.
   - On session busy, keep any active owner. Retry with randomized
     backoff only if the session still needs a connection.
   - On other transient errors, back off. Restart at index 0 only during
-    the pool phase. Use bounded rediscovery on pool exhaustion or timeout.
+    the pool phase.
     Within discovery retry transient misses on the selected route only.
     Stop on expiry. Apply RFC010 §9.3 to in-progress handshakes.
   - On confirmed continuation, replace the transport and retain the
