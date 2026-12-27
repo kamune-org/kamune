@@ -16,23 +16,6 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// Only this test driver can claim the provisional traffic material.
-// A production handoff must also enforce deployment trust, registration,
-// store ownership, timing and publication as specified in RFC009.
-func takeRecordsV3(p *v3Provisional, client bool, carrier v3Carrier) (v3Records, error) {
-	if p == nil {
-		return v3Records{}, errV3Consumed
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.keys == nil {
-		return v3Records{}, errV3Consumed
-	}
-	l := &v3Leg{carrier: carrier, keys: p.keys, ceiling: math.MaxUint16, client: client}
-	p.keys = nil
-	return v3Records{leg: l}, nil
-}
-
 func appliedV3(t testing.TB, r v3Records) {
 	t.Helper()
 	a := require.New(t)

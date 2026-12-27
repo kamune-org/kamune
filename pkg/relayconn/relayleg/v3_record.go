@@ -39,6 +39,26 @@ type v3Records struct {
 	leg *v3Leg
 }
 
+// Transfer provisional traffic material once. Registration still
+// requires a separate proof of trust and a verified record-zero reply.
+func takeRecordsV3(
+	p *v3Provisional, client bool, carrier v3Carrier,
+) (v3Records, error) {
+	if p == nil {
+		return v3Records{}, errV3Consumed
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.keys == nil {
+		return v3Records{}, errV3Consumed
+	}
+	l := &v3Leg{
+		carrier: carrier, keys: p.keys, ceiling: math.MaxUint16, client: client,
+	}
+	p.keys = nil
+	return v3Records{leg: l}, nil
+}
+
 type v3Leg struct {
 	v3Redacted
 	carrier  v3Carrier
