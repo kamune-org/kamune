@@ -35,6 +35,7 @@ type v3Context struct {
 	db     v3Database
 	scope  *peerpin.Scope
 	memory v3PinTable
+	trust  v3Trust
 	v3Secrets
 	mu     sync.Mutex
 	closed bool
@@ -75,6 +76,7 @@ func (s *v3Context) closeLocked() error {
 		return nil
 	}
 	s.closed = true
+	s.retireServices()
 	s.discard()
 	s.scope = nil
 	clear(s.memory)

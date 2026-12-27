@@ -61,6 +61,7 @@ type v3ServiceRevision struct {
 
 func (s *v3Context) serviceCheck(ctx context.Context) error {
 	if s.closed || s.scope == nil || !s.key.SameActive(s.key) {
+		s.retireServices()
 		return ErrV3Closed
 	}
 	return peerpin.CheckContext(ctx)
@@ -147,6 +148,7 @@ func (s *v3Store) commitService(
 		}
 	}
 	s.services = next
+	s.serviceChanged(before.Snapshot, after)
 	if err := s.serviceCheck(ctx); err != nil {
 		return zero, err
 	}
