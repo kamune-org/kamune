@@ -74,7 +74,7 @@ func TestBrokerDialRetries(t *testing.T) {
 				p, err := DialBroker(t.Context(), pc, listenAddr(s), h.start, time.Time{})
 				synctest.Wait()
 				if tc.pass == 0 {
-					a.ErrorIs(err, ErrPunchExhausted)
+					a.Equal(ErrPunchExhausted, err)
 					a.Nil(p)
 					a.NoError(pc.SetDeadline(time.Time{}))
 				} else {
@@ -249,12 +249,15 @@ func TestBrokerDialBudget(t *testing.T) {
 		pc := &punchConn{PacketConn: dialPC(t, n)}
 		defer pc.Close()
 		addr := netip.MustParseAddrPort("127.0.0.1:44444")
-		for _, start := range []time.Time{{}, time.Now().Add(1), time.Now().Add(-10 * time.Second)} {
+		for _, start := range []time.Time{{}, time.Now().Add(1)} {
 			_, err := DialBroker(t.Context(), pc, addr, start, time.Time{})
 			a.ErrorIs(err, ErrPunchExhausted)
+			a.NotEqual(ErrPunchExhausted, err)
 		}
 		now := time.Now()
-		_, err := DialBroker(t.Context(), pc, addr, now, now)
+		_, err := DialBroker(t.Context(), pc, addr, now.Add(-punchWindow), time.Time{})
+		a.Equal(ErrPunchExhausted, err)
+		_, err = DialBroker(t.Context(), pc, addr, now, now)
 		a.ErrorIs(err, context.DeadlineExceeded)
 		a.Zero(pc.writes)
 		_, err = DialBroker(t.Context(), pc, addr, now.Add(-9*time.Second), time.Time{})
@@ -342,5 +345,140 @@ func TestBrokerDialCookieAge(t *testing.T) {
 		err := d.onTimer(start.Add(age))
 		a.Equal(age > cookieUseLimit, errors.Is(err, ErrPunchExhausted))
 		a.Equal(age <= cookieUseLimit, pc.writes == 1)
+	}
+}
+
+// Delay an actual endpoint operation across the punch cutoff. A
+// deadline can expire while the adapter is checking a route, waiting
+// for the writer, or clearing the socket for its next owner.
+type delayedPunchConn struct {
+	*punchConn
+	at    time.Time
+	op    string
+	cause error
+}
+
+func (p *delayedPunchConn) WriteTo(raw []byte, to net.Addr) (int, error) {
+	if p.op == "write" || p.op == "init" && raw[0] == typeInit {
+		time.Sleep(time.Until(p.at))
+		if p.cause == nil {
+			return len(raw) - 1, nil
+		}
+		return 0, p.cause
+	}
+	if p.op == "reset" {
+		return 0, p.cause
+	}
+	return p.punchConn.WriteTo(raw, to)
+}
+
+func (p *delayedPunchConn) ReadFrom(raw []byte) (int, net.Addr, error) {
+	if p.op == "read" {
+		time.Sleep(time.Until(p.at))
+		return 0, nil, p.cause
+	}
+	return p.punchConn.ReadFrom(raw)
+}
+
+func (p *delayedPunchConn) SetReadDeadline(end time.Time) error {
+	if p.op == "set" {
+		time.Sleep(time.Until(p.at))
+		return p.cause
+	}
+	return p.punchConn.SetReadDeadline(end)
+}
+
+func (p *delayedPunchConn) SetDeadline(end time.Time) error {
+	if p.op == "reset" && end.IsZero() {
+		time.Sleep(time.Until(p.at))
+	}
+	return p.punchConn.SetDeadline(end)
+}
+
+func TestBrokerDialConcurrentFailure(t *testing.T) {
+	denied := errors.New("route closed")
+	for _, test := range []struct {
+		name, op string
+		cause    error
+		late     time.Duration
+	}{
+		{"write", "write", denied, 0},
+		{"init", "init", denied, time.Second},
+		{"write deadline", "write", os.ErrDeadlineExceeded, 0},
+		{"short write", "write", nil, time.Nanosecond},
+		{"socket closed", "read", net.ErrClosed, 0},
+		{"mixed timer", "read", errors.Join(os.ErrDeadlineExceeded, denied), 0},
+		{"set deadline", "set", denied, 0},
+		{"delayed reset", "reset", denied, time.Nanosecond},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := require.New(t)
+				n := udptest.New()
+				s := startServer(t, n, "127.0.0.1:0", Config{})
+				defer s.Close()
+				start := time.Now()
+				pc := &delayedPunchConn{
+					punchConn: &punchConn{PacketConn: dialPC(t, n), failClear: test.op == "reset"},
+					at:        start.Add(punchWindow + test.late), op: test.op, cause: test.cause,
+				}
+				defer pc.Close()
+				p, err := DialBroker(t.Context(), pc, listenAddr(s), start, time.Time{})
+				a.Nil(p)
+				a.Equal(punchWindow+test.late, time.Since(start))
+				a.NotEqual(ErrPunchExhausted, err)
+				a.ErrorIs(err, ErrPunchExhausted)
+				if test.cause == nil {
+					a.ErrorIs(err, io.ErrShortWrite)
+				} else {
+					a.ErrorIs(err, test.cause)
+				}
+				if test.op == "reset" {
+					a.ErrorIs(err, io.ErrClosedPipe)
+				}
+			})
+		})
+	}
+}
+
+func TestBrokerDialConcurrentDeadline(t *testing.T) {
+	for _, what := range []string{"caller", "discovery", "reset", "timer"} {
+		t.Run(what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := require.New(t)
+				start := time.Now()
+				end := start.Add(punchWindow)
+				pc := &delayedPunchConn{
+					punchConn: &punchConn{PacketConn: dialPC(t, udptest.New()), failClear: what == "reset"},
+					at:        end, op: "read", cause: os.ErrDeadlineExceeded,
+				}
+				defer pc.Close()
+				ctx := t.Context()
+				var discovery time.Time
+				switch what {
+				case "caller":
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadline(ctx, end)
+					defer cancel()
+				case "discovery":
+					discovery = end
+				}
+				addr := netip.MustParseAddrPort("127.0.0.1:44444")
+				p, err := DialBroker(ctx, pc, addr, start, discovery)
+				a.Nil(p)
+				a.Equal(punchWindow, time.Since(start))
+				switch what {
+				case "timer":
+					a.Equal(ErrPunchExhausted, err)
+				case "reset":
+					a.ErrorIs(err, ErrPunchExhausted)
+					a.ErrorIs(err, io.ErrClosedPipe)
+					a.NotEqual(ErrPunchExhausted, err)
+				default:
+					a.ErrorIs(err, context.DeadlineExceeded)
+					a.NotErrorIs(err, ErrPunchExhausted)
+				}
+			})
+		})
 	}
 }

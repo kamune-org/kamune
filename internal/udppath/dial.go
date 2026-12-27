@@ -125,8 +125,15 @@ func dial(
 	p, err := d.exchange(ctx, dl)
 	clearErr := dl.finish()
 	if punch != nil {
+		// Cleanup can cross the cutoff after an independent failure.
+		// Only pure punch exhaustion may authorize rediscovery.
 		if timing := d.checkPunch(time.Now()); timing != nil {
-			err = timing
+			switch {
+			case err == nil:
+				err = timing
+			case !errors.Is(err, timing):
+				err = errors.Join(err, timing)
+			}
 		}
 		if clearErr != nil {
 			err = errors.Join(err,
@@ -159,6 +166,11 @@ func (d *dialer) exchange(
 		}
 		n, from, err := d.pc.ReadFrom(buf)
 		if timing := d.checkPunch(time.Now()); timing != nil {
+			// Only the broker queue's own timer wake is incidental.
+			//nolint:errorlint // A mixed error must survive this check.
+			if err != nil && err != os.ErrDeadlineExceeded {
+				return nil, errors.Join(err, timing)
+			}
 			return nil, timing
 		}
 		if err != nil {

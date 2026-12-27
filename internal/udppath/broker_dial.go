@@ -10,7 +10,8 @@ import (
 )
 
 // ErrPunchExhausted ends this broker match. Another attempt requires
-// a fresh match, even if the listener's outcome is unknown.
+// a fresh match, even if the listener's outcome is unknown. Only the
+// exact sentinel represents exhaustion without a separate failure.
 var ErrPunchExhausted = errors.New("udp path: broker punch exhausted")
 
 const punchWindow = 10 * time.Second
@@ -28,7 +29,7 @@ func DialBroker(
 		return nil, err
 	}
 	if matched.IsZero() || matched.After(time.Now()) {
-		return nil, ErrPunchExhausted
+		return nil, fmt.Errorf("invalid broker match time: %w", ErrPunchExhausted)
 	}
 	if !peer.Addr().Unmap().Is4() {
 		return nil, ErrBadAddr
