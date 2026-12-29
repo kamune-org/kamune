@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -47,6 +48,8 @@ func command(args []string, out io.Writer) error {
 	versionFlag := flags.Bool("v", false, "print version")
 	initFlag := flags.Bool("init", false, "create a fresh deployment and exit")
 	show := flags.Bool("identity", false, "print fingerprint and pinned routes")
+	public := flags.Bool("public-identity", false,
+		"print the complete public deployment identity in Base64")
 	generate := flags.Bool("generate-access-key", false,
 		"print a new private relay access key")
 	err := flags.Parse(args)
@@ -56,7 +59,7 @@ func command(args []string, out io.Writer) error {
 		return nil
 	}
 	modes := 0
-	for _, set := range []bool{*versionFlag, *initFlag, *show, *generate} {
+	for _, set := range []bool{*versionFlag, *initFlag, *show, *public, *generate} {
 		if set {
 			modes++
 		}
@@ -76,7 +79,7 @@ func command(args []string, out io.Writer) error {
 		}
 		_, err = fmt.Fprintln(out, key)
 		return err
-	case *initFlag, *show:
+	case *initFlag, *show, *public:
 		cfg, err := config.New(*path)
 		if err != nil {
 			return err
@@ -85,18 +88,26 @@ func command(args []string, out io.Writer) error {
 		if *initFlag {
 			return deployment.Init(cfg.Server.DataDir)
 		}
-		return display(out, cfg)
+		return display(out, cfg, *public)
 	default:
 		return run.Run(*path)
 	}
 }
 
-func display(out io.Writer, cfg config.Config) error {
+func display(out io.Writer, cfg config.Config, public bool) error {
 	d, err := deployment.Load(cfg.Server.DataDir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
+	if public {
+		raw, err := d.Identity().MarshalBinary()
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, base64.StdEncoding.EncodeToString(raw))
+		return err
+	}
 	fp, err := d.Identity().DeploymentFingerprint()
 	if err != nil {
 		return err

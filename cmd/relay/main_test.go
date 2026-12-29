@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
 	"github.com/kamune-org/kamune/cmd/relay/internal/deployment"
 	"github.com/kamune-org/kamune/internal/serviceaddr"
+	"github.com/kamune-org/kamune/pkg/attest"
 	"github.com/kamune-org/kamune/pkg/fingerprint"
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
@@ -44,6 +46,8 @@ address="127.0.0.1:3414"
 		return command([]string{"-c", file, flag}, &out)
 	}
 	a.ErrorIs(do("-identity"), deployment.ErrState)
+	a.ErrorIs(do("-public-identity"), deployment.ErrState)
+	a.Empty(out.String())
 	a.ErrorIs(command([]string{"-c", file}, &out), deployment.ErrState)
 	a.NoDirExists(path)
 	a.NoError(do("-init"))
@@ -52,7 +56,8 @@ address="127.0.0.1:3414"
 	first := out.String()
 	d, err := deployment.Load(path)
 	a.NoError(err)
-	fp, err := d.Identity().DeploymentFingerprint()
+	id := d.Identity()
+	fp, err := id.DeploymentFingerprint()
 	d.Close()
 	a.NoError(err)
 	english := fingerprint.EnglishV1(fp)
@@ -71,10 +76,18 @@ address="127.0.0.1:3414"
 		a.Equal(fp, ep.Digest())
 	}
 	a.Equal(first, english+"\n"+lines[1]+"\n")
+	a.NoError(do("-public-identity"))
+	raw, err := id.MarshalBinary()
+	a.NoError(err)
+	a.Len(raw, attest.PublicIdentitySize)
+	a.True(out.String() == base64.StdEncoding.EncodeToString(raw)+"\n")
+	a.NotContains(out.String(), key)
+	a.NoError(do("-identity"))
+	a.True(strings.HasPrefix(out.String(), english+"\n"))
 	entries, err := os.ReadDir(path)
 	a.NoError(err)
 	a.Len(entries, 1)
-	for _, args := range [][]string{{"-generate-access-key", "-init"}, {"-identity", "-init"}, {"-password", key}, {"-" + key}} {
+	for _, args := range [][]string{{"-generate-access-key", "-init"}, {"-identity", "-init"}, {"-identity", "-public-identity"}, {"-public-identity", "-generate-access-key"}, {"-password", key}, {"-" + key}} {
 		out.Reset()
 		err = command(args, &out)
 		a.Error(err)

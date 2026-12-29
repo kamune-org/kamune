@@ -36,6 +36,13 @@ over an independently authenticated channel. A copied address constrains
 the expected deployment. The client still needs to verify the service
 role and approve the identity.
 
+For clients enrolling or replacing a deployment, run
+`./relay -c relay.toml -public-identity`. This reads the same installation
+and prints one Base64 line containing the complete public identity.
+Supply that line and a route to the client. Verify the four sentences
+independently before approval. Keep the deployment directory private
+and distribute any relay access key separately.
+
 Restart using the last command. Missing, partial, insecure or mismatched
 state stops startup. Keep the private directory on a persistent local
 filesystem. By default it is `kamune-relay-v3` under the account's
