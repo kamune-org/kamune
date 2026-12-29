@@ -13,68 +13,68 @@ import (
 )
 
 // Local policy for one broker. Responses cannot override it.
-type V3Client struct {
+type Client struct {
 	socket            func(context.Context) (net.PacketConn, error)
 	AllowPrivatePeers bool
 }
 
 // Keep only the post-adoption installation revision and local socket
 // policy. Never retain a registration, invitation or broker channel.
-type V3Route struct {
-	v3Redacted
-	client V3Client
+type Route struct {
+	redacted
+	client Client
 	origin engine.V3BrokerOrigin
 }
 
 var (
-	ErrV3Uncertain = errV3Uncertain
-	ErrV3Setup     = errors.New("broker setup failed")
-	ErrV3Busy      = errors.New("broker busy")
-	ErrV3Quota     = errors.New("broker quota reached")
-	ErrV3Match     = errors.New("broker match failed")
-	ErrV3Path      = errors.New("broker path failed")
+	ErrUncertain = errUncertain
+	ErrSetup     = errors.New("broker setup failed")
+	ErrBusy      = errors.New("broker busy")
+	ErrQuota     = errors.New("broker quota reached")
+	ErrMatch     = errors.New("broker match failed")
+	ErrPath      = errors.New("broker path failed")
 )
 
-func (c V3Client) fresh(
+func (c Client) fresh(
 	setup engine.V3BrokerSetup,
-) (pinFreshDialV3, error) {
+) (pinFreshDial, error) {
 	remote, err := setup.Resolve()
 	if err != nil {
-		return pinFreshDialV3{}, err
+		return pinFreshDial{}, err
 	}
-	cfg := v3AddressConfig{AllowPrivatePeers: c.AllowPrivatePeers}
+	cfg := addressConfig{AllowPrivatePeers: c.AllowPrivatePeers}
 	policy, err := cfg.snapshot(remote, nil)
 	if err != nil {
-		return pinFreshDialV3{}, err
+		return pinFreshDial{}, err
 	}
 	if c.socket == nil {
 		c.socket = func(ctx context.Context) (net.PacketConn, error) {
 			return new(net.ListenConfig).ListenPacket(ctx, "udp4", "0.0.0.0:0")
 		}
 	}
-	return pinFreshDialV3{socket: c.socket, policy: policy}, nil
+	return pinFreshDial{socket: c.socket, policy: policy}, nil
 }
 
-func (f pinFreshDialV3) driver(
+func (f pinFreshDial) driver(
 	ctx context.Context, role engine.V3BrokerRole,
-) (*pinDriverV3, error) {
+) (*pinDriver, error) {
 	pc, err := f.socket(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if pc == nil {
-		return nil, errV3Source
+		return nil, errSource
 	}
-	e, err := openEndpointV3(pc, f.policy.broker, pauseV3)
+	e, err := openEndpoint(pc, f.policy.broker, pause)
 	if err != nil {
 		return nil, errors.Join(err, pc.Close())
 	}
-	return &pinDriverV3{endpoint: e, policy: f.policy, role: role}, nil
+	return &pinDriver{endpoint: e, policy: f.policy, role: role}, nil
 }
 
-func (f pinFreshDialV3) listener(
+func (f pinFreshDial) listener(
 	ctx context.Context, setup engine.V3BrokerSetup, trial bool,
-) (*pinnedV3, *pinPathsV3, error) {
+) (*pinned, *pinPaths, error) {
 	d, err := f.driver(ctx, engine.V3Listen)
 	if err != nil {
 		return nil, nil, err
@@ -88,7 +88,7 @@ func (f pinFreshDialV3) listener(
 		}
 		return nil, nil, err
 	}
-	var paths *pinPathsV3
+	var paths *pinPaths
 	if err = p.automate(); err == nil {
 		paths, err = p.listenPaths()
 	}
@@ -100,7 +100,7 @@ func (f pinFreshDialV3) listener(
 	return p, paths, nil
 }
 
-func (p *pinnedV3) origin() (engine.V3BrokerOrigin, error) {
+func (p *pinned) origin() (engine.V3BrokerOrigin, error) {
 	p.owner.c.mu.Lock()
 	defer p.owner.c.mu.Unlock()
 	a, err := p.authorityLocked()
@@ -110,40 +110,40 @@ func (p *pinnedV3) origin() (engine.V3BrokerOrigin, error) {
 	return a.auth.Origin(), nil
 }
 
-func (p *pinnedV3) failure(h *v3Handle, err error) error {
+func (p *pinned) failure(h *registrationHandle, err error) error {
 	if err == nil || h == nil {
 		return err
 	}
 	s, read := p.owner.status(h)
 	if read == nil {
-		if s.end.response == v3Matched {
-			return errors.Join(ErrV3Path, err)
+		if s.end.response == opMatched {
+			return errors.Join(ErrPath, err)
 		}
-		if s.end.response == v3Refused {
+		if s.end.response == opRefused {
 			switch s.end.reason {
-			case v3Unknown:
-				return errors.Join(ErrV3Uncertain, err)
-			case v3Busy, v3Capacity:
-				return errors.Join(ErrV3Busy, err)
-			case v3Quota:
-				return errors.Join(ErrV3Quota, err)
+			case unknown:
+				return errors.Join(ErrUncertain, err)
+			case busy, capacity:
+				return errors.Join(ErrBusy, err)
+			case rateQuota:
+				return errors.Join(ErrQuota, err)
 			}
 		}
 	}
-	return errors.Join(ErrV3Match, err)
+	return errors.Join(ErrMatch, err)
 }
 
 // A listener publishes only the capability to ask the live lease for
 // a share. The importer spends the approved preview bound to ctx.
-func (c V3Client) Invite(
+func (c Client) Invite(
 	ctx context.Context, app *peer.V3Application,
 	target engine.V3BrokerTarget, deployment attest.PublicIdentity,
 	expiry uint64, established func(), ready func(uint64, func() (string, error)),
-) (peer.V3BrokerChat, V3Route, error) {
+) (peer.V3BrokerChat, Route, error) {
 	var zero peer.V3BrokerChat
-	var route V3Route
+	var route Route
 	if target.Automatic {
-		return zero, route, errV3Source
+		return zero, route, errSource
 	}
 	route.client = c
 	peers, services, verify := app.Broker()
@@ -160,17 +160,17 @@ func (c V3Client) Invite(
 		f, err := c.fresh(setup)
 		if err != nil {
 			q.Cancel()
-			return zero, route, errors.Join(ErrV3Setup, err)
+			return zero, route, errors.Join(ErrSetup, err)
 		}
 		d, err := f.driver(ctx, target.Role)
 		if err != nil {
 			q.Cancel()
-			return zero, route, errors.Join(ErrV3Setup, err)
+			return zero, route, errors.Join(ErrSetup, err)
 		}
 		k, err := d.redeemOrder(ctx, q, setup, order)
 		if err != nil {
 			_ = d.endpoint.Close()
-			return zero, route, errors.Join(ErrV3Setup, err)
+			return zero, route, errors.Join(ErrSetup, err)
 		}
 		defer k.p.close()
 		defer k.cancel()
@@ -182,7 +182,7 @@ func (c V3Client) Invite(
 		return chat, route, k.p.failure(k.h, err)
 	}
 	if target.Role != engine.V3Listen || ready == nil {
-		return zero, route, errV3Association
+		return zero, route, errAssociation
 	}
 	setup, err := services.Issue(ctx, target, deployment)
 	if err != nil {
@@ -191,11 +191,11 @@ func (c V3Client) Invite(
 	defer setup.Cancel()
 	f, err := c.fresh(setup)
 	if err != nil {
-		return zero, route, errors.Join(ErrV3Setup, err)
+		return zero, route, errors.Join(ErrSetup, err)
 	}
 	p, paths, err := f.listener(ctx, setup, false)
 	if err != nil {
-		return zero, route, errors.Join(ErrV3Setup, err)
+		return zero, route, errors.Join(ErrSetup, err)
 	}
 	defer func() { _ = paths.close(context.WithoutCancel(ctx)) }()
 	// Ready commits the service pin. Register may still block or fail.
@@ -226,7 +226,7 @@ func (c V3Client) Invite(
 	return chat, route, p.failure(k.h, err)
 }
 
-func (r V3Route) Resume(
+func (r Route) Resume(
 	ctx context.Context, app *peer.V3Application,
 	previous peer.V3BrokerChat, deny bool,
 ) (peer.V3BrokerChat, error) {
@@ -234,33 +234,33 @@ func (r V3Route) Resume(
 		r.client.listen, r.client.dial)
 }
 
-func (c V3Client) dial(
+func (c Client) dial(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	f, err := c.fresh(setup)
 	if err != nil {
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	return f.connect(ctx, setup, bind, consume)
 }
 
 // One authenticated registration per candidate. An accepted KCP path
 // keeps the socket after the signaling reader and listener retire.
-func (c V3Client) listen(
+func (c Client) listen(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	return c.listenOnce(ctx, setup, bind, consume, true)
 }
 
-func (c V3Client) listenOnce(
+func (c Client) listenOnce(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume, resume bool,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	p, paths, err := f.listener(ctx, setup, true)
 	if err != nil {
@@ -268,7 +268,7 @@ func (c V3Client) listenOnce(
 		if resume && err == peer.ErrBrokerTransient {
 			return err
 		}
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	defer func() {
 		cleanup := paths.close(context.WithoutCancel(ctx))
@@ -286,16 +286,16 @@ func (c V3Client) listenOnce(
 	}
 	if err = p.await(ctx, h, false); err != nil {
 		//nolint:errorlint // Only a definitive registration refusal.
-		if resume && err == errV3Denied && ctx.Err() == nil {
+		if resume && err == errDenied && ctx.Err() == nil {
 			s, read := p.owner.status(h)
 			_, live := p.serviceID()
-			if read == nil && live == nil && retryRegisterV3(s) {
+			if read == nil && live == nil && retryRegister(s) {
 				return peer.ErrBrokerTransient
 			}
 		}
 		return p.failure(h, err)
 	}
-	a, err := p.launchPair(ctx, h, v3Listen)
+	a, err := p.launchPair(ctx, h, roleListen)
 	if err != nil {
 		return err
 	}

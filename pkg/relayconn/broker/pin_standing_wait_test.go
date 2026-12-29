@@ -19,16 +19,16 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func TestV3PinnedStandingEligibility(t *testing.T) {
+func TestPinnedStandingEligibility(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, ls, ds := registrationClockV3(t, nil)
-		l, d := newContactV3(ls, f.listen, f.dial), newContactV3(ds, f.dial, f.listen)
-		ctx := registrationCtxV3(t)
+		f, ls, ds := registrationClock(t, nil)
+		l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
+		ctx := registrationCtx(t)
 		dead, cancel := context.WithCancel(ctx)
 		cancel()
 		for _, tc := range []struct {
-			s      *newSideV3
+			s      *newSide
 			ctx    context.Context
 			owner  peer.V3BrokerPeers
 			verify peer.V3BrokerVerifier
@@ -36,9 +36,9 @@ func TestV3PinnedStandingEligibility(t *testing.T) {
 		}{
 			{l, t.Context(), l.local.peers, l.check.verify, peer.ErrState},
 			{l, dead, l.local.peers, l.check.verify, context.Canceled},
-			{l, ctx, l.local.peers, nil, errV3Association},
+			{l, ctx, l.local.peers, nil, errAssociation},
 			{l, ctx, d.local.peers, l.check.verify, peer.ErrAssociation},
-			{d, ctx, d.local.peers, d.check.verify, errV3Association},
+			{d, ctx, d.local.peers, d.check.verify, errAssociation},
 		} {
 			s, err := tc.s.startStanding(tc.ctx, tc.s.route, tc.owner, tc.verify)
 			a.Nil(s)
@@ -60,18 +60,18 @@ func TestV3PinnedStandingEligibility(t *testing.T) {
 	})
 }
 
-func TestV3PinnedStandingClaim(t *testing.T) {
+func TestPinnedStandingClaim(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, ls, d := registrationClockV3(t, nil)
-		l := newContactV3(ls, f.listen, f.dial)
-		ctx := registrationCtxV3(t)
+		f, ls, d := registrationClock(t, nil)
+		l := newContact(ls, f.listen, f.dial)
+		ctx := registrationCtx(t)
 		alias := l.routeFor(t, f.listen, f.dial)
 		busy := func() {
 			for _, q := range []peer.V3BrokerRoute{alias, l.route} {
 				n := l.sentCount()
 				s, err := l.startStanding(ctx, q, l.local.peers, l.check.verify)
-				a.ErrorIs(err, errV3Flight)
+				a.ErrorIs(err, errFlight)
 				a.Nil(s)
 				a.Equal(n, l.sentCount())
 			}
@@ -83,24 +83,24 @@ func TestV3PinnedStandingClaim(t *testing.T) {
 		synctest.Wait()
 		a.NoError(l.await(ctx, l.h, false))
 		busy()
-		a.True(statusV3(t, l.owner, l.h).available)
+		a.True(status(t, l.owner, l.h).available)
 		a.NoError(l.owner.cancel(l.h))
-		s := standingStartV3(t, ctx, l, l.check.verify)
+		s := standingStart(t, ctx, l, l.check.verify)
 		synctest.Wait()
 		busy()
 		for _, q := range []peer.V3BrokerRoute{alias, l.route} {
-			h, err := l.registerRoute(ctx, routeOrderV3(t, q))
-			a.ErrorIs(err, errV3Flight)
+			h, err := l.registerRoute(ctx, routeOrder(t, q))
+			a.ErrorIs(err, errFlight)
 			a.Nil(h)
 		}
-		a.EqualValues(2, standingCreatesV3(l.pinnedV3))
+		a.EqualValues(2, standingCreates(l.pinned))
 		a.Len(s.total, 1)
 		s.stop()
-		a.ErrorIs(endStandingV3(t, s), context.Canceled)
+		a.ErrorIs(endStanding(t, s), context.Canceled)
 		a.NoError(<-s.published.settled)
 		a.Empty(s.total)
 		// The original choice and independent selection remain usable.
-		h, err := l.registerRoute(ctx, routeOrderV3(t, alias))
+		h, err := l.registerRoute(ctx, routeOrder(t, alias))
 		a.NoError(err)
 		synctest.Wait()
 		a.EqualValues(3, h.create)
@@ -111,15 +111,15 @@ func TestV3PinnedStandingClaim(t *testing.T) {
 	})
 }
 
-func TestV3PinnedStandingDispatch(t *testing.T) {
+func TestPinnedStandingDispatch(t *testing.T) {
 	for _, what := range []string{"success", "timeout", "stop", "disable", "deadline", "service", "channel"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, ls, d := registrationClockV3(t, nil)
-				l := newContactV3(ls, f.listen, f.dial)
+				f, ls, d := registrationClock(t, nil)
+				l := newContact(ls, f.listen, f.dial)
 				choice := l.routeFor(t, f.listen, f.dial)
-				ctx := registrationCtxV3(t)
+				ctx := registrationCtx(t)
 				caller := ctx
 				if what == "deadline" {
 					var cancel context.CancelFunc
@@ -133,9 +133,9 @@ func TestV3PinnedStandingDispatch(t *testing.T) {
 					}
 					return 1
 				})
-				s := standingStartV3(t, caller, l, l.check.verify)
+				s := standingStart(t, caller, l, l.check.verify)
 				synctest.Wait()
-				h := standingLeaseV3(t, ctx, l, 1)
+				h := standingLease(t, ctx, l, 1)
 				e := l.driver.endpoint
 				a.NoError(e.acquire(t.Context(), true, time.Time{}))
 				held := true
@@ -155,12 +155,12 @@ func TestV3PinnedStandingDispatch(t *testing.T) {
 				a.Equal(1, launches())
 				a.Zero(kicks.Load())
 				a.Zero(f.l.service.counts().waiting)
-				a.EqualValues(1, standingCreatesV3(l.pinnedV3))
+				a.EqualValues(1, standingCreates(l.pinned))
 				a.Len(s.window, 1)
-				_, err := l.launchPair(ctx, h, v3Listen)
-				a.ErrorIs(err, errV3Association)
-				_, err = l.registerRoute(ctx, routeOrderV3(t, choice))
-				a.ErrorIs(err, errV3Flight)
+				_, err := l.launchPair(ctx, h, roleListen)
+				a.ErrorIs(err, errAssociation)
+				_, err = l.registerRoute(ctx, routeOrder(t, choice))
+				a.ErrorIs(err, errFlight)
 				switch what {
 				case "stop":
 					s.stop()
@@ -183,21 +183,21 @@ func TestV3PinnedStandingDispatch(t *testing.T) {
 				e.release()
 				synctest.Wait()
 				if what == "success" || what == "timeout" {
-					a.EqualValues(2, standingCreatesV3(l.pinnedV3))
+					a.EqualValues(2, standingCreates(l.pinned))
 					a.Equal(1, f.l.service.counts().waiting)
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
+					a.ErrorIs(endStanding(t, s), context.Canceled)
 					a.NoError(<-s.published.settled)
 				} else {
-					a.Error(endStandingV3(t, s))
-					a.EqualValues(1, standingCreatesV3(l.pinnedV3))
+					a.Error(endStanding(t, s))
+					a.EqualValues(1, standingCreates(l.pinned))
 				}
 				if what == "success" {
 					a.Equal(int32(1), kicks.Load())
 				} else {
 					a.Zero(kicks.Load())
 				}
-				v := standingResultV3(t, ctx, s)
+				v := standingResult(t, ctx, s)
 				a.False(v.transport)
 				a.Error(v.err)
 				a.Zero(v.chat)
@@ -213,15 +213,15 @@ func TestV3PinnedStandingDispatch(t *testing.T) {
 // Let the broker accept the second Register before the local write
 // returns. Neither an early lease nor the first match can establish
 // that the second request completed successfully for its caller.
-type standingWriteV3 struct {
+type standingWrite struct {
 	net.PacketConn
 	release chan error
 	count   int
 }
 
-func (pc *standingWriteV3) WriteTo(b []byte, to net.Addr) (int, error) {
+func (pc *standingWrite) WriteTo(b []byte, to net.Addr) (int, error) {
 	n, err := pc.PacketConn.WriteTo(b, to)
-	if err == nil && len(b) == v3RecordCost+59 && b[5] == v3Record {
+	if err == nil && len(b) == recordOverhead+59 && b[5] == kindRecord {
 		pc.count++
 		if pc.count == 2 {
 			if err = <-pc.release; err != nil {
@@ -232,28 +232,28 @@ func (pc *standingWriteV3) WriteTo(b []byte, to net.Addr) (int, error) {
 	return n, err
 }
 
-func TestV3PinnedStandingUnpublished(t *testing.T) {
+func TestPinnedStandingUnpublished(t *testing.T) {
 	for _, what := range []string{"write fault", "canceled"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, _, d := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
+				f, _, d := registrationClock(t, nil)
+				ctx := registrationCtx(t)
 				local := netip.MustParseAddrPort("192.0.2.96:7462")
-				pc := &standingWriteV3{PacketConn: socketV3(t, f.l.n, local), release: make(chan error, 1)}
+				pc := &standingWrite{PacketConn: testSocket(t, f.l.n, local), release: make(chan error, 1)}
 				defer close(pc.release)
-				goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
+				goal := pinTarget(t, serverAddr, engine.V3Listen)
 				goal.Automatic = true
-				driver := pinEndpointV3(t, pc, serverAddrV3, goal.Role)
-				p := pinOpenV3(t, driver, pinBeginV3(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
+				driver := pinEndpoint(t, pc, serverAddr, goal.Role)
+				p := pinOpen(t, driver, pinBegin(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
 				a.NoError(p.automate())
 				l := p.pairedContact(t, f.listen, f.dial)
-				s := standingStartV3(t, ctx, l, l.check.verify)
+				s := standingStart(t, ctx, l, l.check.verify)
 				synctest.Wait()
-				h := standingLeaseV3(t, ctx, l, 1)
+				h := standingLease(t, ctx, l, 1)
 				d.start(t, ctx)
 				synctest.Wait()
-				a.EqualValues(2, standingCreatesV3(p))
+				a.EqualValues(2, standingCreates(p))
 				a.Equal(1, f.l.service.counts().waiting)
 				a.Equal(2, pc.count)
 				var fault error
@@ -263,8 +263,8 @@ func TestV3PinnedStandingUnpublished(t *testing.T) {
 					fault = io.ErrClosedPipe
 				}
 				pc.release <- fault
-				err := endStandingV3(t, s)
-				a.ErrorIs(err, errV3Uncertain)
+				err := endStanding(t, s)
+				a.ErrorIs(err, errUncertain)
 				if fault != nil {
 					a.ErrorIs(err, fault)
 				} else {
@@ -273,17 +273,17 @@ func TestV3PinnedStandingUnpublished(t *testing.T) {
 				a.Equal(h.create, s.published.create)
 				a.True(s.published.settled == h.settled)
 				a.NoError(<-s.published.settled)
-				a.EqualValues(v3Matched, s.published.end.response)
+				a.EqualValues(opMatched, s.published.end.response)
 				s.stop()
-				v := standingResultV3(t, ctx, s)
+				v := standingResult(t, ctx, s)
 				a.Error(v.err)
 				a.False(v.transport)
 				_, err = s.next(ctx)
-				a.ErrorIs(err, errV3Uncertain)
+				a.ErrorIs(err, errUncertain)
 				time.Sleep(time.Second)
 				synctest.Wait()
 				a.Zero(f.l.service.counts().waiting)
-				a.EqualValues(2, standingCreatesV3(p))
+				a.EqualValues(2, standingCreates(p))
 				a.Empty(s.total)
 			})
 		})

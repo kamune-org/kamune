@@ -47,17 +47,17 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/relaywire -run '^$$' -fuzz '^FuzzRelayFrame$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Hellos$$' \
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzHellos$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Record$$' \
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzRecord$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Access$$' \
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzAccess$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Operation$$' \
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzOperation$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Record$$' \
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzRecord$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Packet$$' \
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzPacket$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 
 .PHONY: bench

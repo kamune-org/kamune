@@ -15,18 +15,18 @@ import (
 
 // The peer keeps the search. This connector owns only the local
 // broker policy and a source of fresh, unconnected UDP sockets.
-type pinFreshDialV3 struct {
-	v3Redacted
+type pinFreshDial struct {
+	redacted
 	socket func(context.Context) (net.PacketConn, error)
-	policy v3AddressPolicy
+	policy addressPolicy
 }
 
-func (f pinFreshDialV3) connect(
+func (f pinFreshDial) connect(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	if f.socket == nil || f.policy.broadcasts == nil || bind == nil || consume == nil {
-		return errV3Association
+		return errAssociation
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -36,19 +36,19 @@ func (f pinFreshDialV3) connect(
 		return err
 	}
 	if pc == nil {
-		return errV3Source
+		return errSource
 	}
-	e, err := openEndpointV3(pc, f.policy.broker, pauseV3)
+	e, err := openEndpoint(pc, f.policy.broker, pause)
 	if err != nil {
 		return errors.Join(err, pc.Close())
 	}
 	f.policy.broadcasts = maps.Clone(f.policy.broadcasts)
-	driver := &pinDriverV3{
+	driver := &pinDriver{
 		endpoint: e, role: engine.V3Dial, policy: f.policy, trial: true,
 	}
 	p, question, err := driver.connect(ctx, setup)
 	if err == nil {
-		d := pinReconnectDialV3{p: p}
+		d := pinReconnectDial{p: p}
 		err = d.exchange(ctx, bind, consume)
 		p.close()
 	} else {
@@ -69,7 +69,7 @@ func (f pinFreshDialV3) connect(
 // cleanup. A shorter channel or caller deadline is independently final.
 //
 //nolint:errorlint // Only exact timer wakes can represent silence.
-func (p *pinFlightV3) dialSilence(
+func (p *pinFlight) dialSilence(
 	ctx, ticket context.Context, next time.Time, cause error,
 ) error {
 	end, ok := ticket.Deadline()
@@ -98,7 +98,9 @@ func (p *pinFlightV3) dialSilence(
 }
 
 // Never call the peer while holding the broker channel lock.
-func (p *pinnedV3) dialOrder(bind peer.V3BrokerBind) (peer.V3BrokerRouteOrder, error) {
+func (p *pinned) dialOrder(
+	bind peer.V3BrokerBind,
+) (peer.V3BrokerRouteOrder, error) {
 	o := p.owner
 	o.c.mu.Lock()
 	a, err := p.authorityLocked()
@@ -115,7 +117,7 @@ func (p *pinnedV3) dialOrder(bind peer.V3BrokerBind) (peer.V3BrokerRouteOrder, e
 // Signal teardown finishes before the peer verifier or any retry.
 //
 //nolint:errorlint // Wrapped, mixed and uncertain causes must stop.
-func (d *pinReconnectDialV3) exchange(
+func (d *pinReconnectDial) exchange(
 	ctx context.Context, bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	p := d.p
@@ -129,12 +131,12 @@ func (d *pinReconnectDialV3) exchange(
 	path, open, err := d.register(ctx, order)
 	if err == nil {
 		err = consume(path, open)
-	} else if err == errV3Denied && d.h != nil {
+	} else if err == errDenied && d.h != nil {
 		// Inspect the authenticated terminal operation before teardown
 		// closes the channel. Never reuse this socket or registration.
 		state, read := p.owner.status(d.h)
 		_, live := p.serviceID()
-		if read == nil && live == nil && ctx.Err() == nil && retryRegisterV3(state) {
+		if read == nil && live == nil && ctx.Err() == nil && retryRegister(state) {
 			err = peer.ErrBrokerTransient
 		}
 	}
@@ -143,8 +145,8 @@ func (d *pinReconnectDialV3) exchange(
 	}
 	if d.h != nil {
 		state, read := p.owner.status(d.h)
-		if read != nil || !knownDialResultV3(state.end) {
-			err = errors.Join(errV3Uncertain, err, read, state.end.cause)
+		if read != nil || !knownDialResult(state.end) {
+			err = errors.Join(errUncertain, err, read, state.end.cause)
 		}
 	}
 	return err
@@ -154,30 +156,32 @@ func (d *pinReconnectDialV3) exchange(
 // final report. Inspect it without consuming the observer's settlement.
 //
 //nolint:errorlint // A mixed refusal is not a definitive outcome.
-func knownDialResultV3(t v3Terminal) bool {
+func knownDialResult(t terminalResult) bool {
 	if !t.complete {
 		return false
 	}
 	switch t.response {
-	case v3Matched:
-		return t.request == v3Register && t.cause == nil
-	case v3Withdrawn:
-		return t.request == v3Withdraw && t.cause == nil
-	case v3Refused:
-		return t.request == v3Register && t.reason >= v3Invalid && t.reason <= v3Quota && t.cause == errV3Denied
+	case opMatched:
+		return t.request == opRegister && t.cause == nil
+	case opWithdrawn:
+		return t.request == opWithdraw && t.cause == nil
+	case opRefused:
+		return t.request == opRegister && t.reason >= invalid &&
+			t.reason <= rateQuota && t.cause == errDenied
 	}
 	return false
 }
 
-func retryRegisterV3(state v3HandleState) bool {
+func retryRegister(state handleState) bool {
 	t := state.end
 	if state.available || state.expired || state.canceled || !t.complete ||
-		t.request != v3Register || t.response != v3Refused ||
-		t.cause != errV3Denied { //nolint:errorlint // A joined failure is never definitive.
+		t.request != opRegister || t.response != opRefused ||
+		//nolint:errorlint // A joined failure is never definitive.
+		t.cause != errDenied {
 		return false
 	}
 	switch t.reason {
-	case v3Busy, v3Unavailable, v3Capacity, v3Quota:
+	case busy, unavailable, capacity, rateQuota:
 		return true
 	}
 	return false

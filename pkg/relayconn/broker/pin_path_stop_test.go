@@ -17,7 +17,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func (l invitingV3) paths(t testing.TB) *pinPathsV3 {
+func (l inviting) paths(t testing.TB) *pinPaths {
 	t.Helper()
 	paths, err := l.listenPaths()
 	require.New(t).NoError(err)
@@ -25,12 +25,12 @@ func (l invitingV3) paths(t testing.TB) *pinPathsV3 {
 	return paths
 }
 
-func TestV3PinnedPathStop(t *testing.T) {
+func TestPinnedPathStop(t *testing.T) {
 	for _, what := range []string{"withdrawn", "lost replies", "lost withdrawals", "contended", "canceled"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l := runningListenerV3(t)
+				l := runningListener(t)
 				paths := l.paths(t)
 				a.Same(paths, l.paths(t))
 				h1, _ := l.offer(t, 10*time.Minute)
@@ -41,7 +41,7 @@ func TestV3PinnedPathStop(t *testing.T) {
 				switch what {
 				case "lost replies", "lost withdrawals":
 					l.n.SetFilter(func(from, to netip.AddrPort, b []byte) int {
-						if what == "lost replies" && to == clientAddrV3 || what == "lost withdrawals" && from == clientAddrV3 {
+						if what == "lost replies" && to == clientAddr || what == "lost withdrawals" && from == clientAddr {
 							return 0
 						}
 						return 1
@@ -58,7 +58,7 @@ func TestV3PinnedPathStop(t *testing.T) {
 				if what == "withdrawn" {
 					a.NoError(err)
 				} else {
-					a.ErrorIs(err, errV3Uncertain)
+					a.ErrorIs(err, errUncertain)
 					if what == "canceled" {
 						a.ErrorIs(err, context.Canceled)
 					} else {
@@ -66,18 +66,18 @@ func TestV3PinnedPathStop(t *testing.T) {
 					}
 				}
 				a.Equal(err, paths.close(t.Context()))
-				for _, h := range []*v3Handle{h1, h2} {
+				for _, h := range []*registrationHandle{h1, h2} {
 					<-h.done
-					state := statusV3(t, l.owner, h)
+					state := status(t, l.owner, h)
 					a.True(state.canceled)
 					a.False(state.available)
 					a.True(state.end.complete)
 					a.Zero(state.lease)
 					if what == "withdrawn" {
 						a.NoError(<-h.settled)
-						a.Equal(v3Withdrawn, state.end.response)
+						a.Equal(opWithdrawn, state.end.response)
 					} else if what != "canceled" {
-						a.ErrorIs(<-h.settled, errV3Uncertain)
+						a.ErrorIs(<-h.settled, errUncertain)
 					}
 				}
 				if what == "withdrawn" || what == "lost replies" {
@@ -93,22 +93,22 @@ func TestV3PinnedPathStop(t *testing.T) {
 				_, err = paths.listener.Accept()
 				a.ErrorIs(err, udppath.ErrListenerClosed)
 				_, err = l.invite(t.Context(), uint64(time.Now().Unix()+60))
-				a.ErrorIs(err, errV3Closed)
+				a.ErrorIs(err, errClosed)
 			})
 		})
 	}
 }
 
-func TestV3PinnedPathStopSetup(t *testing.T) {
+func TestPinnedPathStopSetup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := runningListenerV3(t)
+		l := runningListener(t)
 		paths := l.paths(t)
 		d := l.driver
 		l.close()
-		goal := pinTargetV3(t, serverAddrV3, d.role)
+		goal := pinTarget(t, serverAddr, d.role)
 		goal.Automatic = true
-		setup := pinBeginV3(t, l.local.Brokers, goal, attest.PublicIdentity{})
+		setup := pinBegin(t, l.local.Brokers, goal, attest.PublicIdentity{})
 		defer setup.Cancel()
 		l.n.SetFilter(func(_, _ netip.AddrPort, _ []byte) int { return 0 })
 		result := make(chan error, 1)
@@ -124,19 +124,19 @@ func TestV3PinnedPathStopSetup(t *testing.T) {
 		a.Nil(d.starting)
 		a.Nil(d.active)
 		_, _, err := d.connect(t.Context(), setup)
-		a.ErrorIs(err, errV3Flight)
+		a.ErrorIs(err, errFlight)
 	})
 }
 
-func TestV3PinnedPathStopPublication(t *testing.T) {
+func TestPinnedPathStopPublication(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		n := udptest.New()
-		s := serveV3(t, socketV3(t, n, serverAddrV3))
+		s := serve(t, testSocket(t, n, serverAddr))
 		release := make(chan error, 1)
 		defer close(release)
-		pc := &earlyReplyV3{socketV3(t, n, clientAddrV3), release}
-		p := pinClientV3(t, pc, s.local, engine.V3Listen)
+		pc := &earlyReply{testSocket(t, n, clientAddr), release}
+		p := pinClient(t, pc, s.local, engine.V3Listen)
 		a.NoError(p.automate())
 		paths, err := p.listenPaths()
 		a.NoError(err)
@@ -152,27 +152,27 @@ func TestV3PinnedPathStopPublication(t *testing.T) {
 		synctest.Wait()
 		a.Empty(closed)
 		_, err = p.invite(t.Context(), uint64(time.Now().Unix()+60))
-		a.ErrorIs(err, errV3Closed)
+		a.ErrorIs(err, errClosed)
 		release <- nil
-		a.ErrorIs(<-sent, errV3Uncertain)
-		a.ErrorIs(<-closed, errV3Uncertain)
+		a.ErrorIs(<-sent, errUncertain)
+		a.ErrorIs(<-closed, errUncertain)
 		a.Empty(p.owner.live)
 		a.Nil(p.owner.c.keys)
 		<-p.driver.endpoint.done
 	})
 }
 
-func TestV3PinnedSetupCancellationSources(t *testing.T) {
+func TestPinnedSetupCancellationSources(t *testing.T) {
 	for _, how := range []string{"ticket", "caller deadline"} {
 		t.Run(how, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l := runningListenerV3(t)
+				l := runningListener(t)
 				l.close()
 				d := l.driver
-				goal := pinTargetV3(t, serverAddrV3, d.role)
+				goal := pinTarget(t, serverAddr, d.role)
 				goal.Automatic = true
-				setup := pinBeginV3(t, l.local.Brokers, goal, attest.PublicIdentity{})
+				setup := pinBegin(t, l.local.Brokers, goal, attest.PublicIdentity{})
 				defer setup.Cancel()
 				l.n.SetFilter(func(_, _ netip.AddrPort, _ []byte) int { return 0 })
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
@@ -196,7 +196,7 @@ func TestV3PinnedSetupCancellationSources(t *testing.T) {
 				a.Nil(d.starting)
 				a.Nil(d.active)
 				l.n.SetFilter(nil)
-				pinOpenV3(t, d, pinBeginV3(t, l.local.Brokers, goal, attest.PublicIdentity{}))
+				pinOpen(t, d, pinBegin(t, l.local.Brokers, goal, attest.PublicIdentity{}))
 			})
 		})
 	}

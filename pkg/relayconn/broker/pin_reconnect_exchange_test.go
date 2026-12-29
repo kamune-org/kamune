@@ -15,17 +15,17 @@ import (
 
 // Interrupt the two original UDP endpoints. No administrative chat
 // interruption, forged loss reason or changes to the session store.
-func loseChatV3(t testing.TB, ctx context.Context, c *pairingChatV3) {
+func loseChat(t testing.TB, ctx context.Context, c *pairingChat) {
 	t.Helper()
 	a := require.New(t)
 	a.NoError(c.redeemer.p.driver.endpoint.Close())
 	a.NoError(c.issuer.p.driver.endpoint.Close())
-	for _, s := range []*pairingSideV3{c.lo, c.hi} {
-		observeDropV3(t, ctx, s)
+	for _, s := range []*pairingSide{c.lo, c.hi} {
+		observeDrop(t, ctx, s)
 	}
 }
 
-func observeDropV3(t testing.TB, ctx context.Context, s *pairingSideV3) {
+func observeDrop(t testing.TB, ctx context.Context, s *pairingSide) {
 	t.Helper()
 	a := require.New(t)
 	done := make(chan error, 1)
@@ -44,15 +44,15 @@ func observeDropV3(t testing.TB, ctx context.Context, s *pairingSideV3) {
 	}
 }
 
-func (d *newSideV3) startReconnect(ctx context.Context, previous peer.V3BrokerChat) <-chan pinReconnectV3 {
-	done := make(chan pinReconnectV3, 1)
+func (d *newSide) startReconnect(ctx context.Context, previous peer.V3BrokerChat) <-chan pinReconnect {
+	done := make(chan pinReconnect, 1)
 	go func() {
 		done <- d.reconnectDial(ctx, d.route, d.local.peers, previous, false, d.check.verify)
 	}()
 	return done
 }
 
-func reconnectResultV3(t testing.TB, ctx context.Context, done <-chan pinReconnectV3) pinReconnectV3 {
+func reconnectResult(t testing.TB, ctx context.Context, done <-chan pinReconnect) pinReconnect {
 	t.Helper()
 	select {
 	case v := <-done:
@@ -60,36 +60,36 @@ func reconnectResultV3(t testing.TB, ctx context.Context, done <-chan pinReconne
 		return v
 	case <-ctx.Done():
 		t.Fatal("broker rediscovery did not return")
-		return pinReconnectV3{}
+		return pinReconnect{}
 	}
 }
 
-func TestV3PinnedReconnectExchange(t *testing.T) {
+func TestPinnedReconnectExchange(t *testing.T) {
 	for _, what := range []string{"original direction", "reverse"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			f, prior := pairedFixtureV3(t, what != "reverse", false)
+			f, prior := pairedFixture(t, what != "reverse", false)
 			l, d := f.newContacts(t, what == "reverse")
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
-			s := standingStartV3(t, ctx, l, l.check.verify)
-			standingLeaseV3(t, ctx, l, 1)
+			s := standingStart(t, ctx, l, l.check.verify)
+			standingLease(t, ctx, l, 1)
 			_, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 			a.ErrorIs(err, peerstate.ErrBusy)
 			x := d.reconnectDial(ctx, d.route, d.local.peers, prior.hi.V3BrokerChat, false, d.check.verify)
 			a.ErrorIs(x.err, peerstate.ErrBusy)
 			a.Nil(x.handle)
-			a.Zero(standingCreatesV3(d.pinnedV3))
-			newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
-			loseChatV3(t, ctx, prior)
+			a.Zero(standingCreates(d.pinned))
+			newTraffic(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+			loseChat(t, ctx, prior)
 			before := d.local.state(t)
 			a.Len(before.Sessions, 1)
 			wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 			a.NoError(err)
 			client := d.startReconnect(ctx, prior.hi.V3BrokerChat)
-			x = reconnectResultV3(t, ctx, client)
+			x = reconnectResult(t, ctx, client)
 			a.NoError(x.err)
-			y := standingResultV3(t, ctx, s)
+			y := standingResult(t, ctx, s)
 			a.NoError(y.err)
 			a.True(y.transport)
 			a.Equal(peer.V3BrokerRetry{Attached: true}, x.retry)
@@ -99,9 +99,9 @@ func TestV3PinnedReconnectExchange(t *testing.T) {
 			a.True(ok)
 			d.h = x.handle
 			d.drained(t)
-			a.EqualValues(1, standingCreatesV3(d.pinnedV3))
-			standingLeaseV3(t, ctx, l, 2)
-			for _, side := range []*newSideV3{l, d} {
+			a.EqualValues(1, standingCreates(d.pinned))
+			standingLease(t, ctx, l, 2)
+			for _, side := range []*newSide{l, d} {
 				a.Equal(int32(1), side.check.calls.Load())
 				state := side.local.state(t)
 				a.Len(state.Sessions, 1)
@@ -116,10 +116,10 @@ func TestV3PinnedReconnectExchange(t *testing.T) {
 				}
 			}
 			s.stop()
-			a.ErrorIs(endStandingV3(t, s), context.Canceled)
+			a.ErrorIs(endStanding(t, s), context.Canceled)
 			l.close()
 			d.close()
-			newTrafficV3(t, ctx, x.chat, y.chat)
+			newTraffic(t, ctx, x.chat, y.chat)
 			a.Empty(s.total)
 		})
 	}
@@ -128,26 +128,26 @@ func TestV3PinnedReconnectExchange(t *testing.T) {
 // Measure both roles from the original interruption claims through
 // attachment and refreshed registration. Exclude pairing, channel setup
 // and the original standing lease.
-func BenchmarkV3PinnedReconnect(b *testing.B) {
-	t := &newSampleV3{B: b}
+func BenchmarkPinnedReconnect(b *testing.B) {
+	t := &newSample{B: b}
 	b.Cleanup(t.finish)
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
 		a := require.New(b)
-		f, prior := pairedFixtureV3(t, false, false)
+		f, prior := pairedFixture(t, false, false)
 		l, d := f.newContacts(t, true)
-		ctx := timedPairCtxV3(t)
-		s := standingStartV3(t, ctx, l, l.check.verify)
-		standingLeaseV3(t, ctx, l, 1)
-		loseChatV3(t, ctx, prior)
+		ctx := timedPairCtx(t)
+		s := standingStart(t, ctx, l, l.check.verify)
+		standingLease(t, ctx, l, 1)
+		loseChat(t, ctx, prior)
 		b.StartTimer()
 		wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 		a.NoError(err)
-		x := reconnectResultV3(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
-		y := standingResultV3(t, ctx, s)
+		x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
+		y := standingResult(t, ctx, s)
 		ok, err := wait.Attached(ctx)
-		standingLeaseV3(t, ctx, l, 2)
+		standingLease(t, ctx, l, 2)
 		b.StopTimer()
 		a.NoError(err)
 		a.NoError(x.err)
@@ -159,32 +159,32 @@ func BenchmarkV3PinnedReconnect(b *testing.B) {
 	}
 }
 
-func TestV3PinnedReconnectRefusal(t *testing.T) {
+func TestPinnedReconnectRefusal(t *testing.T) {
 	for _, what := range []string{"busy", "stop"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			f, prior := pairedFixtureV3(t, true, false)
+			f, prior := pairedFixture(t, true, false)
 			l, d := f.newContacts(t, false)
-			ctx := timedPairCtxV3(t)
+			ctx := timedPairCtx(t)
 			var verified time.Time
 			l.check.prompt = func(ctx context.Context) error {
 				verified = time.Now()
 				return ctx.Err()
 			}
-			s := standingStartV3(t, ctx, l, l.check.verify)
-			standingLeaseV3(t, ctx, l, 1)
+			s := standingStart(t, ctx, l, l.check.verify)
+			standingLease(t, ctx, l, 1)
 			// Only one peer may have observed a loss so far. The
 			// listener in the second case knows its loss but has no
 			// selected prior-ID wait. Neither may silently attach.
 			if what == "busy" {
 				a.NoError(prior.redeemer.p.driver.endpoint.Close())
-				observeDropV3(t, ctx, prior.hi)
+				observeDrop(t, ctx, prior.hi)
 			} else {
-				loseChatV3(t, ctx, prior)
+				loseChat(t, ctx, prior)
 			}
-			x := reconnectResultV3(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
+			x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
 			reported := time.Now()
-			y := standingResultV3(t, ctx, s)
+			y := standingResult(t, ctx, s)
 			a.True(y.transport)
 			if what == "busy" {
 				a.ErrorIs(x.err, peerstate.ErrBusy)
@@ -206,7 +206,7 @@ func TestV3PinnedReconnectRefusal(t *testing.T) {
 			a.False(x.retry.Attached || x.retry.Transient)
 			a.Zero(x.chat)
 			a.Zero(y.chat)
-			for _, side := range []*newSideV3{l, d} {
+			for _, side := range []*newSide{l, d} {
 				a.Equal(int32(1), side.check.calls.Load())
 				state := side.local.state(t)
 				a.Len(state.Sessions, 1)
@@ -220,9 +220,9 @@ func TestV3PinnedReconnectRefusal(t *testing.T) {
 					a.Zero(state.Peers[entry.Remote].Markers)
 				}
 			}
-			a.EqualValues(1, standingCreatesV3(d.pinnedV3))
-			standingLeaseV3(t, ctx, l, 2)
-			a.EqualValues(2, standingCreatesV3(l.pinnedV3))
+			a.EqualValues(1, standingCreates(d.pinned))
+			standingLease(t, ctx, l, 2)
+			a.EqualValues(2, standingCreates(l.pinned))
 			d.h = x.handle
 			d.drained(t)
 		})

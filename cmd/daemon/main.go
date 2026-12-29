@@ -24,7 +24,7 @@ func main() {
 }
 
 func serve() error {
-	relay, err := relayconn.LocalV3Relay()
+	relay, err := relayconn.LocalRelay()
 	if err != nil {
 		return errors.New("check KAMUNE_V3_RELAY_ACCESS (public or private)")
 	}

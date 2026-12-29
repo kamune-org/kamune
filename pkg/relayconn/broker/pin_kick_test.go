@@ -20,39 +20,39 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
 
-type pinKickSocketV3 struct{ *blockedV3 }
+type pinKickSocket struct{ *blocked }
 
-func (s pinKickSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
+func (s pinKickSocket) WriteTo(raw []byte, to net.Addr) (int, error) {
 	if len(raw) == 1 && raw[0] == 0 {
-		return s.blockedV3.WriteTo(raw, to)
+		return s.blocked.WriteTo(raw, to)
 	}
 	return s.PacketConn.WriteTo(raw, to)
 }
 
-func pinKickListenerV3(t testing.TB) (invitingV3, *blockedV3) {
+func pinKickListener(t testing.TB) (inviting, *blocked) {
 	t.Helper()
 	a := require.New(t)
 	n := udptest.New()
-	s := serveV3(t, socketV3(t, n, serverAddrV3))
-	pc := &blockedV3{PacketConn: socketV3(t, n, clientAddrV3), allow: make(chan struct{}, 1), closed: make(chan struct{}), wake: make(chan struct{})}
+	s := serve(t, testSocket(t, n, serverAddr))
+	pc := &blocked{PacketConn: testSocket(t, n, clientAddr), allow: make(chan struct{}, 1), closed: make(chan struct{}), wake: make(chan struct{})}
 	owner, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
-	goal := pinTargetV3(t, s.local, engine.V3Listen)
-	d := pinEndpointV3(t, pinKickSocketV3{pc}, s.local, goal.Role)
-	p := pinOpenV3(t, d, pinBeginV3(t, owner.Brokers, goal, s.signer.Identity()))
+	goal := pinTarget(t, s.local, engine.V3Listen)
+	d := pinEndpoint(t, pinKickSocket{pc}, s.local, goal.Role)
+	p := pinOpen(t, d, pinBegin(t, owner.Brokers, goal, s.signer.Identity()))
 	a.NoError(p.automate())
-	return invitingV3{pinnedV3: p, local: owner, service: s, n: n}, pc
+	return inviting{pinned: p, local: owner, service: s, n: n}, pc
 }
 
-func TestV3PinnedPathBlockedKick(t *testing.T) {
+func TestPinnedPathBlockedKick(t *testing.T) {
 	for _, what := range []string{"short", "timeout", "cancel", "grant", "shutdown", "punch cutoff"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l, pc := pinKickListenerV3(t)
+				l, pc := pinKickListener(t)
 				paths := l.paths(t)
-				q := l.matchInvitation(t, t.Context(), otherAddrV3)
+				q := l.matchInvitation(t, t.Context(), otherAddr)
 				synctest.Wait()
 				if what == "punch cutoff" {
 					time.Sleep(9900 * time.Millisecond)
@@ -124,10 +124,10 @@ func TestV3PinnedPathBlockedKick(t *testing.T) {
 // Lose a valid acknowledgment, let the service notify again and
 // observe only a replacement ACK. The caller has kept this same
 // attempt alive after the invitation's effective expiry.
-func TestV3PinnedPathDuplicate(t *testing.T) {
+func TestPinnedPathDuplicate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := runningListenerV3(t)
+		l := runningListener(t)
 		paths := l.paths(t)
 		h, text := l.offer(t, time.Second)
 		var acks, kicks atomic.Int32
@@ -135,7 +135,7 @@ func TestV3PinnedPathDuplicate(t *testing.T) {
 			if len(b) == 1 && b[0] == 0 {
 				kicks.Add(1)
 			}
-			if from == clientAddrV3 && to == serverAddrV3 && len(b) == v3RecordCost+57 && b[5] == v3Record && acks.Add(1) == 1 {
+			if from == clientAddr && to == serverAddr && len(b) == recordOverhead+57 && b[5] == kindRecord && acks.Add(1) == 1 {
 				return 0
 			}
 			return 1
@@ -147,11 +147,11 @@ func TestV3PinnedPathDuplicate(t *testing.T) {
 		synctest.Wait()
 		a.EqualValues(2, acks.Load())
 		a.Zero(l.service.counts().retries)
-		slot, err := paths.admit(t.Context(), l.pinnedV3, h)
+		slot, err := paths.admit(t.Context(), l.pinned, h)
 		a.NoError(err)
 		defer slot.Retire()
-		_, err = paths.admit(t.Context(), l.pinnedV3, h)
-		a.ErrorIs(err, errV3Association)
+		_, err = paths.admit(t.Context(), l.pinned, h)
+		a.ErrorIs(err, errAssociation)
 		a.EqualValues(1, kicks.Load())
 		// Only the original acceptance sets the punch deadline.
 		time.Sleep(8900 * time.Millisecond)

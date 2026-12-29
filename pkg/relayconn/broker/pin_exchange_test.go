@@ -16,15 +16,15 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type pinMatchSetV3 struct {
-	v3Redacted
-	l, d   *pinnedV3
-	lh, dh *v3Handle
+type pinMatchSet struct {
+	redacted
+	l, d   *pinned
+	lh, dh *registrationHandle
 	remote engine.V3Owner
 	addr   netip.AddrPort
 }
 
-func (l invitingV3) matchInvitation(t testing.TB, ctx context.Context, addr netip.AddrPort) pinMatchSetV3 {
+func (l inviting) matchInvitation(t testing.TB, ctx context.Context, addr netip.AddrPort) pinMatchSet {
 	t.Helper()
 	a := require.New(t)
 	h, err := l.invite(ctx, uint64(time.Now().Unix()+600))
@@ -35,19 +35,19 @@ func (l invitingV3) matchInvitation(t testing.TB, ctx context.Context, addr neti
 	remote, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(remote.Close()) })
-	goal := pinTargetV3(t, l.service.local, engine.V3Dial)
-	driver := pinEndpointV3(t, socketV3(t, l.n, addr), l.service.local, goal.Role)
+	goal := pinTarget(t, l.service.local, engine.V3Dial)
+	driver := pinEndpoint(t, testSocket(t, l.n, addr), l.service.local, goal.Role)
 	d, dh, err := driver.redeemOn(ctx, remote.Brokers, goal, l.service.signer.Identity(), l.local.Key.Identity(), text, true)
 	a.NoError(err)
 	t.Cleanup(d.close)
 	a.NoError(d.await(ctx, dh, false))
 	a.NoError(l.await(ctx, h, false))
-	return pinMatchSetV3{l: l.pinnedV3, d: d, lh: h, dh: dh, remote: remote, addr: addr}
+	return pinMatchSet{l: l.pinned, d: d, lh: h, dh: dh, remote: remote, addr: addr}
 }
 
 // Observe the authenticated association before transferring it.
 // The assertion compares the actual KCP handoff to the decoded reply.
-func pinWantedV3(t testing.TB, p *pinnedV3, h *v3Handle, role peer.V3BrokerRole, expected attest.PublicIdentity) peer.V3BrokerMatch {
+func pinWanted(t testing.TB, p *pinned, h *registrationHandle, role peer.V3BrokerRole, expected attest.PublicIdentity) peer.V3BrokerMatch {
 	t.Helper()
 	a := require.New(t)
 	o := p.owner
@@ -55,7 +55,7 @@ func pinWantedV3(t testing.TB, p *pinnedV3, h *v3Handle, role peer.V3BrokerRole,
 	v, ok := o.results.waiting[h]
 	o.c.mu.Unlock()
 	a.True(ok)
-	a.EqualValues(v3Once, v.use)
+	a.EqualValues(useOnce, v.use)
 	m := v.response
 	want := peer.V3BrokerMatch{
 		Create: h.create, Channel: p.channel.Channel, Role: role,
@@ -69,12 +69,12 @@ func pinWantedV3(t testing.TB, p *pinnedV3, h *v3Handle, role peer.V3BrokerRole,
 	return want
 }
 
-type pinStreamsV3 struct {
-	v3Redacted
+type pinStreams struct {
+	redacted
 	left, right peer.V3BrokerStream
 }
 
-func (s pinStreamsV3) exchange(t testing.TB, ctx context.Context) {
+func (s pinStreams) exchange(t testing.TB, ctx context.Context) {
 	t.Helper()
 	a := require.New(t)
 	end, ok := ctx.Deadline()
@@ -85,11 +85,11 @@ func (s pinStreamsV3) exchange(t testing.TB, ctx context.Context) {
 	a.NoError(s.right.Probe(false, end))
 }
 
-func (q pinMatchSetV3) open(t testing.TB, ctx context.Context, paths *pinPathsV3, identity attest.PublicIdentity) pinStreamsV3 {
+func (q pinMatchSet) open(t testing.TB, ctx context.Context, paths *pinPaths, identity attest.PublicIdentity) pinStreams {
 	t.Helper()
 	a := require.New(t)
-	wantL := pinWantedV3(t, q.l, q.lh, peer.V3BrokerListen, attest.PublicIdentity{})
-	wantD := pinWantedV3(t, q.d, q.dh, peer.V3BrokerDial, identity)
+	wantL := pinWanted(t, q.l, q.lh, peer.V3BrokerListen, attest.PublicIdentity{})
+	wantD := pinWanted(t, q.d, q.dh, peer.V3BrokerDial, identity)
 	a.True(wantL.Match == wantD.Match && wantL.Instance == wantD.Instance)
 	a.True(wantL.Channel != wantD.Channel && wantL.Reference != wantD.Reference)
 	slot, err := paths.admit(ctx, q.l, q.lh)
@@ -112,54 +112,54 @@ func (q pinMatchSetV3) open(t testing.TB, ctx context.Context, paths *pinPathsV3
 	a.True(left.Captured(wantL, q.addr))
 	a.True(right.Captured(wantD, q.l.channel.Observed))
 	slot.Retire()
-	return pinStreamsV3{left: left, right: right}
+	return pinStreams{left: left, right: right}
 }
 
-func TestV3PinnedPathExchange(t *testing.T) {
+func TestPinnedPathExchange(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	l := runningListenerV3(t)
+	l := runningListener(t)
 	paths := l.paths(t)
 	var kicks, wrong atomic.Int32
 	l.n.SetFilter(func(from, to netip.AddrPort, raw []byte) int {
 		if len(raw) != 0 && raw[0] == 0 {
-			if from != clientAddrV3 || to != otherAddrV3 || len(raw) != 1 {
+			if from != clientAddr || to != otherAddr || len(raw) != 1 {
 				wrong.Add(1)
 			}
 			kicks.Add(1)
 		}
 		return 1
 	})
-	q := l.matchInvitation(t, ctx, otherAddrV3)
+	q := l.matchInvitation(t, ctx, otherAddr)
 	_, err := q.d.listenPaths()
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = paths.admit(ctx, q.d, q.dh)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	copyOf := *q.lh
-	for _, bad := range []*v3Handle{nil, q.dh, &copyOf} {
+	for _, bad := range []*registrationHandle{nil, q.dh, &copyOf} {
 		_, err = paths.admit(ctx, q.l, bad)
-		a.ErrorIs(err, errV3Association)
+		a.ErrorIs(err, errAssociation)
 	}
 	_, err = q.d.dialPath(ctx, q.lh)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = q.l.dialPath(ctx, q.lh)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	a.Zero(kicks.Load())
 	pair := q.open(t, ctx, paths, l.local.Key.Identity())
 	pair.exchange(t, ctx)
 	_, err = paths.admit(ctx, q.l, q.lh)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = q.d.dialPath(ctx, q.dh)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	a.EqualValues(1, kicks.Load())
 	a.Zero(wrong.Load())
 	q.d.close()
 	l.close()
 	pair.exchange(t, ctx)
-	goal := pinTargetV3(t, serverAddrV3, l.driver.role)
+	goal := pinTarget(t, serverAddr, l.driver.role)
 	goal.Automatic = true
-	next := pinOpenV3(t, l.driver, pinBeginV3(t, l.local.Brokers, goal, attest.PublicIdentity{}))
+	next := pinOpen(t, l.driver, pinBegin(t, l.local.Brokers, goal, attest.PublicIdentity{}))
 	a.NoError(next.automate())
 	same, err := next.listenPaths()
 	a.NoError(err)
@@ -185,11 +185,11 @@ func TestV3PinnedPathExchange(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPathIndependentSockets(t *testing.T) {
+func TestPinnedPathIndependentSockets(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	l := runningListenerV3(t)
+	l := runningListener(t)
 	paths := l.paths(t)
 	var kicks atomic.Int32
 	l.n.SetFilter(func(_, _ netip.AddrPort, b []byte) int {
@@ -198,8 +198,8 @@ func TestV3PinnedPathIndependentSockets(t *testing.T) {
 		}
 		return 1
 	})
-	first := l.matchInvitation(t, ctx, otherAddrV3)
-	second := l.matchInvitation(t, ctx, netip.AddrPortFrom(otherAddrV3.Addr(), 2003))
+	first := l.matchInvitation(t, ctx, otherAddr)
+	second := l.matchInvitation(t, ctx, netip.AddrPortFrom(otherAddr.Addr(), 2003))
 	a.True(first.d.channel.Socket != second.d.channel.Socket &&
 		l.channel.Socket != first.d.channel.Socket && l.channel.Socket != second.d.channel.Socket)
 	both := first.open(t, ctx, paths, l.local.Key.Identity())
@@ -233,15 +233,15 @@ func TestV3PinnedPathIndependentSockets(t *testing.T) {
 // Recheck a captured result on an active protected channel. Include
 // the optional full expectation and digest comparison on the dialer.
 // Connection, issuance, redemption and socket work are outside the loop.
-func BenchmarkV3PinnedPathCheck(b *testing.B) {
+func BenchmarkPinnedPathCheck(b *testing.B) {
 	for _, what := range []string{"listener", "dialer"} {
 		b.Run(what, func(b *testing.B) {
 			a := require.New(b)
-			l := runningListenerV3(b)
-			q := l.matchInvitation(b, b.Context(), otherAddrV3)
-			p, h, side := q.l, q.lh, byte(v3Listen)
+			l := runningListener(b)
+			q := l.matchInvitation(b, b.Context(), otherAddr)
+			p, h, side := q.l, q.lh, byte(roleListen)
 			if what == "dialer" {
-				p, h, side = q.d, q.dh, v3Dial
+				p, h, side = q.d, q.dh, roleDial
 			}
 			attempt, err := p.launch(b.Context(), h, side)
 			a.NoError(err)

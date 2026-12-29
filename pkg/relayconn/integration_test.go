@@ -31,7 +31,7 @@ import (
 )
 
 type testRelay struct {
-	service *V3TestService
+	service *TestService
 	id      attest.PublicIdentity
 	access  relayleg.ServiceAccess
 }
@@ -51,15 +51,15 @@ func newTestRelay(t *testing.T, private bool) testRelay {
 		a.NoError(err)
 	}
 	t.Cleanup(access.Close)
-	s, err := V3TestNewService(h, access, d.Relay(), 8, admit.Rate{PerSecond: 20, Burst: 24})
+	s, err := TestNewService(h, access, d.Relay(), 8, admit.Rate{PerSecond: 20, Burst: 24})
 	a.NoError(err)
 	return testRelay{s, d.Identity(), access}
 }
 
-func (r testRelay) endpoint(t *testing.T, scheme string) (V3Client, engine.V3RelayTarget) {
+func (r testRelay) endpoint(t *testing.T, scheme string) (Client, engine.V3RelayTarget) {
 	t.Helper()
 	a := require.New(t)
-	c := V3Client{Access: r.access}
+	c := Client{Access: r.access}
 	var address string
 	ctx, stop := context.WithCancel(t.Context())
 	t.Cleanup(stop)
@@ -107,7 +107,7 @@ func (r testRelay) endpoint(t *testing.T, scheme string) (V3Client, engine.V3Rel
 	return c, engine.V3RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 }
 
-func v3User(t *testing.T) engine.V3Owner {
+func testUser(t *testing.T) engine.V3Owner {
 	t.Helper()
 	o, err := engine.V3TestMemory()
 	a := require.New(t)
@@ -116,7 +116,7 @@ func v3User(t *testing.T) engine.V3Owner {
 	return o
 }
 
-func v3Exchange(t *testing.T, from, to *V3Conn, body []byte) {
+func exchange(t *testing.T, from, to *Conn, body []byte) {
 	t.Helper()
 	a := require.New(t)
 	a.NoError(to.SetDeadline(time.Now().Add(5 * time.Second)))
@@ -126,7 +126,7 @@ func v3Exchange(t *testing.T, from, to *V3Conn, body []byte) {
 	a.Equal(body, got)
 }
 
-func TestV3RelayTwoStreams(t *testing.T) {
+func TestRelayTwoStreams(t *testing.T) {
 	for _, pair := range [][2]string{{"tcp", "ws"}, {"wss", "tls"}} {
 		t.Run(pair[0]+"-"+pair[1], func(t *testing.T) {
 			a := require.New(t)
@@ -136,7 +136,7 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			left, listen := r.endpoint(t, pair[0])
 			right, join := r.endpoint(t, pair[1])
 			join.Mode = relaywire.Join
-			one, two := v3User(t), v3User(t)
+			one, two := testUser(t), testUser(t)
 			id, err := r.id.RelayServiceID()
 			a.NoError(err)
 			calls := 0
@@ -161,7 +161,7 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			}
 			a.NoError(err)
 			a.Zero(calls)
-			open := func(c V3Client, x engine.V3RelaySetup) *V3Conn {
+			open := func(c Client, x engine.V3RelaySetup) *Conn {
 				t.Helper()
 				leg, _, err := c.Connect(x, token)
 				a.NoError(err)
@@ -190,14 +190,14 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			a.NoError(err)
 			cancel()
 			a.Equal(4, calls)
-			for l, v := range map[*V3Conn]string{l1: "first", l2: "second"} {
+			for l, v := range map[*Conn]string{l1: "first", l2: "second"} {
 				a.NoError(l.SetDeadline(time.Now().Add(5 * time.Second)))
 				body, err := l.ReadBytes()
 				a.NoError(err)
 				a.Equal(v, string(body))
 			}
-			v3Exchange(t, l1, d1, []byte("old"))
-			v3Exchange(t, l2, d2, []byte("new"))
+			exchange(t, l1, d1, []byte("old"))
+			exchange(t, l2, d2, []byte("new"))
 			a.NoError(d1.Err())
 			a.NoError(l1.Close())
 			select {
@@ -215,19 +215,19 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			_, err = l2.ReadBytes()
 			a.ErrorIs(err, os.ErrDeadlineExceeded)
 			a.NoError(l2.SetDeadline(time.Time{}))
-			v3Exchange(t, d2, l2, bytes.Repeat([]byte{77}, relaywire.MaxMessage))
-			v3Exchange(t, l2, d2, []byte("still live"))
+			exchange(t, d2, l2, bytes.Repeat([]byte{77}, relaywire.MaxMessage))
+			exchange(t, l2, d2, []byte("still live"))
 		})
 	}
 }
 
-func TestV3RelayInvitationLive(t *testing.T) {
+func TestRelayInvitationLive(t *testing.T) {
 	a := require.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
 	defer stop()
 	r := newTestRelay(t, true)
 	client, addr := r.endpoint(t, "tcp")
-	one, two := v3User(t), v3User(t)
+	one, two := testUser(t), testUser(t)
 	x, err := one.Relays().Issue(ctx, addr, r.id, uint64(time.Now().Unix()+120))
 	a.NoError(err)
 	l, _, err := client.Connect(x, nil)
@@ -236,7 +236,7 @@ func TestV3RelayInvitationLive(t *testing.T) {
 	text, err := l.Share()
 	a.NoError(err)
 	addr.Mode = relaywire.Join
-	redeem := func() (*V3Conn, error) {
+	redeem := func() (*Conn, error) {
 		x, err := two.Relays().Redeem(ctx, addr, r.id, one.Key.Identity(), text)
 		if err != nil {
 			return nil, err
@@ -256,19 +256,19 @@ func TestV3RelayInvitationLive(t *testing.T) {
 	_, err = l.Share()
 	a.Error(err)
 	_, err = redeem()
-	var refusal *V3RefusalError
+	var refusal *RefusalError
 	a.ErrorAs(err, &refusal)
 	a.Equal(relaywire.NotFound, refusal.Reason)
-	v3Exchange(t, d, l, []byte("hello"))
-	v3Exchange(t, l, d, []byte("reply"))
+	exchange(t, d, l, []byte("hello"))
+	exchange(t, l, d, []byte("reply"))
 }
 
-func TestV3RelayNoRelease(t *testing.T) {
+func TestRelayNoRelease(t *testing.T) {
 	for _, scheme := range []string{"tls", "wss"} {
 		t.Run(scheme, func(t *testing.T) {
 			a := require.New(t)
 			r := newTestRelay(t, true)
-			o := v3User(t)
+			o := testUser(t)
 			client, target := r.endpoint(t, scheme)
 			token := func(context.Context, [32]byte) (relaywire.Token, error) {
 				t.Fatal("untrusted token request")
@@ -292,7 +292,7 @@ func TestV3RelayNoRelease(t *testing.T) {
 					var invalid *tls.CertificateVerificationError
 					a.ErrorAs(err, &invalid)
 				}
-				var refusal *V3RefusalError
+				var refusal *RefusalError
 				a.False(errors.As(err, &refusal))
 			}
 			target.Automatic = true
@@ -302,11 +302,11 @@ func TestV3RelayNoRelease(t *testing.T) {
 	}
 }
 
-func TestV3RelayCancelAccept(t *testing.T) {
+func TestRelayCancelAccept(t *testing.T) {
 	a := require.New(t)
 	r := newTestRelay(t, false)
 	c, target := r.endpoint(t, "ws")
-	x, err := v3User(t).Relays().Issue(t.Context(), target, r.id, uint64(time.Now().Unix())+40)
+	x, err := testUser(t).Relays().Issue(t.Context(), target, r.id, uint64(time.Now().Unix())+40)
 	a.NoError(err)
 	l, _, err := c.Connect(x, nil)
 	a.NoError(err)
@@ -324,7 +324,7 @@ func TestV3RelayCancelAccept(t *testing.T) {
 	a.Error(err)
 }
 
-func TestV3RelayAccessEndpoint(t *testing.T) {
+func TestRelayAccessEndpoint(t *testing.T) {
 	a := require.New(t)
 	key := func(raw string) serviceaddr.Key {
 		k, err := serviceaddr.ParseKey(raw)
@@ -341,7 +341,7 @@ func TestV3RelayAccessEndpoint(t *testing.T) {
 	allowed := scope("wss://relay.example:443/a")
 	for _, private := range []bool{false, true} {
 		r := newTestRelay(t, private)
-		c := V3Client{Access: r.access}
+		c := Client{Access: r.access}
 		if private {
 			a.Error(c.Check())
 			_, err := c.open(ctx, allowed.Address().Key())
@@ -364,5 +364,5 @@ func TestV3RelayAccessEndpoint(t *testing.T) {
 		c.Access.Close()
 		a.Error(c.Check())
 	}
-	a.Error((V3Client{AccessEndpoint: allowed}).Check())
+	a.Error((Client{AccessEndpoint: allowed}).Check())
 }

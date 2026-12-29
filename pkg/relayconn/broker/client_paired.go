@@ -12,14 +12,14 @@ import (
 
 // One protected reusable registration for one explicit paired New.
 // Keep only the authenticated origin and local policy for a later loss.
-func (c V3Client) Paired(
+func (c Client) Paired(
 	ctx context.Context, app *peer.V3Application,
 	r engine.V3Rendezvous, deny bool,
-) (peer.V3BrokerChat, V3Route, error) {
+) (peer.V3BrokerChat, Route, error) {
 	var zero peer.V3BrokerChat
 	listen, err := app.PairedListener(r)
 	if err != nil || c.AllowPrivatePeers != r.Endpoint.AllowPrivatePeers {
-		return zero, V3Route{}, errV3Association
+		return zero, Route{}, errAssociation
 	}
 	connect := c.newDial
 	if listen {
@@ -27,22 +27,22 @@ func (c V3Client) Paired(
 	}
 	chat, origin, err := app.PairedBroker(ctx, r, deny, connect)
 	if err != nil {
-		return zero, V3Route{}, err
+		return zero, Route{}, err
 	}
-	return chat, V3Route{client: c, origin: origin}, nil
+	return chat, Route{client: c, origin: origin}, nil
 }
 
-func (c V3Client) newDial(
+func (c Client) newDial(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	d, err := f.driver(ctx, engine.V3Dial)
 	if err != nil {
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	defer func() {
 		if result != nil {
@@ -53,17 +53,17 @@ func (c V3Client) newDial(
 	p, question, err := d.connect(ctx, setup)
 	if err != nil {
 		question.Cancel()
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	defer p.close()
 	if err := p.automate(); err != nil {
-		return errors.Join(ErrV3Setup, err)
+		return errors.Join(ErrSetup, err)
 	}
 	order, err := p.dialOrder(bind)
 	if err != nil {
 		return err
 	}
-	call := pinReconnectDialV3{p: p}
+	call := pinReconnectDial{p: p}
 	path, open, err := call.register(ctx, order)
 	if err == nil {
 		err = consume(path, open)
@@ -72,7 +72,7 @@ func (c V3Client) newDial(
 	return errors.Join(err, call.release(ctx))
 }
 
-func (c V3Client) newListener(
+func (c Client) newListener(
 	ctx context.Context, setup engine.V3BrokerSetup,
 	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {

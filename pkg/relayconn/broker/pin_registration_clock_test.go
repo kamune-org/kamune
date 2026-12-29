@@ -20,16 +20,16 @@ import (
 // Start the controlled clock at a confirmed pair. Avoid real KCP
 // timers here. The exchange tests obtain the same state from a verified
 // chat, pairing authorizations and two mutual confirmations.
-func registrationClockV3(t testing.TB, early chan error) (pairFixtureV3, *registrationSideV3, *registrationSideV3) {
+func registrationClock(t testing.TB, early chan error) (pairFixture, *registrationSide, *registrationSide) {
 	t.Helper()
-	f := pairingFixtureV3(t, true)
-	l, d := fixtureRegistrationV3(t, f, f.dial, f.listen, false, early)
+	f := pairingFixture(t, true)
+	l, d := fixtureRegistration(t, f, f.dial, f.listen, false, early)
 	return f, l, d
 }
 
 // Synthetic pairing inputs for clock and trust tests. Keep each
 // endpoint's independently pinned contact as the selection constraint.
-func fixtureRegistrationV3(t testing.TB, f pairFixtureV3, listenerPin, dialerPin chatLocalV3, disagree bool, early chan error) (*registrationSideV3, *registrationSideV3) {
+func fixtureRegistration(t testing.TB, f pairFixture, listenerPin, dialerPin chatLocal, disagree bool, early chan error) (*registrationSide, *registrationSide) {
 	t.Helper()
 	a := require.New(t)
 	var generation peerstate.Generation
@@ -39,7 +39,7 @@ func fixtureRegistrationV3(t testing.TB, f pairFixtureV3, listenerPin, dialerPin
 	_, err = rand.Read(root[:])
 	a.NoError(err)
 	defer clear(root[:])
-	for i, s := range []struct{ local, other chatLocalV3 }{{f.listen, listenerPin}, {f.dial, dialerPin}} {
+	for i, s := range []struct{ local, other chatLocal }{{f.listen, listenerPin}, {f.dial, dialerPin}} {
 		if i == 1 && disagree {
 			_, err = rand.Read(generation[:])
 			a.NoError(err)
@@ -59,28 +59,28 @@ func fixtureRegistrationV3(t testing.TB, f pairFixtureV3, listenerPin, dialerPin
 			return nil
 		}))
 	}
-	goal := pinTargetV3(t, f.l.service.local, engine.V3Dial)
-	pc := &earlyReplyV3{PacketConn: socketV3(t, f.l.n, otherAddrV3), release: early}
-	driver := pinEndpointV3(t, pc, f.l.service.local, goal.Role)
-	d := pinOpenV3(t, driver, pinBeginV3(t, f.dial.store.Brokers, goal, f.l.service.signer.Identity()))
+	goal := pinTarget(t, f.l.service.local, engine.V3Dial)
+	pc := &earlyReply{PacketConn: testSocket(t, f.l.n, otherAddr), release: early}
+	driver := pinEndpoint(t, pc, f.l.service.local, goal.Role)
+	d := pinOpen(t, driver, pinBegin(t, f.dial.store.Brokers, goal, f.l.service.signer.Identity()))
 	a.NoError(d.automate())
-	for _, o := range []*v3ClientOwner{f.l.owner, d.owner} {
+	for _, o := range []*clientOwner{f.l.owner, d.owner} {
 		o.c.mu.Lock()
 		o.renewal, o.loss = 0, 0
 		o.c.mu.Unlock()
 	}
-	return &registrationSideV3{pinnedV3: f.l.pinnedV3, route: f.l.routeFor(t, f.listen, listenerPin)},
-		&registrationSideV3{pinnedV3: d, route: d.routeFor(t, f.dial, dialerPin)}
+	return &registrationSide{pinned: f.l.pinned, route: f.l.routeFor(t, f.listen, listenerPin)},
+		&registrationSide{pinned: d, route: d.routeFor(t, f.dial, dialerPin)}
 }
 
-func registrationCtxV3(t testing.TB) context.Context {
+func registrationCtx(t testing.TB) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 	return ctx
 }
 
-func (s *registrationSideV3) task(t testing.TB) *v3Task {
+func (s *registrationSide) task(t testing.TB) *task {
 	t.Helper()
 	synctest.Wait()
 	s.owner.c.mu.Lock()
@@ -90,7 +90,7 @@ func (s *registrationSideV3) task(t testing.TB) *v3Task {
 	return w
 }
 
-func (s *registrationSideV3) snapshot(t testing.TB) v3Registration {
+func (s *registrationSide) snapshot(t testing.TB) registration {
 	t.Helper()
 	w := s.task(t)
 	s.owner.c.mu.Lock()
@@ -98,13 +98,13 @@ func (s *registrationSideV3) snapshot(t testing.TB) v3Registration {
 	return *w.change.reg
 }
 
-func (s *registrationSideV3) sentCount() uint64 {
+func (s *registrationSide) sentCount() uint64 {
 	s.owner.c.mu.Lock()
 	defer s.owner.c.mu.Unlock()
 	return s.owner.c.tx.records
 }
 
-func (s *registrationSideV3) released(t testing.TB) {
+func (s *registrationSide) released(t testing.TB) {
 	t.Helper()
 	synctest.Wait()
 	a := require.New(t)
@@ -119,13 +119,13 @@ func (s *registrationSideV3) released(t testing.TB) {
 	a.Nil(s.owner.live[s.h.create])
 }
 
-func TestV3PinnedRegistrationRenewal(t *testing.T) {
+func TestPinnedRegistrationRenewal(t *testing.T) {
 	for _, what := range []string{"listener", "dialer"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, l, d := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
+				f, l, d := registrationClock(t, nil)
+				ctx := registrationCtx(t)
 				s, interval, wait := l, 30*time.Second, 90*time.Second
 				if what == "dialer" {
 					s, interval, wait = d, 5*time.Second, 30*time.Second
@@ -136,7 +136,7 @@ func TestV3PinnedRegistrationRenewal(t *testing.T) {
 				reg := s.snapshot(t)
 				a.Equal(start.Add(wait), reg.wait)
 				a.Equal(start.Add(interval), reg.renew)
-				a.True(reg.assoc.register.rid == (v3RID{}) && reg.assoc.current.rid == (v3RID{}))
+				a.True(reg.assoc.register.rid == (routingID{}) && reg.assoc.current.rid == (routingID{}))
 				time.Sleep(interval - time.Nanosecond)
 				synctest.Wait()
 				a.EqualValues(1, s.sentCount())
@@ -144,16 +144,16 @@ func TestV3PinnedRegistrationRenewal(t *testing.T) {
 				synctest.Wait()
 				a.EqualValues(2, s.sentCount())
 				reg = s.snapshot(t)
-				a.Equal(v3Refresh, reg.assoc.current.kind)
+				a.Equal(opRefresh, reg.assoc.current.kind)
 				a.EqualValues(2, reg.assoc.current.number)
 				if s == l {
 					a.Equal(start.Add(120*time.Second), reg.wait)
 					a.Equal(start.Add(time.Minute), reg.renew)
 					s.route.Close()
-					a.True(statusV3(t, s.owner, s.h).canceled)
+					a.True(status(t, s.owner, s.h).canceled)
 					a.NoError(<-s.h.settled)
-					state := statusV3(t, s.owner, s.h)
-					a.Equal(v3Withdrawn, state.end.response)
+					state := status(t, s.owner, s.h)
+					a.Equal(opWithdrawn, state.end.response)
 					a.Zero(f.l.service.counts().waiting)
 					a.EqualValues(3, s.sentCount())
 				} else {
@@ -162,9 +162,9 @@ func TestV3PinnedRegistrationRenewal(t *testing.T) {
 					synctest.Wait()
 					a.EqualValues(6, s.sentCount())
 					a.Equal(start.Add(wait), s.snapshot(t).wait)
-					a.False(statusV3(t, s.owner, s.h).end.complete)
+					a.False(status(t, s.owner, s.h).end.complete)
 					time.Sleep(time.Nanosecond)
-					a.ErrorIs(<-s.h.settled, errV3Uncertain)
+					a.ErrorIs(<-s.h.settled, errUncertain)
 					a.EqualValues(6, s.sentCount())
 				}
 				s.released(t)
@@ -173,12 +173,12 @@ func TestV3PinnedRegistrationRenewal(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRegistrationLiveLoss(t *testing.T) {
+func TestPinnedRegistrationLiveLoss(t *testing.T) {
 	for _, what := range []string{"disable", "cancel", "deadline", "revoke", "shutdown", "channel", "replacement"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, l, _ := registrationClockV3(t, nil)
+				f, l, _ := registrationClock(t, nil)
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				l.start(t, ctx)
@@ -194,7 +194,7 @@ func TestV3PinnedRegistrationLiveLoss(t *testing.T) {
 					cancel()
 				case "deadline":
 					time.Sleep(time.Second - time.Nanosecond)
-					a.False(statusV3(t, l.owner, l.h).canceled)
+					a.False(status(t, l.owner, l.h).canceled)
 					time.Sleep(time.Nanosecond)
 				case "revoke":
 					a.NoError(f.listen.store.Ledger.Apply(nil, func(book *peerstate.Ledger) error {
@@ -208,19 +208,19 @@ func TestV3PinnedRegistrationLiveLoss(t *testing.T) {
 					f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3Listen)
 				}
 				synctest.Wait()
-				s := statusV3(t, l.owner, l.h)
+				s := status(t, l.owner, l.h)
 				a.False(s.available)
 				a.Zero(s.lease)
 				if what == "channel" || what == "replacement" {
-					a.ErrorIs(<-l.h.settled, errV3Uncertain)
-					a.ErrorIs(<-h.settled, errV3Uncertain)
+					a.ErrorIs(<-l.h.settled, errUncertain)
+					a.ErrorIs(<-h.settled, errUncertain)
 					<-l.done
 					a.Nil(l.owner.c.keys)
 					a.EqualValues(2, l.sentCount())
 				} else {
 					a.True(s.canceled)
 					a.NoError(<-l.h.settled)
-					a.Equal(v3Withdrawn, s.end.response)
+					a.Equal(opWithdrawn, s.end.response)
 					a.Equal(1, f.l.service.counts().waiting)
 					_, _, err = l.share(h)
 					a.NoError(err)
@@ -234,19 +234,19 @@ func TestV3PinnedRegistrationLiveLoss(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRegistrationPendingLoss(t *testing.T) {
+func TestPinnedRegistrationPendingLoss(t *testing.T) {
 	for _, what := range []string{"register", "renewal", "withdrawal"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, l, _ := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
+				f, l, _ := registrationClock(t, nil)
+				ctx := registrationCtx(t)
 				if what != "register" {
 					l.start(t, ctx)
 					a.NoError(l.await(ctx, l.h, true))
 				}
 				f.l.n.SetFilter(func(from, to netip.AddrPort, wire []byte) int {
-					if from == serverAddrV3 && to == clientAddrV3 {
+					if from == serverAddr && to == clientAddr {
 						return 0
 					}
 					return 1
@@ -263,22 +263,22 @@ func TestV3PinnedRegistrationPendingLoss(t *testing.T) {
 				}
 				sends := l.sentCount()
 				l.route.Close()
-				a.True(statusV3(t, l.owner, l.h).canceled)
+				a.True(status(t, l.owner, l.h).canceled)
 				synctest.Wait()
 				if what == "withdrawal" {
-					a.Equal(v3Withdraw, l.snapshot(t).assoc.current.kind)
+					a.Equal(opWithdraw, l.snapshot(t).assoc.current.kind)
 					a.Equal(sends+1, l.sentCount())
 					a.Zero(f.l.service.counts().waiting)
 					time.Sleep(time.Minute)
-					sends += 1 + v3MaxRetries
+					sends += 1 + maxRetries
 				} else {
 					a.Equal(1, f.l.service.counts().waiting)
 					time.Sleep(time.Second)
 				}
-				a.ErrorIs(<-l.h.settled, errV3Uncertain)
+				a.ErrorIs(<-l.h.settled, errUncertain)
 				l.released(t)
 				a.Equal(sends, l.sentCount())
-				a.True(reg.assoc.register.rid == (v3RID{}) && reg.assoc.current.rid == (v3RID{}))
+				a.True(reg.assoc.register.rid == (routingID{}) && reg.assoc.current.rid == (routingID{}))
 				_, err := l.route.Order(ctx)
 				a.ErrorIs(err, peer.ErrRouting)
 			})

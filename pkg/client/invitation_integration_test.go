@@ -27,7 +27,7 @@ func TestV3InvitationApprovalScope(t *testing.T) {
 	defer d.Close()
 	raw, err := d.Identity().MarshalBinary()
 	a.NoError(err)
-	c, err := NewV3(t.Context(), Daemon, relayconn.PublicV3Relay(), V3Keychain{})
+	c, err := NewV3(t.Context(), Daemon, relayconn.PublicRelay(), V3Keychain{})
 	a.NoError(err)
 	defer func() { a.NoError(c.Close()) }()
 	open := func() *V3Profile {
@@ -91,14 +91,14 @@ func TestV3BrokerEventPrecedence(t *testing.T) {
 		err  error
 		kind string
 	}{
-		{broker.ErrV3Busy, "broker_busy"},
-		{broker.ErrV3Quota, "broker_quota"},
-		{broker.ErrV3Match, "broker_match_failed"},
-		{broker.ErrV3Path, "broker_path_failed"},
-		{broker.ErrV3Setup, "broker_setup_failed"},
-		{errors.Join(broker.ErrV3Match, broker.ErrV3Uncertain), "broker_uncertain"},
-		{errors.Join(broker.ErrV3Path, peer.ErrVerification), "verification_failed"},
-		{errors.Join(broker.ErrV3Path, peer.ErrOutcome), "handshake_rejected"},
+		{broker.ErrBusy, "broker_busy"},
+		{broker.ErrQuota, "broker_quota"},
+		{broker.ErrMatch, "broker_match_failed"},
+		{broker.ErrPath, "broker_path_failed"},
+		{broker.ErrSetup, "broker_setup_failed"},
+		{errors.Join(broker.ErrMatch, broker.ErrUncertain), "broker_uncertain"},
+		{errors.Join(broker.ErrPath, peer.ErrVerification), "verification_failed"},
+		{errors.Join(broker.ErrPath, peer.ErrOutcome), "handshake_rejected"},
 	} {
 		a.Equal(tc.kind, failureKind(tc.err))
 		a.True((V3ChatEvent{Kind: tc.kind}).Terminal())

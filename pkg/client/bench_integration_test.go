@@ -37,7 +37,7 @@ func measureClients(b *testing.B, operation string) {
 	defer cancel()
 	dir := b.TempDir()
 	open := func(app uint8, name string) managedChat {
-		c, err := client.NewV3(ctx, app, relayconn.PublicV3Relay(), client.V3Keychain{})
+		c, err := client.NewV3(ctx, app, relayconn.PublicRelay(), client.V3Keychain{})
 		a.NoError(err)
 		ui := selectProfile(b, ctx, c, client.V3StorageRequest{
 			Mode: client.V3Create, Path: filepath.Join(dir, name),

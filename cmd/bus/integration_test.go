@@ -26,7 +26,7 @@ import (
 func testV3Service(t *testing.T, ctx context.Context) *v3Session {
 	t.Helper()
 	a := require.New(t)
-	v, err := newV3Service(ctx, relayconn.PublicV3Relay())
+	v, err := newV3Service(ctx, relayconn.PublicRelay())
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	return v

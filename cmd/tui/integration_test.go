@@ -28,7 +28,7 @@ import (
 func terminalV3(t *testing.T) *client.V3Client {
 	t.Helper()
 	a := require.New(t)
-	c, err := client.NewV3(t.Context(), client.Terminal, relayconn.PublicV3Relay(), client.V3Keychain{})
+	c, err := client.NewV3(t.Context(), client.Terminal, relayconn.PublicRelay(), client.V3Keychain{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c

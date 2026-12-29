@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-func appliedV3(t testing.TB, r v3Records) {
+func applied(t testing.TB, r recordState) {
 	t.Helper()
 	a := require.New(t)
 	l := r.leg
@@ -31,19 +31,19 @@ func appliedV3(t testing.TB, r v3Records) {
 
 // Canonical protobuf samples only. No v2 schema, no new dispatch.
 // This fixture includes values from relay.cutoff in components.json.
-func fieldV3(b []byte, field protowire.Number, data []byte) []byte {
+func vectorField(b []byte, field protowire.Number, data []byte) []byte {
 	return protowire.AppendBytes(protowire.AppendTag(b, field, protowire.BytesType), data)
 }
 
-func numberV3(b []byte, field protowire.Number, n uint64) []byte {
+func number(b []byte, field protowire.Number, n uint64) []byte {
 	return protowire.AppendVarint(protowire.AppendTag(b, field, protowire.VarintType), n)
 }
 
-func messageV3(data []byte) []byte {
-	return fieldV3(nil, 3, fieldV3(nil, 1, data))
+func message(data []byte) []byte {
+	return vectorField(nil, 3, vectorField(nil, 1, data))
 }
 
-func fixturesV3() map[string][]byte {
+func fixtures() map[string][]byte {
 	var token [32]byte
 	var instance, match [16]byte
 	for i := range token {
@@ -53,48 +53,48 @@ func fixturesV3() map[string][]byte {
 		instance[i], match[i] = byte(16+i), byte(64+i)
 	}
 	const created, expiry = 1800000000, 1800000600
-	base := fieldV3(nil, 1, token[:])
-	create := numberV3(bytes.Clone(base), 2, 1)
-	create = numberV3(create, 3, 1)
-	create = numberV3(create, 4, created)
-	create = numberV3(create, 5, created+86400)
-	join := numberV3(bytes.Clone(base), 2, 2)
-	join = numberV3(join, 3, 1)
-	join = numberV3(join, 4, created)
-	join = numberV3(join, 5, expiry)
-	join = fieldV3(join, 6, instance[:])
-	registered := numberV3(bytes.Clone(base), 2, 600)
-	registered = numberV3(registered, 3, 3600)
-	registered = numberV3(registered, 4, 1)
-	registered = numberV3(registered, 5, expiry)
-	registered = fieldV3(registered, 6, instance[:])
-	matched := fieldV3(nil, 1, instance[:])
-	matched = numberV3(matched, 2, expiry)
-	matched = fieldV3(matched, 3, match[:])
+	base := vectorField(nil, 1, token[:])
+	create := number(bytes.Clone(base), 2, 1)
+	create = number(create, 3, 1)
+	create = number(create, 4, created)
+	create = number(create, 5, created+86400)
+	join := number(bytes.Clone(base), 2, 2)
+	join = number(join, 3, 1)
+	join = number(join, 4, created)
+	join = number(join, 5, expiry)
+	join = vectorField(join, 6, instance[:])
+	registered := number(bytes.Clone(base), 2, 600)
+	registered = number(registered, 3, 3600)
+	registered = number(registered, 4, 1)
+	registered = number(registered, 5, expiry)
+	registered = vectorField(registered, 6, instance[:])
+	matched := vectorField(nil, 1, instance[:])
+	matched = number(matched, 2, expiry)
+	matched = vectorField(matched, 3, match[:])
 	return map[string][]byte{
-		"create":     fieldV3(nil, 1, create),
-		"join":       fieldV3(nil, 1, join),
-		"registered": fieldV3(nil, 2, registered),
-		"matched":    fieldV3(nil, 8, matched),
-		"refused":    fieldV3(nil, 7, numberV3(nil, 1, 1)),
-		"ping":       fieldV3(nil, 4, nil),
-		"pong":       fieldV3(nil, 5, nil),
+		"create":     vectorField(nil, 1, create),
+		"join":       vectorField(nil, 1, join),
+		"registered": vectorField(nil, 2, registered),
+		"matched":    vectorField(nil, 8, matched),
+		"refused":    vectorField(nil, 7, number(nil, 1, 1)),
+		"ping":       vectorField(nil, 4, nil),
+		"pong":       vectorField(nil, 5, nil),
 	}
 }
 
-// captureV3 records complete ciphertexts, allowing tests to choose delivery
+// recordCapture records complete ciphertexts, allowing tests to choose delivery
 // order and byte mutations independently of stream framing.
-type captureV3 struct {
+type recordCapture struct {
 	frames [][]byte
 	closed bool
 }
 
-func (c *captureV3) write(_ context.Context, b []byte) error {
+func (c *recordCapture) write(_ context.Context, b []byte) error {
 	c.frames = append(c.frames, bytes.Clone(b))
 	return nil
 }
 
-func (c *captureV3) read(_ context.Context, _ v3Bounds) ([]byte, error) {
+func (c *recordCapture) read(_ context.Context, _ frameBounds) ([]byte, error) {
 	if len(c.frames) == 0 {
 		return nil, io.EOF
 	}
@@ -103,43 +103,43 @@ func (c *captureV3) read(_ context.Context, _ v3Bounds) ([]byte, error) {
 	return first, nil
 }
 
-func (c *captureV3) abort() { c.closed = true }
+func (c *recordCapture) abort() { c.closed = true }
 
-func testLegsV3(t testing.TB, clientWire, serverWire v3Carrier) (v3Records, v3Records) {
+func testLegs(t testing.TB, clientWire, serverWire frameCarrier) (recordState, recordState) {
 	t.Helper()
 	a := require.New(t)
-	d := deploymentV3(t)
-	access := publicV3()
-	p, c, err := beginV3(access)
+	d := deployment(t)
+	access := publicAccess()
+	p, c, err := begin(access)
 	a.NoError(err)
-	w, s, err := answerV3(access, d.Relay(), c)
+	w, s, err := answer(access, d.Relay(), c)
 	a.NoError(err)
 	candidate, err := p.finish(s)
 	a.NoError(err)
 	a.Equal(d.Identity(), candidate.client.id)
-	client, err := takeRecordsV3(candidate.client, true, clientWire)
+	client, err := takeRecords(candidate.client, true, clientWire)
 	a.NoError(err)
 	t.Cleanup(client.close)
-	server, err := takeRecordsV3(w.server, false, serverWire)
+	server, err := takeRecords(w.server, false, serverWire)
 	a.NoError(err)
 	t.Cleanup(server.close)
-	_, err = takeRecordsV3(candidate.client, true, clientWire)
-	a.ErrorIs(err, errV3Consumed)
-	_, err = takeRecordsV3(w.server, false, serverWire)
-	a.ErrorIs(err, errV3Consumed)
+	_, err = takeRecords(candidate.client, true, clientWire)
+	a.ErrorIs(err, errConsumed)
+	_, err = takeRecords(w.server, false, serverWire)
+	a.ErrorIs(err, errConsumed)
 	candidate.discard()
 	w.discard()
 	a.Equal(client.leg.keys, server.leg.keys)
 	return client, server
 }
 
-func transferV3(t testing.TB, tx, rx v3Records, raw []byte) {
+func transfer(t testing.TB, tx, rx recordState, raw []byte) {
 	t.Helper()
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	if _, ok := tx.leg.carrier.(*captureV3); ok {
+	if _, ok := tx.leg.carrier.(*recordCapture); ok {
 		done <- tx.send(ctx, raw)
 	} else {
 		go func() { done <- tx.send(ctx, raw) }()
@@ -150,87 +150,87 @@ func transferV3(t testing.TB, tx, rx v3Records, raw []byte) {
 	a.Equal(raw, got)
 }
 
-func registerV3(t testing.TB, client, server v3Records) {
+func register(t testing.TB, client, server recordState) {
 	t.Helper()
-	example := fixturesV3()
-	transferV3(t, client, server, example["create"])
-	transferV3(t, server, client, example["registered"])
-	appliedV3(t, client)
-	appliedV3(t, server)
+	example := fixtures()
+	transfer(t, client, server, example["create"])
+	transfer(t, server, client, example["registered"])
+	applied(t, client)
+	applied(t, server)
 }
 
-func TestV3FirstRecordGate(t *testing.T) {
+func TestFirstRecordGate(t *testing.T) {
 	a := require.New(t)
 	ctx := t.Context()
-	example := fixturesV3()
-	wire := new(captureV3)
-	client, server := testLegsV3(t, wire, wire)
-	a.ErrorIs(client.send(ctx, make([]byte, 81)), errV3Framing)
-	a.ErrorIs(client.send(ctx, nil), errV3Framing)
+	example := fixtures()
+	wire := new(recordCapture)
+	client, server := testLegs(t, wire, wire)
+	a.ErrorIs(client.send(ctx, make([]byte, 81)), errFraming)
+	a.ErrorIs(client.send(ctx, nil), errFraming)
 	a.Zero(client.leg.c2s)
 	a.Empty(wire.frames)
-	transferV3(t, client, server, example["join"])
-	a.ErrorIs(server.send(ctx, make([]byte, 80)), errV3Framing)
+	transfer(t, client, server, example["join"])
+	a.ErrorIs(server.send(ctx, make([]byte, 80)), errFraming)
 	a.Zero(server.leg.s2c)
-	transferV3(t, server, client, example["refused"])
-	for _, r := range []v3Records{client, server} {
+	transfer(t, server, client, example["refused"])
+	for _, r := range []recordState{client, server} {
 		a.False(r.leg.registered)
-		a.ErrorIs(r.send(ctx, example["ping"]), errV3Order)
+		a.ErrorIs(r.send(ctx, example["ping"]), errOrder)
 		a.Nil(r.leg.keys)
 	}
 	for _, first := range []bool{false, true} {
-		c, s := testLegsV3(t, new(captureV3), new(captureV3))
+		c, s := testLegs(t, new(recordCapture), new(recordCapture))
 		if first {
-			a.ErrorIs(s.send(ctx, example["registered"]), errV3Order)
+			a.ErrorIs(s.send(ctx, example["registered"]), errOrder)
 		} else {
 			_, err := c.receive(ctx)
-			a.ErrorIs(err, errV3Order)
+			a.ErrorIs(err, errOrder)
 		}
 	}
 }
 
-func TestV3RegistrationEncodingBounds(t *testing.T) {
+func TestRegistrationEncodingBounds(t *testing.T) {
 	a := require.New(t)
 	// Upper bounds on field encodings only, before applying time policy.
-	b := fieldV3(nil, 1, bytes.Repeat([]byte{1}, 32))
+	b := vectorField(nil, 1, bytes.Repeat([]byte{1}, 32))
 	id := bytes.Repeat([]byte{2}, 16)
-	req := numberV3(bytes.Clone(b), 2, 2)
-	req = numberV3(req, 3, 1)
-	req = numberV3(req, 4, math.MaxUint64-1)
-	req = numberV3(req, 5, math.MaxUint64)
-	req = fieldV3(nil, 1, fieldV3(req, 6, id))
-	reply := numberV3(bytes.Clone(b), 2, math.MaxUint32)
-	reply = numberV3(reply, 3, math.MaxUint32)
-	reply = numberV3(reply, 4, 1)
-	reply = numberV3(reply, 5, math.MaxUint64)
-	reply = fieldV3(nil, 2, fieldV3(reply, 6, id))
+	req := number(bytes.Clone(b), 2, 2)
+	req = number(req, 3, 1)
+	req = number(req, 4, math.MaxUint64-1)
+	req = number(req, 5, math.MaxUint64)
+	req = vectorField(nil, 1, vectorField(req, 6, id))
+	reply := number(bytes.Clone(b), 2, math.MaxUint32)
+	reply = number(reply, 3, math.MaxUint32)
+	reply = number(reply, 4, 1)
+	reply = number(reply, 5, math.MaxUint64)
+	reply = vectorField(nil, 2, vectorField(reply, 6, id))
 	a.Len(req, 80)
 	a.Len(reply, 79)
-	wire := new(captureV3)
-	client, server := testLegsV3(t, wire, wire)
-	transferV3(t, client, server, req)
-	transferV3(t, server, client, reply)
+	wire := new(recordCapture)
+	client, server := testLegs(t, wire, wire)
+	transfer(t, client, server, req)
+	transfer(t, server, client, reply)
 	a.Equal(uint64(80), client.leg.c2s.used)
 	a.Equal(uint64(79), client.leg.s2c.used)
 }
 
-func TestV3OneShotTransferRacesDiscard(t *testing.T) {
+func TestOneShotTransferRacesDiscard(t *testing.T) {
 	a := require.New(t)
-	d := deploymentV3(t)
+	d := deployment(t)
 	for range 16 {
-		access := publicV3()
-		p, c, err := beginV3(access)
+		access := publicAccess()
+		p, c, err := begin(access)
 		a.NoError(err)
 		p.discard()
-		wait, _, err := answerV3(access, d.Relay(), c)
+		wait, _, err := answer(access, d.Relay(), c)
 		a.NoError(err)
 		keys := wait.server.keys
 		var wg sync.WaitGroup
-		done := make(chan v3Records, 2)
+		done := make(chan recordState, 2)
 		for range 2 {
 			alias := wait
 			wg.Go(func() {
-				r, _ := takeRecordsV3(alias.server, false, new(captureV3))
+				r, _ := takeRecords(alias.server, false, new(recordCapture))
 				done <- r
 			})
 		}
@@ -252,19 +252,19 @@ func TestV3OneShotTransferRacesDiscard(t *testing.T) {
 	}
 }
 
-func BenchmarkV3Records(b *testing.B) {
+func BenchmarkRecords(b *testing.B) {
 	for _, tc := range []struct {
 		name string
 		body []byte
 	}{
-		{"ping", fixturesV3()["ping"]},
-		{"chat", messageV3(make([]byte, 528))},
-		{"large", messageV3(make([]byte, 65447))},
+		{"ping", fixtures()["ping"]},
+		{"chat", message(make([]byte, 528))},
+		{"large", message(make([]byte, 65447))},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			wire := new(captureV3)
-			c, s := testLegsV3(b, wire, wire)
-			registerV3(b, c, s)
+			wire := new(recordCapture)
+			c, s := testLegs(b, wire, wire)
+			register(b, c, s)
 			b.SetBytes(int64(len(tc.body)))
 			b.ReportAllocs()
 			for b.Loop() {
@@ -279,59 +279,59 @@ func BenchmarkV3Records(b *testing.B) {
 	}
 }
 
-func TestV3RecordBoundaries(t *testing.T) {
+func TestRecordBoundaries(t *testing.T) {
 	a := require.New(t)
 	ctx := t.Context()
-	wire := new(captureV3)
-	c, s := testLegsV3(t, wire, wire)
-	registerV3(t, c, s)
-	example := fixturesV3()
-	transferV3(t, s, c, example["matched"])
-	transferV3(t, c, s, example["ping"])
-	transferV3(t, s, c, example["pong"])
-	a.Equal(v3Usage{2, uint64(len(example["create"]) + len(example["ping"]))}, c.leg.c2s)
+	wire := new(recordCapture)
+	c, s := testLegs(t, wire, wire)
+	register(t, c, s)
+	example := fixtures()
+	transfer(t, s, c, example["matched"])
+	transfer(t, c, s, example["ping"])
+	transfer(t, s, c, example["pong"])
+	a.Equal(keyUsage{2, uint64(len(example["create"]) + len(example["ping"]))}, c.leg.c2s)
 	a.Equal(c.leg.c2s, s.leg.c2s)
 	a.Equal(c.leg.s2c, s.leg.s2c)
 
 	before := c.leg.c2s
-	a.ErrorIs(c.send(ctx, messageV3(make([]byte, 65512))), errV3Framing)
+	a.ErrorIs(c.send(ctx, message(make([]byte, 65512))), errFraming)
 	a.Equal(before, c.leg.c2s)
-	transferV3(t, c, s, messageV3(make([]byte, 65511)))
+	transfer(t, c, s, message(make([]byte, 65511)))
 	a.Equal(before.used+65519, c.leg.c2s.used)
 	c.leg.ceiling = 1024
 	before = c.leg.c2s
-	a.ErrorIs(c.send(ctx, make([]byte, 1009)), errV3Framing)
+	a.ErrorIs(c.send(ctx, make([]byte, 1009)), errFraming)
 	a.Equal(before, c.leg.c2s)
-	transferV3(t, c, s, make([]byte, 1008))
+	transfer(t, c, s, make([]byte, 1008))
 }
 
-func TestV3RecordRejection(t *testing.T) {
+func TestRecordRejection(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		change func(*v3Leg, [][]byte) [][]byte
+		change func(*relayLeg, [][]byte) [][]byte
 		want   error
 	}{
-		{"tag", func(_ *v3Leg, q [][]byte) [][]byte { q[0][len(q[0])-1] ^= 1; return q }, errV3Tag},
-		{"ciphertext", func(_ *v3Leg, q [][]byte) [][]byte { q[0][0] ^= 1; return q }, errV3Tag},
-		{"gap", func(_ *v3Leg, q [][]byte) [][]byte { return q[1:] }, errV3Tag},
-		{"truncated", func(_ *v3Leg, q [][]byte) [][]byte { q[0] = q[0][:17]; return q }, errV3Tag},
-		{"empty", func(_ *v3Leg, q [][]byte) [][]byte { q[0] = nil; return q }, errV3Framing},
-		{"too large", func(_ *v3Leg, q [][]byte) [][]byte { q[0] = make([]byte, 65536); return q }, errV3Framing},
-		{"wrong role", func(l *v3Leg, q [][]byte) [][]byte { l.client = true; return q }, errV3Tag},
-		{"prior transcript", func(l *v3Leg, q [][]byte) [][]byte { l.keys.final[0] ^= 1; return q }, errV3Tag},
-		{"other key", func(l *v3Leg, q [][]byte) [][]byte { l.keys.c2s.key[0] ^= 1; return q }, errV3Tag},
-		{"other nonce", func(l *v3Leg, q [][]byte) [][]byte { l.keys.c2s.base[0] ^= 1; return q }, errV3Tag},
+		{"tag", func(_ *relayLeg, q [][]byte) [][]byte { q[0][len(q[0])-1] ^= 1; return q }, errTag},
+		{"ciphertext", func(_ *relayLeg, q [][]byte) [][]byte { q[0][0] ^= 1; return q }, errTag},
+		{"gap", func(_ *relayLeg, q [][]byte) [][]byte { return q[1:] }, errTag},
+		{"truncated", func(_ *relayLeg, q [][]byte) [][]byte { q[0] = q[0][:17]; return q }, errTag},
+		{"empty", func(_ *relayLeg, q [][]byte) [][]byte { q[0] = nil; return q }, errFraming},
+		{"too large", func(_ *relayLeg, q [][]byte) [][]byte { q[0] = make([]byte, 65536); return q }, errFraming},
+		{"wrong role", func(l *relayLeg, q [][]byte) [][]byte { l.client = true; return q }, errTag},
+		{"prior transcript", func(l *relayLeg, q [][]byte) [][]byte { l.keys.final[0] ^= 1; return q }, errTag},
+		{"other key", func(l *relayLeg, q [][]byte) [][]byte { l.keys.c2s.key[0] ^= 1; return q }, errTag},
+		{"other nonce", func(l *relayLeg, q [][]byte) [][]byte { l.keys.c2s.base[0] ^= 1; return q }, errTag},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
 			ctx := t.Context()
-			wire := new(captureV3)
-			c, s := testLegsV3(t, wire, wire)
-			registerV3(t, c, s)
+			wire := new(recordCapture)
+			c, s := testLegs(t, wire, wire)
+			register(t, c, s)
 			keys := s.leg.keys
 			before := s.leg.c2s
 			for range 2 {
-				a.NoError(c.send(ctx, fixturesV3()["ping"]))
+				a.NoError(c.send(ctx, fixtures()["ping"]))
 			}
 			wire.frames = tc.change(s.leg, wire.frames)
 			plain, err := s.receive(ctx)
@@ -342,18 +342,18 @@ func TestV3RecordRejection(t *testing.T) {
 			a.Zero(*keys)
 			a.Nil(s.leg.keys)
 			_, err = s.receive(ctx)
-			a.ErrorIs(err, errV3Closed)
-			a.ErrorIs(s.send(ctx, fixturesV3()["pong"]), errV3Closed)
+			a.ErrorIs(err, errClosed)
+			a.ErrorIs(s.send(ctx, fixtures()["pong"]), errClosed)
 		})
 	}
 }
 
-func TestV3ReplayAndNewLeg(t *testing.T) {
+func TestReplayAndNewLeg(t *testing.T) {
 	a := require.New(t)
-	wire := new(captureV3)
-	c, s := testLegsV3(t, wire, wire)
-	registerV3(t, c, s)
-	example := fixturesV3()["ping"]
+	wire := new(recordCapture)
+	c, s := testLegs(t, wire, wire)
+	register(t, c, s)
+	example := fixtures()["ping"]
 	a.NoError(c.send(t.Context(), example))
 	old := bytes.Clone(wire.frames[0])
 	b, err := s.receive(t.Context())
@@ -361,48 +361,48 @@ func TestV3ReplayAndNewLeg(t *testing.T) {
 	a.Equal(example, b)
 	wire.frames = [][]byte{bytes.Clone(old)}
 	b, err = s.receive(t.Context())
-	a.ErrorIs(err, errV3Tag)
+	a.ErrorIs(err, errTag)
 	a.Nil(b)
-	fresh := new(captureV3)
-	x, y := testLegsV3(t, fresh, fresh)
-	registerV3(t, x, y)
+	fresh := new(recordCapture)
+	x, y := testLegs(t, fresh, fresh)
+	register(t, x, y)
 	fresh.frames = [][]byte{old}
 	b, err = y.receive(t.Context())
-	a.ErrorIs(err, errV3Tag)
+	a.ErrorIs(err, errTag)
 	a.Nil(b)
 }
 
-func TestV3RecordBudget(t *testing.T) {
+func TestRecordBudget(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		before v3Usage
+		before keyUsage
 	}{
-		{"last record", v3Usage{v3RecordLimit - 1, 600}},
-		{"last bytes", v3Usage{1, v3ByteLimit - 2}},
-		{"beyond record budget", v3Usage{math.MaxUint64, 600}},
-		{"insufficient bytes", v3Usage{1, v3ByteLimit - 1}},
-		{"beyond byte budget", v3Usage{1, math.MaxUint64}},
+		{"last record", keyUsage{recordLimit - 1, 600}},
+		{"last bytes", keyUsage{1, byteLimit - 2}},
+		{"beyond record budget", keyUsage{math.MaxUint64, 600}},
+		{"insufficient bytes", keyUsage{1, byteLimit - 1}},
+		{"beyond byte budget", keyUsage{1, math.MaxUint64}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			wire := new(captureV3)
-			c, s := testLegsV3(t, wire, wire)
-			registerV3(t, c, s)
+			wire := new(recordCapture)
+			c, s := testLegs(t, wire, wire)
+			register(t, c, s)
 			before := tc.before
 			c.leg.c2s, s.leg.c2s = before, before
-			ping := fixturesV3()["ping"]
-			if before.seq < v3RecordLimit && before.used <= v3ByteLimit-2 {
-				transferV3(t, c, s, ping)
+			ping := fixtures()["ping"]
+			if before.seq < recordLimit && before.used <= byteLimit-2 {
+				transfer(t, c, s, ping)
 				before.seq++
 				before.used += 2
-			} else if before.used == v3ByteLimit-1 {
+			} else if before.used == byteLimit-1 {
 				// A complete two-byte message cannot fit on receive.
-				wire.frames = [][]byte{make([]byte, len(ping)+v3Tag)}
+				wire.frames = [][]byte{make([]byte, len(ping)+tagSize)}
 			}
-			a.ErrorIs(c.send(t.Context(), ping), errV3Limit)
+			a.ErrorIs(c.send(t.Context(), ping), errLimit)
 			a.Nil(c.leg.keys)
 			b, err := s.receive(t.Context())
-			a.ErrorIs(err, errV3Limit)
+			a.ErrorIs(err, errLimit)
 			a.Nil(b)
 			a.Nil(s.leg.keys)
 			a.Equal(before, c.leg.c2s)
@@ -411,11 +411,11 @@ func TestV3RecordBudget(t *testing.T) {
 	}
 }
 
-func TestV3ConcurrentSends(t *testing.T) {
+func TestConcurrentSends(t *testing.T) {
 	a := require.New(t)
-	wire := new(captureV3)
-	c, s := testLegsV3(t, wire, wire)
-	registerV3(t, c, s)
+	wire := new(recordCapture)
+	c, s := testLegs(t, wire, wire)
+	register(t, c, s)
 	const count = 64
 	results := make(chan error, count)
 	var writes sync.WaitGroup
@@ -443,14 +443,14 @@ func TestV3ConcurrentSends(t *testing.T) {
 	a.Equal(uint64(count+1), s.leg.c2s.seq)
 }
 
-type writeFaultV3 struct {
+type writeFault struct {
 	net.Conn
 	faultAt, calls int
 	short          bool
 	err            error
 }
 
-func (w *writeFaultV3) Write(p []byte) (int, error) {
+func (w *writeFault) Write(p []byte) (int, error) {
 	w.calls++
 	if w.calls == w.faultAt {
 		if w.short {
@@ -461,7 +461,7 @@ func (w *writeFaultV3) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestV3FailedWritesSpendSequence(t *testing.T) {
+func TestFailedWritesSpendSequence(t *testing.T) {
 	for _, tc := range []struct {
 		at    int
 		short bool
@@ -472,41 +472,41 @@ func TestV3FailedWritesSpendSequence(t *testing.T) {
 	} {
 		a := require.New(t)
 		left, right := net.Pipe()
-		conn := &writeFaultV3{Conn: left, faultAt: tc.at, short: tc.short, err: tc.err}
-		c, _ := testLegsV3(t, v3Stream{conn}, v3Stream{right})
+		conn := &writeFault{Conn: left, faultAt: tc.at, short: tc.short, err: tc.err}
+		c, _ := testLegs(t, streamCarrier{conn}, streamCarrier{right})
 		alias := c
-		data := fixturesV3()["join"]
+		data := fixtures()["join"]
 		err := c.send(t.Context(), data)
 		a.ErrorIs(err, cmp.Or(tc.err, io.ErrShortWrite))
-		a.Equal(v3Usage{1, uint64(len(data))}, c.leg.c2s)
+		a.Equal(keyUsage{1, uint64(len(data))}, c.leg.c2s)
 		a.Nil(c.leg.keys)
-		a.ErrorIs(alias.send(t.Context(), data), errV3Closed)
+		a.ErrorIs(alias.send(t.Context(), data), errClosed)
 		a.Equal(tc.at, conn.calls)
 	}
 }
 
-type signalConnV3 struct {
+type signalConn struct {
 	net.Conn
 	ready chan struct{}
 	once  sync.Once
 }
 
-func (c *signalConnV3) Read(p []byte) (int, error) {
+func (c *signalConn) Read(p []byte) (int, error) {
 	c.once.Do(func() { close(c.ready) })
 	return c.Conn.Read(p)
 }
-func (c *signalConnV3) Write(p []byte) (int, error) {
+func (c *signalConn) Write(p []byte) (int, error) {
 	c.once.Do(func() { close(c.ready) })
 	return c.Conn.Write(p)
 }
 
-func TestV3CloseAndCancelBlockedIO(t *testing.T) {
+func TestCloseAndCancelBlockedIO(t *testing.T) {
 	for _, write := range []bool{false, true} {
 		for _, cancelIO := range []bool{false, true} {
 			a := require.New(t)
 			left, right := net.Pipe()
-			signal := &signalConnV3{Conn: left, ready: make(chan struct{})}
-			c, s := testLegsV3(t, v3Stream{signal}, v3Stream{right})
+			signal := &signalConn{Conn: left, ready: make(chan struct{})}
+			c, s := testLegs(t, streamCarrier{signal}, streamCarrier{right})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
@@ -518,7 +518,7 @@ func TestV3CloseAndCancelBlockedIO(t *testing.T) {
 			keys := target.leg.keys
 			go func() {
 				if write {
-					done <- target.send(ctx, fixturesV3()["create"])
+					done <- target.send(ctx, fixtures()["create"])
 				} else {
 					b, err := target.receive(ctx)
 					if b != nil {

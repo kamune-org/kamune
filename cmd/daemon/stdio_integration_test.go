@@ -31,13 +31,13 @@ func TestV3StdioPeer(t *testing.T) {
 	var remote clienttest.Mappings
 	a.NoError(json.Unmarshal(reader.Bytes(), &remote))
 	pool := clienttest.NewPool(t, false)
-	local := broker.V3TestLink(t, pool.Sockets, remote)
+	local := broker.TestLink(t, pool.Sockets, remote)
 	a.NoError(json.NewEncoder(os.Stdout).Encode(local))
 	access := relayleg.PublicAccess()
 	defer access.Close()
 	d := newDaemon(t.Context(), os.Stdout)
 	defer d.cancel()
-	v, err := d.v3Client(relayconn.V3Client{Access: access})
+	v, err := d.v3Client(relayconn.Client{Access: access})
 	a.NoError(err)
 	defer func() { a.NoError(v.close()) }()
 	var installed bool

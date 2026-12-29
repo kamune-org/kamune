@@ -11,113 +11,113 @@ import (
 // A handle is returned only for an originating live registration.
 // Duplicate and late matches can produce a single-use acknowledgment
 // permission. They cannot produce another path or move a deadline.
-type v3Event struct {
-	v3Redacted
-	handle   *v3Handle
-	ack      *v3Acknowledgment
-	delivery v3Delivery
-	response v3Operation
-	decision v3Decision
+type channelEvent struct {
+	redacted
+	handle   *registrationHandle
+	ack      *acknowledgment
+	delivery matchDelivery
+	response operation
+	decision operationDecision
 }
 
-type v3Acknowledgment struct {
-	v3Redacted
+type acknowledgment struct {
+	redacted
 	create uint64
 }
 
-type v3Receipt struct {
-	v3Redacted
-	pending *v3Acknowledgment
+type deliveryReceipt struct {
+	redacted
+	pending *acknowledgment
 	end     time.Time
-	assoc   v3Association
+	assoc   association
 }
 
-func (o *v3ClientOwner) forgetOldest() {
+func (o *clientOwner) forgetOldest() {
 	e := o.receipts.Front()
-	v := o.receipts.Remove(e).(*v3Receipt)
+	v := o.receipts.Remove(e).(*deliveryReceipt)
 	delete(o.late, v.assoc.register.create)
-	*v = v3Receipt{}
+	*v = deliveryReceipt{}
 }
 
-func (o *v3ClientOwner) expire(now time.Time) {
+func (o *clientOwner) expire(now time.Time) {
 	for o.receipts.Len() > 0 {
-		if now.Before(o.receipts.Front().Value.(*v3Receipt).end) {
+		if now.Before(o.receipts.Front().Value.(*deliveryReceipt).end) {
 			break
 		}
 		o.forgetOldest()
 	}
 }
 
-func (o *v3ClientOwner) remember(a v3Association, now time.Time) {
+func (o *clientOwner) remember(a association, now time.Time) {
 	o.expire(now)
-	if o.receipts.Len() == v3HandleLimit {
+	if o.receipts.Len() == handleLimit {
 		o.forgetOldest()
 	}
-	a.register.rid = v3RID{}
-	a.current = v3Operation{}
-	v := &v3Receipt{end: now.Add(v3MatchWait), assoc: a}
+	a.register.rid = routingID{}
+	a.current = operation{}
+	v := &deliveryReceipt{end: now.Add(matchWait), assoc: a}
 	o.late[a.register.create] = o.receipts.PushBack(v)
 }
 
 // Called after full validation against the original association.
 // Freeze even a late first result so a conflicting repeat cannot
 // change the address, match ID, reference or invitation acceptance.
-func (o *v3ClientOwner) receipt(op v3Operation) *v3Acknowledgment {
-	v := o.late[op.create].Value.(*v3Receipt)
+func (o *clientOwner) receipt(op operation) *acknowledgment {
+	v := o.late[op.create].Value.(*deliveryReceipt)
 	a := &v.assoc
 	a.ref, a.match, a.peer = op.ref, op.match, op.peer
 	a.instance, a.expiry = op.instance, op.expiry
-	v.pending = &v3Acknowledgment{create: op.create}
+	v.pending = &acknowledgment{create: op.create}
 	o.signal()
 	return v.pending
 }
 
-func (o *v3ClientOwner) acknowledge(
-	ticket *v3Acknowledgment,
-) (v3Handoff, error) {
+func (o *clientOwner) acknowledge(
+	ticket *acknowledgment,
+) (recordHandoff, error) {
 	return o.ackWrite(nil, ticket)
 }
 
-func (o *v3ClientOwner) ackWrite(
-	w *v3BrokerWriter, ticket *v3Acknowledgment,
-) (v3Handoff, error) {
+func (o *clientOwner) ackWrite(
+	w *brokerWriter, ticket *acknowledgment,
+) (recordHandoff, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return o.ackLocked(w, ticket)
 }
 
-func (o *v3ClientOwner) ackLocked(
-	w *v3BrokerWriter, ticket *v3Acknowledgment,
-) (v3Handoff, error) {
+func (o *clientOwner) ackLocked(
+	w *brokerWriter, ticket *acknowledgment,
+) (recordHandoff, error) {
 	c := o.c
 	if err := o.check(); err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	if err := o.canWrite(w); err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	if ticket == nil || o.late[ticket.create] == nil {
-		return v3Handoff{}, errV3Association
+		return recordHandoff{}, errAssociation
 	}
-	v := o.late[ticket.create].Value.(*v3Receipt)
+	v := o.late[ticket.create].Value.(*deliveryReceipt)
 	if v.pending != ticket {
-		return v3Handoff{}, errV3Association
+		return recordHandoff{}, errAssociation
 	}
 	v.pending = nil
 	if !c.clock.Now().Before(v.end) {
-		return v3Handoff{}, errV3Expired
+		return recordHandoff{}, errExpired
 	}
 	a := &v.assoc
-	op := v3Operation{
-		kind: v3Ack, v3Tuple: a.register.v3Tuple, ref: a.ref, match: a.match,
+	op := operation{
+		kind: opAck, opTuple: a.register.opTuple, ref: a.ref, match: a.match,
 	}
 	if !a.accepts(c.id, op) || !a.addresses.permits(a.self, a.peer) {
-		return v3Handoff{}, errV3Association
+		return recordHandoff{}, errAssociation
 	}
 	return o.seal(w, op, a.register.use, func(at time.Time) error {
 		if !at.Before(v.end) {
-			return errV3Expired
+			return errExpired
 		}
 		return nil
 	})
@@ -125,98 +125,98 @@ func (o *v3ClientOwner) ackLocked(
 
 // Authenticate the whole record before using any operation field for
 // lookup. Original use comes from the handle, never the wire length.
-func (o *v3ClientOwner) receive(
-	route v3Route, wire []byte,
-) (v3Event, error) {
+func (o *clientOwner) receive(
+	route wireRoute, wire []byte,
+) (channelEvent, error) {
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
 	return o.receiveLocked(route, wire)
 }
 
-func (o *v3ClientOwner) receiveLocked(
-	route v3Route, wire []byte,
-) (v3Event, error) {
+func (o *clientOwner) receiveLocked(
+	route wireRoute, wire []byte,
+) (channelEvent, error) {
 	c := o.c
 	if err := o.check(); err != nil {
-		return v3Event{}, err
+		return channelEvent{}, err
 	}
 	raw, err := c.openLocked(route, wire)
 	defer clear(raw)
 	if err != nil {
-		return v3Event{}, err
+		return channelEvent{}, err
 	}
 	if c.keys == nil {
-		return v3Event{}, errV3Closed
+		return channelEvent{}, errClosed
 	}
-	if len(raw) < v3Prefix {
-		return v3Event{}, errV3Operation
+	if len(raw) < operationPrefix {
+		return channelEvent{}, errOperation
 	}
-	tuple := tupleV3(raw)
+	tuple := parseTuple(raw)
 	t := o.live[tuple.create]
-	var a *v3Association
+	var a *association
 	if t != nil {
 		a = &t.change.reg.assoc
-	} else if e := o.late[tuple.create]; e != nil && raw[0] == v3Matched {
-		a = &e.Value.(*v3Receipt).assoc
+	} else if e := o.late[tuple.create]; e != nil && raw[0] == opMatched {
+		a = &e.Value.(*deliveryReceipt).assoc
 	} else {
-		return v3Event{}, errV3Association
+		return channelEvent{}, errAssociation
 	}
-	if readAddressV3(c.observed[:]) != a.self {
-		return v3Event{}, errV3Association
+	if readAddress(c.observed[:]) != a.self {
+		return channelEvent{}, errAssociation
 	}
-	op, err := a.check(c.id, raw, v3S2C)
+	op, err := a.check(c.id, raw, s2C)
 	now, authErr := o.authorize(c.clock.Now(), c.active)
 	if authErr != nil {
-		return v3Event{}, authErr
+		return channelEvent{}, authErr
 	}
 	if !c.limits.live(c.start, c.active, now) {
 		c.retire()
-		return v3Event{}, errV3Closed
+		return channelEvent{}, errClosed
 	}
 	if t != nil && o.lostRoute(t, now) {
 		// Local cancellation may already have removed a request in
 		// flight. Only an authenticated match still earns an ACK.
-		if err != nil || op.kind != v3Matched {
-			return v3Event{}, err
+		if err != nil || op.kind != opMatched {
+			return channelEvent{}, err
 		}
 		t = o.live[tuple.create]
 	}
 	if err != nil {
 		// An unsupported code has a specified terminal action. Keep
 		// the codec strict and require the complete pending tuple.
-		if t != nil && len(raw) == v3Prefix+1 && raw[0] == v3Refused &&
-			(raw[v3Prefix] == 0 || raw[v3Prefix] > v3Unknown) &&
-			tuple == a.current.v3Tuple {
+		if t != nil && len(raw) == operationPrefix+1 && raw[0] == opRefused &&
+			(raw[operationPrefix] == 0 || raw[operationPrefix] > unknown) &&
+			tuple == a.current.opTuple {
 			if t.change.check(now) != nil {
-				o.finish(t, now, errV3Uncertain, true)
+				o.finish(t, now, errUncertain, true)
 			} else if !t.change.reg.sent.IsZero() {
-				t.handle.answer(v3Operation{kind: v3Refused, reason: raw[v3Prefix]})
-				o.finish(t, now, errV3Operation, false)
+				t.handle.answer(operation{kind: opRefused, reason: raw[operationPrefix]})
+				o.finish(t, now, errOperation, false)
 			}
 		}
-		return v3Event{}, err
+		return channelEvent{}, err
 	}
 	if t == nil {
 		o.expire(now)
 		if o.late[op.create] == nil {
-			return v3Event{}, errV3Expired
+			return channelEvent{}, errExpired
 		}
-		return v3Event{ack: o.receipt(op)}, nil
+		return channelEvent{ack: o.receipt(op)}, nil
 	}
-	if op.kind == v3Matched {
+	if op.kind == opMatched {
 		return o.deliver(t, op, now)
 	}
 	return o.resolve(t, op, now)
 }
 
-func (o *v3ClientOwner) deliver(
-	t *v3Task, op v3Operation, now time.Time,
-) (v3Event, error) {
-	var event v3Event
+func (o *clientOwner) deliver(
+	t *task, op operation, now time.Time,
+) (channelEvent, error) {
+	var event channelEvent
 	m := t.change
 	var cause error
 	if m.closing {
-		cause = errV3Uncertain
+		cause = errUncertain
 	} else {
 		cutoff := m.reg.wait
 		d, err := m.reg.matched(now, o.c.id, op)
@@ -225,8 +225,8 @@ func (o *v3ClientOwner) deliver(
 			// Decide replacement before making this result visible.
 			at, lost := g.path.accept(o, op, now, cutoff)
 			if lost != nil {
-				o.finish(t, now, errV3Uncertain, true)
-				return v3Event{ack: o.receipt(op)}, nil
+				o.finish(t, now, errUncertain, true)
+				return channelEvent{ack: o.receipt(op)}, nil
 			}
 			now, d.accepted = at, at
 		}
@@ -236,14 +236,14 @@ func (o *v3ClientOwner) deliver(
 			if t.handle.pair == nil {
 				event.handle, event.response, event.delivery = t.handle, op, d
 			}
-		} else if errors.Is(err, errV3Expired) ||
+		} else if errors.Is(err, errExpired) ||
 			errors.Is(err, invitation.ErrExpired) {
-			cause = errV3Uncertain
+			cause = errUncertain
 		} else {
 			if m.reg.wait.IsZero() {
 				o.finish(t, now, err, false)
 			}
-			return v3Event{}, err
+			return channelEvent{}, err
 		}
 	}
 	o.finish(t, now, cause, true)
@@ -251,26 +251,26 @@ func (o *v3ClientOwner) deliver(
 	return event, nil
 }
 
-func (o *v3ClientOwner) resolve(
-	t *v3Task, op v3Operation, now time.Time,
-) (v3Event, error) {
+func (o *clientOwner) resolve(
+	t *task, op operation, now time.Time,
+) (channelEvent, error) {
 	m := t.change
 	d, err := m.resolve(now, o.c.id, op, o.loss, rand.N(o.renewal+1))
 	if err != nil {
 		if m.reg.wait.IsZero() {
-			o.finish(t, now, errV3Uncertain, true)
+			o.finish(t, now, errUncertain, true)
 		}
-		return v3Event{}, err
+		return channelEvent{}, err
 	}
 	if m.reg.wait.IsZero() {
 		t.handle.answer(op)
 		var cause error
 		remember := false
-		if op.kind == v3Refused {
-			cause = errV3Denied
-			remember = m.reg.assoc.current.kind != v3Register
-			if op.reason == v3Unknown {
-				remember, cause = true, errV3Uncertain
+		if op.kind == opRefused {
+			cause = errDenied
+			remember = m.reg.assoc.current.kind != opRegister
+			if op.reason == unknown {
+				remember, cause = true, errUncertain
 			}
 		}
 		o.finish(t, now, cause, remember)
@@ -279,7 +279,7 @@ func (o *v3ClientOwner) resolve(
 		o.signal()
 	}
 	if t.handle.pair != nil {
-		return v3Event{}, nil
+		return channelEvent{}, nil
 	}
-	return v3Event{handle: t.handle, response: op, decision: d}, nil
+	return channelEvent{handle: t.handle, response: op, decision: d}, nil
 }

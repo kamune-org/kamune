@@ -17,29 +17,29 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
 
-func restartNewV3(t *testing.T, n *udptest.Net, l, d chatLocalV3) (*pinnedV3, *pinnedV3) {
+func restartNew(t *testing.T, n *udptest.Net, l, d chatLocal) (*pinned, *pinned) {
 	t.Helper()
-	serveV3(t, socketV3(t, n, serverAddrV3))
-	return newChannelV3(t, socketV3(t, n, clientAddrV3), l, engine.V3Listen),
-		newChannelV3(t, socketV3(t, n, otherAddrV3), d, engine.V3Dial)
+	serve(t, testSocket(t, n, serverAddr))
+	return newChannel(t, testSocket(t, n, clientAddr), l, engine.V3Listen),
+		newChannel(t, testSocket(t, n, otherAddr), d, engine.V3Dial)
 }
 
 // Exit during a reversed-role exchange, without closing either store
 // or canceling the dialer. The listener has committed but the dialer
 // has received no authenticated Confirm.
-func TestV3PinnedNewProcessExit(t *testing.T) {
+func TestPinnedNewProcessExit(t *testing.T) {
 	const stopped = 46
 	a := require.New(t)
 	if args := flag.Args(); len(args) == 3 && args[0] == "paired-new-confirm-exit" {
-		left := diskPairOwnerV3(t, args[1], []byte("test"))
-		right := diskPairOwnerV3(t, args[2], []byte("test"))
+		left := diskPairOwner(t, args[1], []byte("test"))
+		right := diskPairOwner(t, args[2], []byte("test"))
 		n := udptest.New()
-		lp, dp := restartNewV3(t, n, left, right)
+		lp, dp := restartNew(t, n, left, right)
 		l, d := lp.pairedContact(t, left, right), dp.pairedContact(t, right, left)
 		before := left.state(t)
-		ctx := timedPairCtxV3(t)
-		matchNewV3(t, ctx, l, d)
-		_, pending := dropNewConfirmV3(t, ctx, ctx, n, l, d)
+		ctx := timedPairCtx(t)
+		matchNew(t, ctx, l, d)
+		_, pending := dropNewConfirm(t, ctx, ctx, n, l, d)
 		a.Equal(peerstate.Listener, l.attached(t, before).LastRole)
 		d.drained(t)
 		a.Empty(pending)
@@ -49,12 +49,12 @@ func TestV3PinnedNewProcessExit(t *testing.T) {
 		}
 		os.Exit(stopped)
 	}
-	first, second := saveNewPairV3(t)
+	first, second := saveNewPair(t)
 	exe, err := os.Executable()
 	a.NoError(err)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestV3PinnedNewProcessExit$", "--", "paired-new-confirm-exit", first.path, second.path)
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestPinnedNewProcessExit$", "--", "paired-new-confirm-exit", first.path, second.path)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	a.ErrorAs(err, &exit, "%s", out)
@@ -63,15 +63,15 @@ func TestV3PinnedNewProcessExit(t *testing.T) {
 	var unclean *peerstate.Entry
 	for range 2 {
 		left, right := first.reopen(t), second.reopen(t)
-		lp, dp := restartNewV3(t, udptest.New(), left, right)
+		lp, dp := restartNew(t, udptest.New(), left, right)
 		// Use valid fresh signaling on both sides. A dialer's orphan
 		// blocks selection itself, before registration can emit an RID.
-		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
+		goal := pinTarget(t, serverAddr, engine.V3Dial)
 		route, err := dp.selectRoute(t.Context(), right.peers, left.id, goal)
 		a.ErrorIs(err, peerstate.ErrEligibility)
 		a.Zero(route)
 		lp.routeFor(t, left, right).Close()
-		for _, p := range []*pinnedV3{lp, dp} {
+		for _, p := range []*pinned{lp, dp} {
 			p.noRouteTraffic(t)
 			p.close()
 		}
@@ -86,7 +86,7 @@ func TestV3PinnedNewProcessExit(t *testing.T) {
 
 // Only the listener has a new session. Its first recovered checkpoint
 // and routing pool must survive the second reopen unchanged.
-func (saved savedNewPeerV3) checkRestart(t *testing.T, local chatLocalV3, role peerstate.Role) *peerstate.Entry {
+func (saved savedNewPeer) checkRestart(t *testing.T, local chatLocal, role peerstate.Role) *peerstate.Entry {
 	t.Helper()
 	a := require.New(t)
 	state := local.state(t)

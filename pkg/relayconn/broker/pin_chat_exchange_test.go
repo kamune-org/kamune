@@ -17,34 +17,34 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type chatLocalV3 struct {
-	v3Redacted
+type chatLocal struct {
+	redacted
 	peers peer.V3BrokerPeers
 	store engine.V3Owner
 	id    attest.PublicIdentity
 }
 
-func chatOwnerV3(t testing.TB, store engine.V3Owner) chatLocalV3 {
+func chatOwner(t testing.TB, store engine.V3Owner) chatLocal {
 	t.Helper()
 	a := require.New(t)
 	peers, err := peer.V3TestOpenBrokerPeers(t.Context(), store)
 	a.NoError(err)
-	return chatWithV3(t, store, peers)
+	return chatWith(t, store, peers)
 }
 
-func chatWithV3(t testing.TB, store engine.V3Owner, peers peer.V3BrokerPeers) chatLocalV3 {
+func chatWith(t testing.TB, store engine.V3Owner, peers peer.V3BrokerPeers) chatLocal {
 	t.Helper()
 	a := require.New(t)
 	t.Cleanup(func() { a.NoError(peers.Close()) })
-	return chatLocalV3{peers: peers, store: store, id: store.Key.Identity()}
+	return chatLocal{peers: peers, store: store, id: store.Key.Identity()}
 }
 
-func chatMemoryV3(t testing.TB) chatLocalV3 {
+func chatMemory(t testing.TB) chatLocal {
 	t.Helper()
-	return chatOwnerV3(t, newChatStoreV3(t))
+	return chatOwner(t, newChatStore(t))
 }
 
-func newChatStoreV3(t testing.TB) engine.V3Owner {
+func newChatStore(t testing.TB) engine.V3Owner {
 	t.Helper()
 	a := require.New(t)
 	store, err := engine.V3TestMemory()
@@ -53,14 +53,14 @@ func newChatStoreV3(t testing.TB) engine.V3Owner {
 	return store
 }
 
-func (p chatLocalV3) pin(t testing.TB) attest.PublicIdentity {
+func (p chatLocal) pin(t testing.TB) attest.PublicIdentity {
 	t.Helper()
 	r, err := p.store.Pins.Snapshot(t.Context())
 	require.New(t).NoError(err)
 	return r.Identity
 }
 
-func (p chatLocalV3) state(t testing.TB) *peerstate.Ledger {
+func (p chatLocal) state(t testing.TB) *peerstate.Ledger {
 	t.Helper()
 	var state *peerstate.Ledger
 	err := p.store.Ledger.Read(nil, func(l *peerstate.Ledger) error {
@@ -72,14 +72,14 @@ func (p chatLocalV3) state(t testing.TB) *peerstate.Ledger {
 	return state
 }
 
-type chatCheckV3 struct {
-	v3Redacted
+type chatCheck struct {
+	redacted
 	want   peer.V3BrokerComparison
 	calls  atomic.Int32
 	prompt func(context.Context) error
 }
 
-func (v *chatCheckV3) verify(ctx context.Context, c peer.V3BrokerComparison) error {
+func (v *chatCheck) verify(ctx context.Context, c peer.V3BrokerComparison) error {
 	if v.calls.Add(1) != 1 || c != v.want {
 		return peer.ErrVerification
 	}
@@ -89,30 +89,30 @@ func (v *chatCheckV3) verify(ctx context.Context, c peer.V3BrokerComparison) err
 	return ctx.Err()
 }
 
-type chatPairV3 struct {
-	v3Redacted
-	l                invitingV3
-	paths            *pinPathsV3
-	listen, dial     chatLocalV3
-	issuer, redeemer *pinChatV3
-	left, right      *chatCheckV3
+type chatPair struct {
+	redacted
+	l                inviting
+	paths            *pinPaths
+	listen, dial     chatLocal
+	issuer, redeemer *pinChat
+	left, right      *chatCheck
 }
 
-func newChatPairV3(t testing.TB, l invitingV3, listen, dial chatLocalV3) *chatPairV3 {
+func newChatPair(t testing.TB, l inviting, listen, dial chatLocal) *chatPair {
 	t.Helper()
-	c := &chatPairV3{l: l, paths: l.paths(t), listen: listen, dial: dial}
-	c.left = &chatCheckV3{want: peer.V3BrokerComparison{
+	c := &chatPair{l: l, paths: l.paths(t), listen: listen, dial: dial}
+	c.left = &chatCheck{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
 		Local:   listen.id, Candidate: dial.id, Role: peer.V3BrokerListen, Pinned: listen.pin(t) == dial.id,
 	}}
-	c.right = &chatCheckV3{want: peer.V3BrokerComparison{
+	c.right = &chatCheck{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
 		Local:   dial.id, Candidate: listen.id, Role: peer.V3BrokerDial, Pinned: dial.pin(t) == listen.id,
 	}}
 	return c
 }
 
-func (c *chatPairV3) offer(t testing.TB, ctx context.Context, expected attest.PublicIdentity, until time.Time) (string, uint64) {
+func (c *chatPair) offer(t testing.TB, ctx context.Context, expected attest.PublicIdentity, until time.Time) (string, uint64) {
 	t.Helper()
 	a := require.New(t)
 	l := c.l
@@ -127,12 +127,12 @@ func (c *chatPairV3) offer(t testing.TB, ctx context.Context, expected attest.Pu
 	return link, expiry
 }
 
-func (c *chatPairV3) join(t testing.TB, ctx context.Context, addr netip.AddrPort, link string, expected attest.PublicIdentity) {
+func (c *chatPair) join(t testing.TB, ctx context.Context, addr netip.AddrPort, link string, expected attest.PublicIdentity) {
 	t.Helper()
 	a := require.New(t)
 	l := c.l
-	goal := pinTargetV3(t, l.service.local, engine.V3Dial)
-	d := pinEndpointV3(t, socketV3(t, l.n, addr), l.service.local, goal.Role)
+	goal := pinTarget(t, l.service.local, engine.V3Dial)
+	d := pinEndpoint(t, testSocket(t, l.n, addr), l.service.local, goal.Role)
 	k, err := d.redeemChat(ctx, c.dial.peers, goal, l.service.signer.Identity(), expected, link, c.right.verify)
 	a.NoError(err)
 	c.redeemer = k
@@ -142,22 +142,22 @@ func (c *chatPairV3) join(t testing.TB, ctx context.Context, addr netip.AddrPort
 	a.NoError(l.await(ctx, c.issuer.h, false))
 }
 
-type chatResultV3 struct {
-	v3Redacted
+type chatResult struct {
+	redacted
 	chat peer.V3BrokerChat
 	err  error
 }
 
-func (c *chatPairV3) start() <-chan chatResultV3 {
-	result := make(chan chatResultV3, 1)
+func (c *chatPair) start() <-chan chatResult {
+	result := make(chan chatResult, 1)
 	go func() {
 		left, err := c.issuer.accept(c.paths)
-		result <- chatResultV3{chat: left, err: err}
+		result <- chatResult{chat: left, err: err}
 	}()
 	return result
 }
 
-func (c *chatPairV3) exchange(t testing.TB, ctx context.Context) (chatResultV3, chatResultV3) {
+func (c *chatPair) exchange(t testing.TB, ctx context.Context) (chatResult, chatResult) {
 	t.Helper()
 	done := c.start()
 	chat, err := c.redeemer.dial()
@@ -165,14 +165,14 @@ func (c *chatPairV3) exchange(t testing.TB, ctx context.Context) (chatResultV3, 
 	select {
 	case result := <-done:
 		t.Cleanup(result.chat.Interrupt)
-		return result, chatResultV3{chat: chat, err: err}
+		return result, chatResult{chat: chat, err: err}
 	case <-ctx.Done():
 		t.Fatal("peer exchange failed to return")
-		return chatResultV3{}, chatResultV3{}
+		return chatResult{}, chatResult{}
 	}
 }
 
-func chatTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
+func chatTraffic(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	a.True(left.SameSession(right))
@@ -199,31 +199,31 @@ func chatTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerC
 	}
 }
 
-func TestV3PinnedChatExchange(t *testing.T) {
+func TestPinnedChatExchange(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	l := runningListenerV3(t)
-	listen, dial := chatOwnerV3(t, l.local), chatMemoryV3(t)
-	c := newChatPairV3(t, l, listen, dial)
+	l := runningListener(t)
+	listen, dial := chatOwner(t, l.local), chatMemory(t)
+	c := newChatPair(t, l, listen, dial)
 	link, _ := c.offer(t, ctx, dial.id, time.Now().Add(5*time.Minute))
-	c.join(t, ctx, otherAddrV3, link, listen.id)
+	c.join(t, ctx, otherAddr, link, listen.id)
 	issuer, redeemer := c.issuer, c.redeemer
 	a.NotZero(issuer.h.peerOrder)
 	a.NotZero(redeemer.h.peerOrder)
 	a.False(issuer.h.peerOrder == redeemer.h.peerOrder)
 	_, err := l.owner.take(ctx, issuer.h)
-	a.ErrorIs(err, errV3Association)
-	_, err = c.paths.admit(ctx, l.pinnedV3, issuer.h)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
+	_, err = c.paths.admit(ctx, l.pinned, issuer.h)
+	a.ErrorIs(err, errAssociation)
 	_, err = redeemer.p.dialPath(ctx, redeemer.h)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = issuer.dial()
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = redeemer.accept(c.paths)
-	a.ErrorIs(err, errV3Association)
-	_, err = l.launchFor(ctx, issuer.h, v3Listen, redeemer.h.peerOrder)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
+	_, err = l.launchFor(ctx, issuer.h, roleListen, redeemer.h.peerOrder)
+	a.ErrorIs(err, errAssociation)
 	a.Zero(c.left.calls.Load())
 	a.Zero(c.right.calls.Load())
 	a.Zero(listen.pin(t))
@@ -235,19 +235,19 @@ func TestV3PinnedChatExchange(t *testing.T) {
 	a.Equal(int32(1), c.right.calls.Load())
 	a.Equal(dial.id, listen.pin(t))
 	a.Equal(listen.id, dial.pin(t))
-	chatTrafficV3(t, ctx, left.chat, right.chat)
+	chatTraffic(t, ctx, left.chat, right.chat)
 	_, err = issuer.accept(c.paths)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = redeemer.dial()
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	issuer.cancel()
 	redeemer.cancel()
 	l.replaceGrant(t, listen.store.Brokers, engine.V3Listen)
 	<-l.done
 	redeemer.p.close()
 	a.NoError(c.paths.close(ctx))
-	chatTrafficV3(t, ctx, left.chat, right.chat)
-	for _, p := range []chatLocalV3{listen, dial} {
+	chatTraffic(t, ctx, left.chat, right.chat)
+	for _, p := range []chatLocal{listen, dial} {
 		state := p.state(t)
 		a.Len(state.Sessions, 1)
 		for _, session := range state.Sessions {
@@ -258,7 +258,7 @@ func TestV3PinnedChatExchange(t *testing.T) {
 	}
 	left.chat.Interrupt()
 	right.chat.Interrupt()
-	for _, p := range []chatLocalV3{listen, dial} {
+	for _, p := range []chatLocal{listen, dial} {
 		for _, session := range p.state(t).Sessions {
 			a.Equal(peerstate.Detached, session.State)
 		}
@@ -268,16 +268,16 @@ func TestV3PinnedChatExchange(t *testing.T) {
 // Include the listener's issuance, the dialer's service setup, both
 // registrations, match, path and peer handshake through attachment.
 // Each sample starts from unpaired owners with empty peer pins.
-func BenchmarkV3PinnedChat(b *testing.B) {
+func BenchmarkPinnedChat(b *testing.B) {
 	a := require.New(b)
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		c := chatFixtureV3(b)
+		c := chatFixture(b)
 		ctx, cancel := context.WithTimeout(b.Context(), 10*time.Second)
 		b.StartTimer()
 		text, _ := c.offer(b, ctx, c.dial.id, time.Now().Add(time.Minute))
-		c.join(b, ctx, otherAddrV3, text, c.listen.id)
+		c.join(b, ctx, otherAddr, text, c.listen.id)
 		x, y := c.exchange(b, ctx)
 		b.StopTimer()
 		a.NoError(x.err)
@@ -289,7 +289,7 @@ func BenchmarkV3PinnedChat(b *testing.B) {
 		a.NoError(c.paths.close(ctx))
 		c.l.service.shutdown()
 		cancel()
-		for _, p := range []chatLocalV3{c.listen, c.dial} {
+		for _, p := range []chatLocal{c.listen, c.dial} {
 			a.NoError(p.peers.Close())
 			a.NoError(p.store.Close())
 		}

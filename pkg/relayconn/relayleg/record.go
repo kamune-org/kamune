@@ -14,57 +14,57 @@ import (
 )
 
 const (
-	nonceLen      = chacha20poly1305.NonceSizeX
-	v3RecordLimit = 1 << 30
-	v3ByteLimit   = 1 << 40
-	v3Tag         = chacha20poly1305.Overhead
+	nonceLen    = chacha20poly1305.NonceSizeX
+	recordLimit = 1 << 30
+	byteLimit   = 1 << 40
+	tagSize     = chacha20poly1305.Overhead
 
 	// RFC009 §7 protobuf maxima plus the tag, with both TTLs and
 	// the largest encodable unsigned timestamps where applicable.
-	v3RegisterLimit = 80 + v3Tag
-	v3ReplyLimit    = 79 + v3Tag
+	registerLimit = 80 + tagSize
+	replyLimit    = 79 + tagSize
 )
 
 var (
-	errV3Closed = errors.New("relay leg closed")
-	errV3Limit  = errors.New("relay traffic key exhausted")
-	errV3Order  = errors.New("relay record out of order")
-	errV3Tag    = errors.New("relay record authentication failed")
+	errClosed = errors.New("relay leg closed")
+	errLimit  = errors.New("relay traffic key exhausted")
+	errOrder  = errors.New("relay record out of order")
+	errTag    = errors.New("relay record authentication failed")
 )
 
 // A record operation authenticates bytes only. The test driver owns the
 // transition from the hellos. No live promotion to registration or data
 // traffic is permitted without the independent trust and schema gates.
-type v3Records struct {
-	v3Redacted
-	leg *v3Leg
+type recordState struct {
+	redacted
+	leg *relayLeg
 }
 
 // Transfer provisional traffic material once. Registration still
 // requires a separate proof of trust and a verified record-zero reply.
-func takeRecordsV3(
-	p *v3Provisional, client bool, carrier v3Carrier,
-) (v3Records, error) {
+func takeRecords(
+	p *provisional, client bool, carrier frameCarrier,
+) (recordState, error) {
 	if p == nil {
-		return v3Records{}, errV3Consumed
+		return recordState{}, errConsumed
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.keys == nil {
-		return v3Records{}, errV3Consumed
+		return recordState{}, errConsumed
 	}
-	l := &v3Leg{
+	l := &relayLeg{
 		carrier: carrier, keys: p.keys, ceiling: math.MaxUint16, client: client,
 	}
 	p.keys = nil
-	return v3Records{leg: l}, nil
+	return recordState{leg: l}, nil
 }
 
-type v3Leg struct {
-	v3Redacted
-	carrier  v3Carrier
-	keys     *v3Traffic
-	c2s, s2c v3Usage
+type relayLeg struct {
+	redacted
+	carrier  frameCarrier
+	keys     *trafficKeys
+	c2s, s2c keyUsage
 	ceiling  int
 	// Each I/O direction has a single owner. mu protects the keys,
 	// counters and phase. Neither close nor failure waits for I/O
@@ -74,48 +74,48 @@ type v3Leg struct {
 	registered        bool
 }
 
-type v3Usage struct {
+type keyUsage struct {
 	seq  uint64
 	used uint64
 }
 
-type v3Step struct {
-	usage     *v3Usage
-	material  *v3Direction
-	bounds    v3Bounds
+type trafficStep struct {
+	usage     *keyUsage
+	material  *trafficDirection
+	bounds    frameBounds
 	direction byte
 }
 
 // nextLocked limits the first frame independently of application data.
 // Reaching sequence one never authorizes normal traffic by itself.
-func (l *v3Leg) nextLocked(send bool) (v3Step, error) {
+func (l *relayLeg) nextLocked(send bool) (trafficStep, error) {
 	if l.keys == nil {
-		return v3Step{}, errV3Closed
+		return trafficStep{}, errClosed
 	}
-	var step v3Step
-	first := v3RegisterLimit
+	var step trafficStep
+	first := registerLimit
 	if send == l.client {
 		step.usage, step.material, step.direction = &l.c2s, &l.keys.c2s, 1
 	} else {
 		step.usage, step.material, step.direction = &l.s2c, &l.keys.s2c, 2
-		first = v3ReplyLimit
+		first = replyLimit
 	}
 	n := step.usage
 	maximum := min(l.ceiling, math.MaxUint16)
 	if !l.registered {
 		if n.seq != 0 || step.direction == 2 && l.c2s.seq != 1 {
-			return v3Step{}, errV3Order
+			return trafficStep{}, errOrder
 		}
 		maximum = min(maximum, first)
 	}
-	if n.seq >= v3RecordLimit || n.used >= v3ByteLimit {
-		return v3Step{}, errV3Limit
+	if n.seq >= recordLimit || n.used >= byteLimit {
+		return trafficStep{}, errLimit
 	}
-	step.bounds = v3Bounds{min: v3Tag + 1, max: maximum}
+	step.bounds = frameBounds{min: tagSize + 1, max: maximum}
 	return step, nil
 }
 
-func recordADV3(
+func recordAD(
 	final *[sha512.Size]byte, direction byte, seq uint64,
 ) []byte {
 	ad := append(domain.RelayRecordAD.Prefix(), 'K', 'R', 3, 1, direction)
@@ -125,22 +125,22 @@ func recordADV3(
 
 // protectLocked consumes a send sequence before sealing. For receives,
 // advance only after a successful open. The caller retires on any error.
-func (l *v3Leg) protectLocked(
-	step v3Step, raw []byte, seal bool,
+func (l *relayLeg) protectLocked(
+	step trafficStep, raw []byte, seal bool,
 ) ([]byte, error) {
 	n := step.usage
 	size := len(raw)
 	if !seal {
-		size -= v3Tag
+		size -= tagSize
 	}
-	if size <= 0 || uint64(size) > v3ByteLimit-n.used {
-		return nil, errV3Limit
+	if size <= 0 || uint64(size) > byteLimit-n.used {
+		return nil, errLimit
 	}
 	aead, err := chacha20poly1305.NewX(step.material.key[:])
 	if err != nil {
-		return nil, errV3Exchange
+		return nil, errExchange
 	}
-	ad := recordADV3(&l.keys.final, step.direction, n.seq)
+	ad := recordAD(&l.keys.final, step.direction, n.seq)
 	var nonce [nonceLen]byte
 	nonceAt(&nonce, step.material.base, n.seq)
 	if seal {
@@ -150,17 +150,17 @@ func (l *v3Leg) protectLocked(
 	}
 	plain, err := aead.Open(nil, nonce[:], raw, ad)
 	if err != nil {
-		return nil, errV3Tag
+		return nil, errTag
 	}
 	n.seq++
 	n.used += uint64(size)
 	return plain, nil
 }
 
-func (r v3Records) send(ctx context.Context, plain []byte) error {
+func (r recordState) send(ctx context.Context, plain []byte) error {
 	l := r.leg
 	if l == nil {
-		return errV3Closed
+		return errClosed
 	}
 	l.writes.Lock()
 	defer l.writes.Unlock()
@@ -171,9 +171,9 @@ func (r v3Records) send(ctx context.Context, plain []byte) error {
 		return err
 	}
 	// A local size rejection before sealing is the one recoverable error.
-	if len(plain) == 0 || len(plain) > step.bounds.max-v3Tag {
+	if len(plain) == 0 || len(plain) > step.bounds.max-tagSize {
 		l.mu.Unlock()
-		return errV3Framing
+		return errFraming
 	}
 	if err := ctx.Err(); err != nil {
 		l.retireAndUnlock()
@@ -193,15 +193,15 @@ func (r v3Records) send(ctx context.Context, plain []byte) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.keys == nil {
-		return errV3Closed
+		return errClosed
 	}
 	return nil
 }
 
-func (r v3Records) receive(ctx context.Context) ([]byte, error) {
+func (r recordState) receive(ctx context.Context) ([]byte, error) {
 	l := r.leg
 	if l == nil {
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	l.reads.Lock()
 	defer l.reads.Unlock()
@@ -221,11 +221,11 @@ func (r v3Records) receive(ctx context.Context) ([]byte, error) {
 	l.mu.Lock()
 	if l.keys == nil {
 		l.mu.Unlock()
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	if !step.bounds.fits(len(raw)) {
 		l.retireAndUnlock()
-		return nil, errV3Framing
+		return nil, errFraming
 	}
 	plain, err := l.protectLocked(step, raw, false)
 	if err != nil {
@@ -236,19 +236,19 @@ func (r v3Records) receive(ctx context.Context) ([]byte, error) {
 	return plain, nil
 }
 
-func (r v3Records) close() {
+func (r recordState) close() {
 	if l := r.leg; l != nil {
 		l.mu.Lock()
 		l.retireAndUnlock()
 	}
 }
 
-func (l *v3Leg) retireAndUnlock() {
+func (l *relayLeg) retireAndUnlock() {
 	if l.keys == nil {
 		l.mu.Unlock()
 		return
 	}
-	*l.keys = v3Traffic{}
+	*l.keys = trafficKeys{}
 	l.keys = nil
 	l.mu.Unlock()
 	l.carrier.abort()

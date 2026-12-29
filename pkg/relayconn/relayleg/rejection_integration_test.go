@@ -12,15 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3HandshakeRejection(t *testing.T) {
+func TestHandshakeRejection(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		reply []byte
 		want  error
 	}{
 		{"silence", nil, io.EOF},
-		{"framing", []byte{0}, errV3Framing},
-		{"hello", make([]byte, v3ServerSize), errV3Header},
+		{"framing", []byte{0}, errFraming},
+		{"hello", make([]byte, serverSize), errHeader},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
@@ -31,8 +31,8 @@ func TestV3HandshakeRejection(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				defer remote.Close()
-				wire := v3Stream{remote}
-				_, err := wire.read(ctx, v3Bounds{v3ClientSize, v3ClientSize})
+				wire := streamCarrier{remote}
+				_, err := wire.read(ctx, frameBounds{clientSize, clientSize})
 				if err == nil && tc.reply != nil {
 					err = wire.write(ctx, tc.reply)
 				}
@@ -43,9 +43,9 @@ func TestV3HandshakeRejection(t *testing.T) {
 			_, _, err := StreamCarrier(local).Begin(ctx, access)
 			a.ErrorIs(err, tc.want)
 			if tc.reply == nil {
-				a.NotErrorIs(err, ErrV3HandshakeRejected)
+				a.NotErrorIs(err, ErrHandshakeRejected)
 			} else {
-				a.ErrorIs(err, ErrV3HandshakeRejected)
+				a.ErrorIs(err, ErrHandshakeRejected)
 			}
 			if tc.name == "framing" {
 				a.ErrorIs(<-done, io.ErrClosedPipe)

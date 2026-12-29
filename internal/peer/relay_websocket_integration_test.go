@@ -46,10 +46,10 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 	h, err := relayhub.New(relayhub.Limits{Sessions: 16, Queue: 16, TTLSecs: 60, SessionSecs: 300})
 	a.NoError(err)
 	t.Cleanup(h.Close)
-	service, err := relayconn.V3TestNewService(h, key(), d.Relay(), 16, admit.Rate{PerSecond: 1024, Burst: 1024})
+	service, err := relayconn.TestNewService(h, key(), d.Relay(), 16, admit.Rate{PerSecond: 1024, Burst: 1024})
 	a.NoError(err)
 	endpoint := func(secure bool) *liveRelay {
-		r := &liveRelay{id: d.Identity(), client: relayconn.V3Client{Access: key()}, sockets: make(chan net.Conn, 64)}
+		r := &liveRelay{id: d.Identity(), client: relayconn.Client{Access: key()}, sockets: make(chan net.Conn, 64)}
 		// httptest.Close does not join hijacked WebSocket handlers.
 		var handlers sync.WaitGroup
 		t.Cleanup(handlers.Wait)
@@ -145,7 +145,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	a.True(before.Pool == relaySession(t, d, y).Pool)
 	third := ws.user(t)
 	_, err = third.redeem(ctx, ws.join(), ws.id, l.id(), link, third.verify(l))
-	var refusal *relayconn.V3RefusalError
+	var refusal *relayconn.RefusalError
 	a.ErrorAs(err, &refusal)
 	a.Equal(relaywire.NotFound, refusal.Reason)
 	a.Zero(third.verified.Load())

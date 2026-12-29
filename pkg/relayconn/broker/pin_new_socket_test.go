@@ -15,19 +15,19 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func nativePeerSocketsV3(t testing.TB, extra ...netip.AddrPort) map[netip.AddrPort]net.PacketConn {
-	return V3TestSockets(t, append([]netip.AddrPort{serverAddrV3, clientAddrV3, otherAddrV3}, extra...)...)
+func nativePeerSockets(t testing.TB, extra ...netip.AddrPort) map[netip.AddrPort]net.PacketConn {
+	return TestSockets(t, append([]netip.AddrPort{serverAddr, clientAddr, otherAddr}, extra...)...)
 }
 
-type savedNewPeerV3 struct {
-	v3Redacted
+type savedNewPeer struct {
+	redacted
 	path   string
 	before *peerstate.Ledger
 }
 
 // Return the two sealed stores in the roles for the next attempt,
 // reversing the roles on the original invitation chat.
-func saveNewPairV3(t *testing.T) (savedNewPeerV3, savedNewPeerV3) {
+func saveNewPair(t *testing.T) (savedNewPeer, savedNewPeer) {
 	t.Helper()
 	a := require.New(t)
 	folder := t.TempDir()
@@ -35,9 +35,9 @@ func saveNewPairV3(t *testing.T) (savedNewPeerV3, savedNewPeerV3) {
 	first, second := filepath.Join(folder, "left"), filepath.Join(folder, "right")
 	a.NoError(engine.V3TestCreate(first, pass))
 	a.NoError(engine.V3TestCreate(second, pass))
-	x, y := diskPairOwnerV3(t, first, pass), diskPairOwnerV3(t, second, pass)
-	f := pairOwnersV3(t, true, x, y)
-	chat := f.connect(t, otherAddrV3)
+	x, y := diskPairOwner(t, first, pass), diskPairOwner(t, second, pass)
+	f := pairOwners(t, true, x, y)
+	chat := f.connect(t, otherAddr)
 	chat.selectPair(t, true)
 	chat.authorize(t)
 	chat.confirm(t)
@@ -46,7 +46,7 @@ func saveNewPairV3(t *testing.T) (savedNewPeerV3, savedNewPeerV3) {
 	chat.hi.Interrupt()
 	chat.stopSignaling(t)
 	f.l.service.shutdown()
-	save := func(local chatLocalV3, path string, role peerstate.Role) savedNewPeerV3 {
+	save := func(local chatLocal, path string, role peerstate.Role) savedNewPeer {
 		before := local.state(t)
 		before.Restart()
 		a.Len(before.Sessions, 1)
@@ -57,7 +57,7 @@ func saveNewPairV3(t *testing.T) (savedNewPeerV3, savedNewPeerV3) {
 		}
 		a.NoError(local.peers.Close())
 		a.NoError(local.store.Close())
-		return savedNewPeerV3{path: path, before: before}
+		return savedNewPeer{path: path, before: before}
 	}
 	if x.id == f.listen.id {
 		first, second = second, first
@@ -65,42 +65,42 @@ func saveNewPairV3(t *testing.T) (savedNewPeerV3, savedNewPeerV3) {
 	return save(f.dial, first, peerstate.Dialer), save(f.listen, second, peerstate.Listener)
 }
 
-func (saved savedNewPeerV3) reopen(t *testing.T) chatLocalV3 {
+func (saved savedNewPeer) reopen(t *testing.T) chatLocal {
 	t.Helper()
 	a := require.New(t)
-	p := diskPairOwnerV3(t, saved.path, []byte("test"))
+	p := diskPairOwner(t, saved.path, []byte("test"))
 	a.True(p.id == saved.before.Local)
 	a.NotNil(saved.before.Peers[p.pin(t)])
 	return p
 }
 
 // Open a fresh protected channel using only the saved deployment pin.
-func newChannelV3(t *testing.T, pc net.PacketConn, local chatLocalV3, role engine.V3BrokerRole) *pinnedV3 {
+func newChannel(t *testing.T, pc net.PacketConn, local chatLocal, role engine.V3BrokerRole) *pinned {
 	t.Helper()
-	target := pinTargetV3(t, serverAddrV3, role)
+	target := pinTarget(t, serverAddr, role)
 	target.Automatic = true
-	driver := pinEndpointV3(t, pc, serverAddrV3, role)
-	p := pinOpenV3(t, driver, pinBeginV3(t, local.store.Brokers, target, attest.PublicIdentity{}))
+	driver := pinEndpoint(t, pc, serverAddr, role)
+	p := pinOpen(t, driver, pinBegin(t, local.store.Brokers, target, attest.PublicIdentity{}))
 	require.New(t).NoError(p.automate())
 	return p
 }
 
-func TestV3PinnedNewNativeReopen(t *testing.T) {
+func TestPinnedNewNativeReopen(t *testing.T) {
 	a := require.New(t)
-	first, second := saveNewPairV3(t)
+	first, second := saveNewPair(t)
 	left, right := first.reopen(t), second.reopen(t)
-	pcs := nativePeerSocketsV3(t)
-	_, err := pcs[clientAddrV3].WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.3:4000")))
-	a.ErrorIs(err, errV3Destination)
-	service := serveV3(t, pcs[serverAddrV3])
-	lp := newChannelV3(t, pcs[clientAddrV3], left, engine.V3Listen)
-	dp := newChannelV3(t, pcs[otherAddrV3], right, engine.V3Dial)
+	pcs := nativePeerSockets(t)
+	_, err := pcs[clientAddr].WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.3:4000")))
+	a.ErrorIs(err, errDestination)
+	service := serve(t, pcs[serverAddr])
+	lp := newChannel(t, pcs[clientAddr], left, engine.V3Listen)
+	dp := newChannel(t, pcs[otherAddr], right, engine.V3Dial)
 	l, d := lp.pairedContact(t, left, right), dp.pairedContact(t, right, left)
 	beforeL, beforeD := left.state(t), right.state(t)
-	ctx := timedPairCtxV3(t)
-	matchNewV3(t, ctx, l, d)
+	ctx := timedPairCtx(t)
+	matchNew(t, ctx, l, d)
 	lt, dt := l.startNew(ctx), d.startNew(ctx)
-	listen, dial := newResultV3(t, ctx, lt), newResultV3(t, ctx, dt)
+	listen, dial := newResult(t, ctx, lt), newResult(t, ctx, dt)
 	a.NoError(listen.err)
 	a.NoError(dial.err)
 	le, de := l.attached(t, beforeL), d.attached(t, beforeD)
@@ -110,15 +110,15 @@ func TestV3PinnedNewNativeReopen(t *testing.T) {
 	a.NoError(l.driver.paths.close(ctx))
 	d.close()
 	service.shutdown()
-	newTrafficV3(t, ctx, listen.chat, dial.chat)
+	newTraffic(t, ctx, listen.chat, dial.chat)
 	listen.chat.Interrupt()
 	dial.chat.Interrupt()
-	for i, local := range []chatLocalV3{left, right} {
+	for i, local := range []chatLocal{left, right} {
 		saved := local.state(t)
 		saved.Restart()
 		a.NoError(local.peers.Close())
 		a.NoError(local.store.Close())
-		open := []savedNewPeerV3{first, second}[i].reopen(t)
+		open := []savedNewPeer{first, second}[i].reopen(t)
 		owner := open.pin(t)
 		after := open.state(t)
 		a.NotNil(after.Peers[owner])

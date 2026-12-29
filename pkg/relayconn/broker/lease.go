@@ -8,11 +8,11 @@ import (
 
 // RFC011 §§8 and 12. The configured interval is independent of the
 // service policy for an invitation and of the duration actually granted.
-type v3LeasePolicy struct {
+type leasePolicy struct {
 	interval, invitation time.Duration
 }
 
-func (p v3LeasePolicy) valid() bool {
+func (p leasePolicy) valid() bool {
 	return p.interval >= 20*time.Second && p.interval <= time.Hour &&
 		p.invitation > 0
 }
@@ -20,8 +20,8 @@ func (p v3LeasePolicy) valid() bool {
 // One serialized broker slot. A one-time dial never has a waiting slot.
 // The owner supplies the age limit from first issuance of Ready and
 // separately checks channel ownership, idle time and traffic budgets.
-type v3Lease struct {
-	v3Redacted
+type registrationLease struct {
+	redacted
 	offer           invitation.Offer
 	hard, last, end time.Time
 	interval        time.Duration
@@ -29,20 +29,20 @@ type v3Lease struct {
 
 // Prepare only a fresh, decoded Register after retry and quota checks.
 // The caller rechecks the channel and calls grant at the atomic commit.
-func (p v3LeasePolicy) prepare(
-	receipt, hard time.Time, reg v3Operation,
-) (*v3Lease, error) {
-	if !p.valid() || reg.kind != v3Register {
-		return nil, errV3Operation
+func (p leasePolicy) prepare(
+	receipt, hard time.Time, reg operation,
+) (*registrationLease, error) {
+	if !p.valid() || reg.kind != opRegister {
+		return nil, errOperation
 	}
 	if receipt.IsZero() || !receipt.Before(hard) {
-		return nil, errV3Expired
+		return nil, errExpired
 	}
-	l := &v3Lease{hard: hard, last: receipt, interval: p.interval}
+	l := &registrationLease{hard: hard, last: receipt, interval: p.interval}
 	switch reg.use {
-	case v3Once:
-		if reg.role != v3Listen || reg.instance != (v3Instance{}) {
-			return nil, errV3Operation
+	case useOnce:
+		if reg.role != roleListen || reg.instance != (instanceID{}) {
+			return nil, errOperation
 		}
 		offer, err := invitation.Issue(receipt, reg.created, reg.expiry,
 			p.invitation, hard)
@@ -50,25 +50,27 @@ func (p v3LeasePolicy) prepare(
 			return nil, err
 		}
 		l.offer = offer
-	case v3Reuse:
-		if reg.role != v3Listen && reg.role != v3Dial {
-			return nil, errV3Operation
+	case useReusable:
+		if reg.role != roleListen && reg.role != roleDial {
+			return nil, errOperation
 		}
 	default:
-		return nil, errV3Operation
+		return nil, errOperation
 	}
 	return l, nil
 }
 
 // Check the prior lease before renewing. A bad clock, owner retirement
 // or expiry is terminal. An uncommitted slot has no end yet.
-func (l *v3Lease) check(now time.Time) (invitation.Acceptance, error) {
+func (l *registrationLease) check(
+	now time.Time,
+) (invitation.Acceptance, error) {
 	if l.hard.IsZero() {
-		return invitation.Acceptance{}, errV3Closed
+		return invitation.Acceptance{}, errClosed
 	}
 	if now.IsZero() || now.Before(l.last) {
 		l.retire()
-		return invitation.Acceptance{}, errV3Clock
+		return invitation.Acceptance{}, errClock
 	}
 	l.last = now
 	var accepted invitation.Acceptance
@@ -82,14 +84,14 @@ func (l *v3Lease) check(now time.Time) (invitation.Acceptance, error) {
 	}
 	if !now.Before(l.hard) || !l.end.IsZero() && !now.Before(l.end) {
 		l.retire()
-		return invitation.Acceptance{}, errV3Expired
+		return invitation.Acceptance{}, errExpired
 	}
 	return accepted, nil
 }
 
-func (l *v3Lease) live(now time.Time) error {
+func (l *registrationLease) live(now time.Time) error {
 	if l.end.IsZero() {
-		return errV3Lease
+		return errLease
 	}
 	_, err := l.check(now)
 	return err
@@ -97,17 +99,17 @@ func (l *v3Lease) live(now time.Time) error {
 
 // These fields are copied into Registered once. A cached response
 // never calls grant and cannot advance a deadline.
-type v3Grant struct {
-	v3Redacted
-	instance v3Instance
+type leaseGrant struct {
+	redacted
+	instance instanceID
 	expiry   uint64
 	seconds  uint32
 }
 
-func (l *v3Lease) grant(now time.Time) (v3Grant, error) {
+func (l *registrationLease) grant(now time.Time) (leaseGrant, error) {
 	accepted, err := l.check(now)
 	if err != nil {
-		return v3Grant{}, err
+		return leaseGrant{}, err
 	}
 	left := min(l.interval, l.hard.Sub(now))
 	if !accepted.Until.IsZero() {
@@ -116,16 +118,16 @@ func (l *v3Lease) grant(now time.Time) (v3Grant, error) {
 	grant := left.Truncate(time.Second)
 	if grant <= 0 {
 		// An unsuccessful refresh leaves the old lease intact.
-		return v3Grant{}, errV3Lease
+		return leaseGrant{}, errLease
 	}
 	l.end = now.Add(grant)
-	return v3Grant{
+	return leaseGrant{
 		seconds: uint32(grant / time.Second), expiry: accepted.Expiry,
-		instance: v3Instance{value: accepted.Instance},
+		instance: instanceID{value: accepted.Instance},
 	}, nil
 }
 
-func (l *v3Lease) retire() {
+func (l *registrationLease) retire() {
 	l.offer.Retire()
 	l.hard, l.end = time.Time{}, time.Time{}
 }

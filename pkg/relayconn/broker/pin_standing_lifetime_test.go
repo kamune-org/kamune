@@ -13,26 +13,26 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3PinnedStandingPending(t *testing.T) {
+func TestPinnedStandingPending(t *testing.T) {
 	for _, what := range []string{"stop", "selection", "owner", "suspension", "disagree"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			f := pairingFixtureV3(t, true)
-			ls, ds := fixtureRegistrationV3(t, f, f.dial, f.listen, what == "disagree", nil)
-			l, d := newContactV3(ls, f.listen, f.dial), newContactV3(ds, f.dial, f.listen)
-			ctx := timedPairCtxV3(t)
+			f := pairingFixture(t, true)
+			ls, ds := fixtureRegistration(t, f, f.dial, f.listen, what == "disagree", nil)
+			l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
+			ctx := timedPairCtx(t)
 			remote, stop := context.WithCancel(ctx)
 			defer stop()
 			entered, resume := l.pauseNew()
-			s := standingStartV3(t, ctx, l, l.check.verify)
-			standingLeaseV3(t, ctx, l, 1)
-			dial := standingDialV3(t, remote, d)
+			s := standingStart(t, ctx, l, l.check.verify)
+			standingLease(t, ctx, l, 1)
+			dial := standingDial(t, remote, d)
 			select {
 			case <-entered:
 			case <-ctx.Done():
 				t.Fatal("listener verifier not reached")
 			}
-			h := standingLeaseV3(t, ctx, l, 2)
+			h := standingLease(t, ctx, l, 2)
 			a.NotZero(d.local.state(t).Peers[l.local.id].Markers)
 			var want error
 			switch what {
@@ -62,28 +62,28 @@ func TestV3PinnedStandingPending(t *testing.T) {
 				resume()
 				want = peerstate.ErrStale
 			}
-			a.ErrorIs(endStandingV3(t, s), want)
+			a.ErrorIs(endStanding(t, s), want)
 			a.True(s.published.settled == h.settled)
 			a.NoError(<-s.published.settled)
 			a.Zero(f.l.service.counts().waiting)
-			x := standingResultV3(t, ctx, s)
+			x := standingResult(t, ctx, s)
 			a.True(x.transport)
 			a.Error(x.err)
 			a.Zero(x.chat)
 			if what != "disagree" {
 				stop()
 			}
-			y := newResultV3(t, ctx, dial)
+			y := newResult(t, ctx, dial)
 			a.Error(y.err)
 			a.Zero(y.chat)
 			if what == "disagree" {
 				a.ErrorIs(x.err, peer.ErrOutcome)
 				a.ErrorIs(y.err, peer.ErrOutcome)
 			}
-			a.EqualValues(2, standingCreatesV3(l.pinnedV3))
-			a.EqualValues(1, standingCreatesV3(d.pinnedV3))
+			a.EqualValues(2, standingCreates(l.pinned))
+			a.EqualValues(1, standingCreates(d.pinned))
 			a.Empty(s.total)
-			for _, side := range []*newSideV3{l, d} {
+			for _, side := range []*newSide{l, d} {
 				a.Equal(int32(1), side.check.calls.Load())
 				state := side.local.state(t)
 				a.Empty(state.Sessions)
@@ -97,40 +97,40 @@ func TestV3PinnedStandingPending(t *testing.T) {
 
 // A failed peer check is one outcome, never a reason to retry a dial
 // or bypass verification on the next independent incoming match.
-func TestV3PinnedStandingRefusedPeer(t *testing.T) {
+func TestPinnedStandingRefusedPeer(t *testing.T) {
 	a := require.New(t)
-	f, ls, ds := registrationClockV3(t, nil)
-	l, d := newContactV3(ls, f.listen, f.dial), newContactV3(ds, f.dial, f.listen)
-	ctx := timedPairCtxV3(t)
+	f, ls, ds := registrationClock(t, nil)
+	l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
+	ctx := timedPairCtx(t)
 	var calls atomic.Int32
-	s := standingStartV3(t, ctx, l, func(ctx context.Context, c peer.V3BrokerComparison) error {
+	s := standingStart(t, ctx, l, func(ctx context.Context, c peer.V3BrokerComparison) error {
 		if calls.Add(1) == 1 {
 			return peer.ErrVerification
 		}
 		return l.check.verify(ctx, c)
 	})
-	standingLeaseV3(t, ctx, l, 1)
-	first := standingDialV3(t, ctx, d)
-	x := standingResultV3(t, ctx, s)
+	standingLease(t, ctx, l, 1)
+	first := standingDial(t, ctx, d)
+	x := standingResult(t, ctx, s)
 	a.True(x.transport)
 	a.ErrorIs(x.err, peer.ErrVerification)
 	a.Zero(x.chat)
-	a.Error(newResultV3(t, ctx, first).err)
+	a.Error(newResult(t, ctx, first).err)
 	a.Empty(l.local.state(t).Sessions)
 	a.Empty(d.local.state(t).Sessions)
-	standingLeaseV3(t, ctx, l, 2)
-	other := newContactV3(f.freshDial(t, "192.0.2.84:7421"), f.dial, f.listen)
-	second := standingDialV3(t, ctx, other)
-	y := standingResultV3(t, ctx, s)
-	b := newResultV3(t, ctx, second)
+	standingLease(t, ctx, l, 2)
+	other := newContact(f.freshDial(t, "192.0.2.84:7421"), f.dial, f.listen)
+	second := standingDial(t, ctx, other)
+	y := standingResult(t, ctx, s)
+	b := newResult(t, ctx, second)
 	a.NoError(y.err)
 	a.NoError(b.err)
 	a.Equal(int32(2), calls.Load())
 	a.Equal(int32(1), l.check.calls.Load())
-	a.EqualValues(1, standingCreatesV3(d.pinnedV3))
-	standingLeaseV3(t, ctx, l, 3)
+	a.EqualValues(1, standingCreates(d.pinned))
+	standingLease(t, ctx, l, 3)
 	s.stop()
-	a.ErrorIs(endStandingV3(t, s), context.Canceled)
+	a.ErrorIs(endStanding(t, s), context.Canceled)
 	a.NoError(<-s.published.settled)
-	newTrafficV3(t, ctx, y.chat, b.chat)
+	newTraffic(t, ctx, y.chat, b.chat)
 }

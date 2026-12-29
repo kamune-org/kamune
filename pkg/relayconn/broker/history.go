@@ -9,13 +9,13 @@ import (
 // registrations. The bitmap covers the most recent 256 positions.
 // Evicting a position raises the rejection floor. Neither a gap nor a
 // jump can cause work proportional to an untrusted ID.
-type v3Creates struct {
+type creates struct {
 	top  uint64
 	seen [4]uint64
 }
 
 // As with record replay, change only a copy until commit.
-func (w v3Creates) admit(id uint64) (v3Creates, bool) {
+func (w creates) admit(id uint64) (creates, bool) {
 	if id == 0 {
 		return w, false
 	}
@@ -47,18 +47,18 @@ func (w v3Creates) admit(id uint64) (v3Creates, bool) {
 // A fixed charge for the decoded request, outcome and both queue
 // links. Required operation IDs have a separate, non-evictable budget.
 const (
-	v3ResultCharge = 1024
-	v3SweepBatch   = 64
+	resultCharge = 1024
+	sweepBatch   = 64
 )
 
-type v3HistoryLimits struct {
+type historyLimits struct {
 	ids, results, perChannel int
 	bytes, channelBytes      int
 	retention                time.Duration
 }
 
-func historyCapsV3() v3HistoryLimits {
-	return v3HistoryLimits{
+func historyCaps() historyLimits {
+	return historyLimits{
 		ids: 1 << 22, results: 200000, perChannel: 1024,
 		bytes: 192 << 20, channelBytes: 1 << 20, retention: time.Minute,
 	}
@@ -68,78 +68,78 @@ func historyCapsV3() v3HistoryLimits {
 // Channel transitions also take the channel lock, always after the
 // registry lock. No application callbacks or socket operations may
 // run within these transitions.
-type v3History struct {
-	v3Redacted
-	channels map[*v3Channel]*v3Journal
+type creationHistory struct {
+	redacted
+	channels map[*channelState]*channelJournal
 	last     time.Time
 	recent   list.List
-	limits   v3HistoryLimits
+	limits   historyLimits
 	count    int
 	failed   bool
 }
 
-func newHistoryV3(l v3HistoryLimits) (*v3History, error) {
+func newHistory(l historyLimits) (*creationHistory, error) {
 	if l.ids < 1 || l.results < 1 || l.perChannel < 1 ||
-		l.bytes < v3ResultCharge || l.channelBytes < v3ResultCharge ||
+		l.bytes < resultCharge || l.channelBytes < resultCharge ||
 		l.retention <= 0 {
-		return nil, errV3Limit
+		return nil, errLimit
 	}
-	l.results = min(l.results, l.bytes/v3ResultCharge)
-	l.perChannel = min(l.perChannel, l.channelBytes/v3ResultCharge)
-	return &v3History{
-		channels: make(map[*v3Channel]*v3Journal), limits: l,
+	l.results = min(l.results, l.bytes/resultCharge)
+	l.perChannel = min(l.perChannel, l.channelBytes/resultCharge)
+	return &creationHistory{
+		channels: make(map[*channelState]*channelJournal), limits: l,
 	}, nil
 }
 
 // IDs are scoped to a verified channel instance. They need not be
 // consecutive. The key and original tuple survive every cache eviction.
-type v3Journal struct {
-	v3Redacted
-	history *v3History
-	channel *v3Channel
-	ids     map[uint64]v3Prior
+type channelJournal struct {
+	redacted
+	history *creationHistory
+	channel *channelState
+	ids     map[uint64]prior
 	recent  list.List
-	creates v3Creates
+	creates creates
 }
 
-type v3Prior struct {
-	cached         *v3Cached
+type prior struct {
+	cached         *cached
 	create, number uint64
 }
 
-type v3Cached struct {
-	v3Redacted
-	journal       *v3Journal
+type cached struct {
+	redacted
+	journal       *channelJournal
 	local, shared *list.Element
-	request       v3Operation
-	result        v3Outcome
+	request       operation
+	result        outcome
 }
 
 // Always seal the operation under a fresh outbound record sequence.
 // Keep the original commitment time for accounting, never a new lease.
-type v3Outcome struct {
-	v3Redacted
+type outcome struct {
+	redacted
 	committed time.Time
-	body      v3Operation
+	body      operation
 	use       byte
 }
 
 // Owned by the live registration independently of cache retention.
-type v3Serial struct {
-	v3Redacted
-	journal *v3Journal
-	origin  v3Operation
-	ref     v3Ref
+type serial struct {
+	redacted
+	journal *channelJournal
+	origin  operation
+	ref     registrationRef
 	number  uint64
 }
 
-func (h *v3History) attach(c *v3Channel) (*v3Journal, error) {
+func (h *creationHistory) attach(c *channelState) (*channelJournal, error) {
 	if h.failed || c == nil || c.keys == nil || c.client ||
-		c.id == (v3ID{}) || h.channels[c] != nil {
-		return nil, errV3Closed
+		c.id == (wireID{}) || h.channels[c] != nil {
+		return nil, errClosed
 	}
-	j := &v3Journal{
-		history: h, channel: c, ids: make(map[uint64]v3Prior),
+	j := &channelJournal{
+		history: h, channel: c, ids: make(map[uint64]prior),
 	}
 	h.channels[c] = j
 	return j, nil
@@ -147,20 +147,20 @@ func (h *v3History) attach(c *v3Channel) (*v3Journal, error) {
 
 // Retirement is irreversible. The owner removes the channel's live
 // slots in the same transition before releasing the registry lock.
-func (j *v3Journal) retire() {
+func (j *channelJournal) retire() {
 	if j.channel == nil {
 		return
 	}
 	j.channel.retire()
 	for j.recent.Len() != 0 {
-		discardOldestV3(&j.recent)
+		discardOldest(&j.recent)
 	}
 	delete(j.history.channels, j.channel)
 	j.history.count -= len(j.ids)
-	*j = v3Journal{}
+	*j = channelJournal{}
 }
 
-func (e *v3Cached) discard() {
+func (e *cached) discard() {
 	j := e.journal
 	id := e.request.operation
 	prior := j.ids[id]
@@ -168,27 +168,27 @@ func (e *v3Cached) discard() {
 	j.ids[id] = prior
 	j.recent.Remove(e.local)
 	j.history.recent.Remove(e.shared)
-	*e = v3Cached{}
+	*e = cached{}
 }
 
-func discardOldestV3(q *list.List) {
-	q.Front().Value.(*v3Cached).discard()
+func discardOldest(q *list.List) {
+	q.Front().Value.(*cached).discard()
 }
 
 // Run on the independent sweep and before each transaction. A backlog
 // can wait another batch because a lookup checks its own age too.
-func (h *v3History) sweep(now time.Time) error {
+func (h *creationHistory) sweep(now time.Time) error {
 	if h.failed || now.IsZero() || now.Before(h.last) {
 		h.failed = true
-		return errV3Clock
+		return errClock
 	}
 	h.last = now
-	for range v3SweepBatch {
+	for range sweepBatch {
 		first := h.recent.Front()
 		if first == nil {
 			break
 		}
-		e := first.Value.(*v3Cached)
+		e := first.Value.(*cached)
 		if now.Sub(e.result.committed) < h.limits.retention {
 			break
 		}
@@ -197,36 +197,36 @@ func (h *v3History) sweep(now time.Time) error {
 	return nil
 }
 
-func (j *v3Journal) record(op v3Operation, result v3Outcome) {
+func (j *channelJournal) record(op operation, result outcome) {
 	h := j.history
 	h.count++
 	// Matched has its own delivery deadline and both original
 	// requests. The general cache must never outlive that result.
-	if result.body.kind == v3Matched {
-		j.ids[op.operation] = v3Prior{create: op.create, number: op.number}
+	if result.body.kind == opMatched {
+		j.ids[op.operation] = prior{create: op.create, number: op.number}
 		return
 	}
 	if j.recent.Len() == h.limits.perChannel {
-		discardOldestV3(&j.recent)
+		discardOldest(&j.recent)
 	}
 	if h.recent.Len() == h.limits.results {
-		discardOldestV3(&h.recent)
+		discardOldest(&h.recent)
 	}
-	e := &v3Cached{journal: j, request: op, result: result}
+	e := &cached{journal: j, request: op, result: result}
 	e.local = j.recent.PushBack(e)
 	e.shared = h.recent.PushBack(e)
-	j.ids[op.operation] = v3Prior{e, op.create, op.number}
+	j.ids[op.operation] = prior{e, op.create, op.number}
 }
 
-func refusalV3(t v3Tuple, reason byte) v3Operation {
-	return v3Operation{kind: v3Refused, v3Tuple: t, reason: reason}
+func refusalFor(t opTuple, reason byte) operation {
+	return operation{kind: opRefused, opTuple: t, reason: reason}
 }
 
-func (j *v3Journal) repeat(
-	now time.Time, op v3Operation, prior v3Prior, live *v3Serial,
-) (v3Outcome, error) {
+func (j *channelJournal) repeat(
+	now time.Time, op operation, prior prior, live *serial,
+) (outcome, error) {
 	if prior.create != op.create || prior.number != op.number {
-		return v3Outcome{}, errV3Conflict
+		return outcome{}, errConflict
 	}
 	e := prior.cached
 	if e != nil && now.Sub(e.result.committed) >= j.history.limits.retention {
@@ -235,64 +235,64 @@ func (j *v3Journal) repeat(
 	}
 	if e != nil {
 		if op != e.request {
-			return v3Outcome{}, errV3Conflict
+			return outcome{}, errConflict
 		}
 		// The registry checks retained matches before this cache.
 		// Never resurrect a lease after its live owner is gone.
-		if e.result.body.kind != v3Registered ||
+		if e.result.body.kind != opRegistered ||
 			live != nil && live.ref == e.result.body.ref {
 			return e.result, nil
 		}
 	}
-	return v3Outcome{body: refusalV3(op.v3Tuple, v3Unknown)}, nil
+	return outcome{body: refusalFor(op.opTuple, unknown)}, nil
 }
 
 // Check before preparing a fresh identifier or reserving a slot.
 // Only a zero result with no error permits a new mutation.
-func (j *v3Journal) preflight(
-	now time.Time, op v3Operation, live *v3Serial,
-) (v3Outcome, error) {
+func (j *channelJournal) preflight(
+	now time.Time, op operation, live *serial,
+) (outcome, error) {
 	c, h := j.channel, j.history
 	if c == nil || c.keys == nil {
-		return v3Outcome{}, errV3Closed
+		return outcome{}, errClosed
 	}
 	if err := h.sweep(now); err != nil {
-		return v3Outcome{}, err
+		return outcome{}, err
 	}
 	if !c.limits.live(c.start, c.active, now) {
 		c.retire()
-		return v3Outcome{}, errV3Expired
+		return outcome{}, errExpired
 	}
-	if !op.validTuple(v3C2S) || op.kind == v3Ack {
-		return v3Outcome{}, errV3Operation
+	if !op.validTuple(c2S) || op.kind == opAck {
+		return outcome{}, errOperation
 	}
 	if live != nil && (live.journal != j || live.origin.create != op.create) {
-		return v3Outcome{}, errV3Association
+		return outcome{}, errAssociation
 	}
 	if prior, ok := j.ids[op.operation]; ok {
 		return j.repeat(now, op, prior, live)
 	}
 	if h.count >= h.limits.ids || uint64(len(j.ids)) >= c.limits.records {
 		// No admission, no definitive reply and no forgotten IDs.
-		return v3Outcome{}, errV3Limit
+		return outcome{}, errLimit
 	}
-	if op.kind == v3Register {
+	if op.kind == opRegister {
 		if _, ok := j.creates.admit(op.create); !ok || live != nil {
-			return v3Outcome{}, errV3Conflict
+			return outcome{}, errConflict
 		}
 	} else if live == nil || live.ref != op.ref || live.number+1 != op.number {
-		return v3Outcome{}, errV3Association
+		return outcome{}, errAssociation
 	}
-	return v3Outcome{}, nil
+	return outcome{}, nil
 }
 
 // Retiring a slot leaves the operation IDs, never its old grants.
 // Walk only the bounded channel queue, including any cached refreshes.
-func (j *v3Journal) forgetGrants(create uint64) {
+func (j *channelJournal) forgetGrants(create uint64) {
 	for item := j.recent.Front(); item != nil; {
 		next := item.Next()
-		e := item.Value.(*v3Cached)
-		if e.request.create == create && e.result.body.kind == v3Registered {
+		e := item.Value.(*cached)
+		if e.request.create == create && e.result.body.kind == opRegistered {
 			e.discard()
 		}
 		item = next
@@ -304,10 +304,10 @@ func (j *v3Journal) forgetGrants(create uint64) {
 // separate match history. commit is a synchronous registry transition.
 // An error from it must precede all effects. After success no remaining
 // operation may fail or release the lock before the outcome is recorded.
-func (j *v3Journal) apply(
-	now time.Time, op v3Operation, live *v3Serial,
-	commit func() (v3Operation, error),
-) (v3Outcome, error) {
+func (j *channelJournal) apply(
+	now time.Time, op operation, live *serial,
+	commit func() (operation, error),
+) (outcome, error) {
 	if result, err := j.preflight(now, op, live); err != nil ||
 		result.body.kind != 0 {
 		return result, err
@@ -318,14 +318,14 @@ func (j *v3Journal) apply(
 	}
 	body, err := commit()
 	if err != nil {
-		return v3Outcome{}, err
+		return outcome{}, err
 	}
 	if live != nil {
 		live.number = op.number
 	} else {
 		j.creates, _ = j.creates.admit(op.create)
 	}
-	result := v3Outcome{committed: now, body: body, use: use}
+	result := outcome{committed: now, body: body, use: use}
 	j.record(op, result)
 	return result, nil
 }

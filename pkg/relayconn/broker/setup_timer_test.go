@@ -8,17 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTimerV3(t testing.TB, now *clockV3, s *v3SetupService, jitter uint8) (*v3SetupTimer, *servicePeerV3) {
+func testSetupTimer(t testing.TB, now *testClock, s *setupService, jitter uint8) (*setupTimer, *servicePeer) {
 	t.Helper()
-	approval := v3Approval{pin: s.signer.Identity(), route: clientRouteV3}
-	x, first, err := startSetupV3(reserveV3(now, clientRouteV3), approval, jitter)
+	approval := setupApproval{pin: s.signer.Identity(), route: clientRoute}
+	x, first, err := startSetup(reserve(now, clientRoute), approval, jitter)
 	require.New(t).NoError(err)
 	t.Cleanup(x.attempt.close)
-	p := &servicePeerV3{s: s, route: serverRouteV3, client: x.attempt, id: x.attempt.state.id, probe: first[0]}
+	p := &servicePeer{s: s, route: serverRoute, client: x.attempt, id: x.attempt.state.id, probe: first[0]}
 	return x, p
 }
 
-func awaitRetryV3(t testing.TB, x *v3SetupTimer, now *clockV3, first [][]byte, base time.Duration) [][]byte {
+func awaitRetry(t testing.TB, x *setupTimer, now *testClock, first [][]byte, base time.Duration) [][]byte {
 	t.Helper()
 	a := require.New(t)
 	empty, at, err := x.poll()
@@ -41,13 +41,13 @@ func awaitRetryV3(t testing.TB, x *v3SetupTimer, now *clockV3, first [][]byte, b
 	return copyWire
 }
 
-func TestV3SetupTimerLostFlights(t *testing.T) {
+func TestSetupTimerLostFlights(t *testing.T) {
 	for _, jitter := range []uint8{0, 20} {
 		a := require.New(t)
-		now := timeV3()
-		s := serviceV3(t, now, setupCapsV3())
-		x, p := setupTimerV3(t, now, s, jitter)
-		budget := now.Now().Add(v3SetupBudget)
+		now := newTestClock()
+		s := service(t, now, setupCaps())
+		x, p := testSetupTimer(t, now, s, jitter)
+		budget := now.Now().Add(setupBudget)
 		assertLast := func() {
 			empty, at, err := x.poll()
 			a.NoError(err)
@@ -55,20 +55,20 @@ func TestV3SetupTimerLostFlights(t *testing.T) {
 			a.Equal(budget, at)
 		}
 		accept := func(raw []byte) [][]byte {
-			out, ready, err := x.accept(clientRouteV3, raw)
+			out, ready, err := x.accept(clientRoute, raw)
 			a.NoError(err)
 			a.False(ready)
 			return out.wire
 		}
 		_, _, err := x.poll()
-		a.ErrorIs(err, errV3Flight)
+		a.ErrorIs(err, errFlight)
 		a.NoError(x.written())
-		a.ErrorIs(x.written(), errV3Flight)
+		a.ErrorIs(x.written(), errFlight)
 		p.send(t, p.probe, 1) // lose first B
 		probe := [][]byte{p.probe}
-		second := awaitRetryV3(t, x, now, probe, 500*time.Millisecond)
+		second := awaitRetry(t, x, now, probe, 500*time.Millisecond)
 		p.cookie = p.send(t, second[0], 1)[0]
-		third := awaitRetryV3(t, x, now, probe, time.Second)
+		third := awaitRetry(t, x, now, probe, time.Second)
 		last := p.send(t, third[0], 1)[0]
 		assertLast()
 		p.c = accept(p.cookie)
@@ -90,13 +90,13 @@ func TestV3SetupTimerLostFlights(t *testing.T) {
 		a.Equal(p.c, retry)
 		a.NoError(x.written())
 		for _, piece := range retry {
-			p.reject(t, piece, errV3Retries)
+			p.reject(t, piece, errRetries)
 		}
-		retry = awaitRetryV3(t, x, now, p.c, time.Second)
+		retry = awaitRetry(t, x, now, p.c, time.Second)
 		assertLast()
 		cached := p.send(t, retry[0], 7)
 		a.Equal(p.flight, cached)
-		p.reject(t, retry[1], errV3Retries)
+		p.reject(t, retry[1], errRetries)
 		for i := len(cached) - 1; i >= 0; i-- {
 			wire := accept(cached[i])
 			if i == 0 {
@@ -110,38 +110,38 @@ func TestV3SetupTimerLostFlights(t *testing.T) {
 		a.NoError(x.written())
 		ready := p.send(t, p.confirm, 1)[0]
 		confirm := [][]byte{p.confirm}
-		second = awaitRetryV3(t, x, now, confirm, 500*time.Millisecond)
+		second = awaitRetry(t, x, now, confirm, 500*time.Millisecond)
 		a.Equal(ready, p.send(t, second[0], 1)[0])
-		third = awaitRetryV3(t, x, now, confirm, time.Second)
+		third = awaitRetry(t, x, now, confirm, time.Second)
 		assertLast()
 		p.ready = p.send(t, third[0], 1)[0]
 		a.Equal(ready, p.ready)
 		a.Equal(origin, x.attempt.state.timeZero)
-		_, complete, err := x.accept(clientRouteV3, p.ready)
+		_, complete, err := x.accept(clientRoute, p.ready)
 		a.NoError(err)
 		a.True(complete)
-		_, complete, err = x.accept(clientRouteV3, p.ready)
+		_, complete, err = x.accept(clientRoute, p.ready)
 		a.False(complete)
-		a.ErrorIs(err, errV3Flight)
-		c, err := takeRecordsV3(x.attempt)
+		a.ErrorIs(err, errFlight)
+		c, err := takeRecords(x.attempt)
 		a.NoError(err)
 		a.Equal(origin, c.ch.start)
 		c.close()
 	}
 }
 
-func TestV3SetupTimerNoiseAndDelay(t *testing.T) {
+func TestSetupTimerNoiseAndDelay(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	s := serviceV3(t, now, setupCapsV3())
-	x, p := setupTimerV3(t, now, s, 0)
-	end := now.Now().Add(v3SetupBudget)
+	now := newTestClock()
+	s := service(t, now, setupCaps())
+	x, p := testSetupTimer(t, now, s, 0)
+	end := now.Now().Add(setupBudget)
 	a.NoError(x.written())
 	wrong := bytes.Clone(p.send(t, p.probe, 1)[0])
 	wrong[7]++
 	for range 8 {
 		now.move(250 * time.Millisecond)
-		_, ready, err := x.accept(clientRouteV3, wrong)
+		_, ready, err := x.accept(clientRoute, wrong)
 		a.NoError(err)
 		a.False(ready)
 	}
@@ -155,7 +155,7 @@ func TestV3SetupTimerNoiseAndDelay(t *testing.T) {
 	a.Equal(now.Now().Add(time.Second), next)
 	// Continual invalid input cannot postpone the original cutoff.
 	for now.Now().Before(end) {
-		_, _, err := x.accept(serverRouteV3, wrong)
+		_, _, err := x.accept(serverRoute, wrong)
 		a.NoError(err)
 		wire, _, err := x.poll()
 		a.NoError(err)
@@ -164,59 +164,59 @@ func TestV3SetupTimerNoiseAndDelay(t *testing.T) {
 		}
 		now.move(250 * time.Millisecond)
 	}
-	_, _, err = x.accept(clientRouteV3, wrong)
-	a.ErrorIs(err, errV3Expired)
+	_, _, err = x.accept(clientRoute, wrong)
+	a.ErrorIs(err, errExpired)
 	a.Nil(x.attempt.state.clientKey)
 	a.Empty(x.attempt.state.flight)
-	_, _, err = startSetupV3(reserveV3(now, clientRouteV3), v3Approval{}, 21)
-	a.ErrorIs(err, errV3Limit)
+	_, _, err = startSetup(reserve(now, clientRoute), setupApproval{}, 21)
+	a.ErrorIs(err, errLimit)
 }
 
-func TestV3SetupTimerTerminalFailure(t *testing.T) {
+func TestSetupTimerTerminalFailure(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	s := serviceV3(t, now, setupCapsV3())
-	x, p := setupTimerV3(t, now, s, 0)
+	now := newTestClock()
+	s := service(t, now, setupCaps())
+	x, p := testSetupTimer(t, now, s, 0)
 	a.NoError(x.written())
-	out, _, err := x.accept(clientRouteV3, p.send(t, p.probe, 1)[0])
+	out, _, err := x.accept(clientRoute, p.send(t, p.probe, 1)[0])
 	a.NoError(err)
 	a.NoError(x.written())
 	p.send(t, out.wire[0], 0)
 	proof := p.send(t, out.wire[1], 7)
 	// A rejected envelope is recoverable. A malformed complete
 	// logical hello returns the same error from a discarded state.
-	_, _, err = x.accept(clientRouteV3, proof[0][:20])
+	_, _, err = x.accept(clientRoute, proof[0][:20])
 	a.NoError(err)
-	proof[0][v3SOffset]++
+	proof[0][serverOffset]++
 	for _, piece := range proof {
-		_, _, err = x.accept(clientRouteV3, piece)
+		_, _, err = x.accept(clientRoute, piece)
 	}
-	a.ErrorIs(err, errV3Wire)
+	a.ErrorIs(err, errWire)
 	a.Nil(x.attempt.state.clientKey)
 	_, err = x.deadline()
-	a.ErrorIs(err, errV3Closed)
+	a.ErrorIs(err, errClosed)
 }
 
-func TestV3SetupTimerFirstConfirmLimit(t *testing.T) {
+func TestSetupTimerFirstConfirmLimit(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	s := serviceV3(t, now, setupCapsV3())
-	res := reserveV3(now, clientRouteV3)
+	now := newTestClock()
+	s := service(t, now, setupCaps())
+	res := reserve(now, clientRoute)
 	res.limits.idle = 1
-	approval := v3Approval{pin: s.signer.Identity(), route: clientRouteV3}
-	x, first, err := startSetupV3(res, approval, 0)
+	approval := setupApproval{pin: s.signer.Identity(), route: clientRoute}
+	x, first, err := startSetup(res, approval, 0)
 	a.NoError(err)
 	t.Cleanup(x.attempt.close)
-	p := &servicePeerV3{s: s, route: serverRouteV3}
+	p := &servicePeer{s: s, route: serverRoute}
 	a.NoError(x.written())
-	parts, _, err := x.accept(clientRouteV3, p.send(t, first[0], 1)[0])
+	parts, _, err := x.accept(clientRoute, p.send(t, first[0], 1)[0])
 	a.NoError(err)
 	a.NoError(x.written())
 	p.send(t, parts.wire[0], 0)
 	proof := p.send(t, parts.wire[1], 7)
-	var confirm v3Result
+	var confirm setupResult
 	for _, piece := range proof {
-		confirm, _, err = x.accept(clientRouteV3, piece)
+		confirm, _, err = x.accept(clientRoute, piece)
 		a.NoError(err)
 	}
 	at := now.Now()
@@ -226,15 +226,15 @@ func TestV3SetupTimerFirstConfirmLimit(t *testing.T) {
 	ready := p.send(t, confirm.wire[0], 1)[0]
 	now.move(100 * time.Millisecond)
 	a.NoError(x.written())
-	retry := awaitRetryV3(t, x, now, confirm.wire, 500*time.Millisecond)
+	retry := awaitRetry(t, x, now, confirm.wire, 500*time.Millisecond)
 	a.Equal(ready, p.send(t, retry[0], 1)[0])
 	none, next, err := x.poll()
 	a.NoError(err)
 	a.Empty(none)
 	a.Equal(end, next)
 	now.move(end.Sub(now.Now()))
-	_, complete, err := x.accept(clientRouteV3, ready)
-	a.ErrorIs(err, errV3Expired)
+	_, complete, err := x.accept(clientRoute, ready)
+	a.ErrorIs(err, errExpired)
 	a.False(complete)
 	a.Nil(x.attempt.state.pending)
 }

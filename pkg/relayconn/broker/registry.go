@@ -9,20 +9,20 @@ import (
 	"github.com/kamune-org/kamune/internal/clock"
 )
 
-type v3RegistryLimits struct {
-	history                                v3HistoryLimits
-	requests                               v3RequestLimits
-	lease                                  v3LeasePolicy
+type registryLimits struct {
+	history                                historyLimits
+	requests                               requestLimits
+	lease                                  leasePolicy
 	channels, entries, perChannel, matches int
 	perIP, perNetwork                      int
 	outbound, channelQueue                 int
 	jitter                                 uint8
 }
 
-func registryCapsV3() v3RegistryLimits {
-	return v3RegistryLimits{
-		history: historyCapsV3(), requests: requestCapsV3(),
-		lease:    v3LeasePolicy{interval: time.Minute, invitation: 24 * time.Hour},
+func registryCaps() registryLimits {
+	return registryLimits{
+		history: historyCaps(), requests: requestCaps(),
+		lease:    leasePolicy{interval: time.Minute, invitation: 24 * time.Hour},
 		channels: 4096, entries: 100000, perChannel: 256, matches: 32768,
 		perIP: 256, perNetwork: 2048,
 		outbound: 8192, channelQueue: 64, jitter: 20,
@@ -33,89 +33,90 @@ func registryCapsV3() v3RegistryLimits {
 // Always take mu before the channel locks. The service owner controls
 // all channel transitions. No client credential, pin or token belongs
 // here. The private setup service and tests attach verified channels.
-type v3Registry struct {
-	v3Redacted
+type registry struct {
+	redacted
 	clock                       clock.Clock
 	wake                        chan struct{}
-	rates                       *v3Meters
-	history                     *v3History
-	byID                        map[v3ID]*v3Account
-	waiting                     map[v3RID]*v3Slot
-	refs                        map[v3Ref]bool
-	instances                   map[v3Instance]bool
-	matches                     map[v3Match]int
+	rates                       *rateMeters
+	history                     *creationHistory
+	byID                        map[wireID]*account
+	waiting                     map[routingID]*registrationSlot
+	refs                        map[registrationRef]bool
+	instances                   map[instanceID]bool
+	matches                     map[matchID]int
 	ips                         map[netip.Addr]int
 	networks                    map[netip.Prefix]int
 	channels, entries, outbound list.List
-	retries                     v3RetryHeap
+	retries                     retryHeap
 	ordinary                    int
-	limits                      v3RegistryLimits
+	limits                      registryLimits
 	mu                          sync.Mutex
 	running, closed             bool
 }
 
-type v3Account struct {
-	v3Redacted
-	journal      *v3Journal
-	slots        map[uint64]*v3Slot
-	pending      map[*v3Ticket]*v3Dispatch
-	work, queued map[uint64]v3ClassCounts
+type account struct {
+	redacted
+	journal      *channelJournal
+	slots        map[uint64]*registrationSlot
+	pending      map[*dispatchTicket]*dispatch
+	work, queued map[uint64]classCounts
 	watch        *list.Element
 	addr         netip.AddrPort
 	network      netip.Prefix
-	meter        v3Meter
+	meter        rateMeter
 	ordinary     int
 }
 
 // A slot either waits under a renewable lease or retains one immutable
 // result. The latter consumes capacity until loss of this channel or W.
 // Another channel's retirement cannot remove this recipient's result.
-type v3Slot struct {
-	v3Redacted
-	owner  *v3Account
+type registrationSlot struct {
+	redacted
+	owner  *account
 	watch  *list.Element
-	lease  *v3Lease
-	notice *v3Notice
-	serial v3Serial
-	grant  v3Grant
+	lease  *registrationLease
+	notice *matchNotice
+	serial serial
+	grant  leaseGrant
 }
 
-type v3Notice struct {
-	v3Redacted
-	pending  *v3Dispatch
+type matchNotice struct {
+	redacted
+	pending  *dispatch
 	due      time.Time
-	result   v3Outcome
+	result   outcome
 	index    int
 	attempts uint8
 	acked    bool
 }
 
-func newRegistryV3(
-	c clock.Clock, l v3RegistryLimits,
-) (*v3Registry, error) {
+func newRegistry(
+	c clock.Clock, l registryLimits,
+) (*registry, error) {
 	if c == nil || !l.lease.valid() || l.jitter > 20 ||
 		l.outbound < 2 || l.channelQueue < 2 ||
 		min(l.channels, l.entries, l.perChannel, l.matches,
 			l.perIP, l.perNetwork) <= 0 {
-		return nil, errV3Limit
+		return nil, errLimit
 	}
-	h, err := newHistoryV3(l.history)
+	h, err := newHistory(l.history)
 	if err != nil {
 		return nil, err
 	}
-	return &v3Registry{
+	return &registry{
 		clock: c, limits: l, history: h, wake: make(chan struct{}, 1),
-		rates: newMetersV3(c.Now()),
-		byID:  make(map[v3ID]*v3Account), waiting: make(map[v3RID]*v3Slot),
-		refs: make(map[v3Ref]bool), instances: make(map[v3Instance]bool),
-		matches: make(map[v3Match]int), ips: make(map[netip.Addr]int),
+		rates:   newMeters(c.Now()),
+		byID:    make(map[wireID]*account),
+		waiting: make(map[routingID]*registrationSlot),
+		refs:    make(map[registrationRef]bool), instances: make(map[instanceID]bool),
+		matches: make(map[matchID]int), ips: make(map[netip.Addr]int),
 		networks: make(map[netip.Prefix]int),
 	}, nil
 }
 
-func (r *v3Registry) attach(c *v3Channel) error {
+func (r *registry) attach(c *channelState) error {
 	if c == nil {
-		return errV3Closed
+		return errClosed
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -125,31 +126,31 @@ func (r *v3Registry) attach(c *v3Channel) error {
 }
 
 // The setup owner holds both locks through first Ready handoff.
-func (r *v3Registry) attachLocked(c *v3Channel) error {
+func (r *registry) attachLocked(c *channelState) error {
 	now := r.clock.Now()
 	if err := r.history.sweep(now); err != nil {
 		return err
 	}
 	if r.channels.Len() >= r.limits.channels {
-		return errV3Limit
+		return errLimit
 	}
 	if r.closed || r.byID[c.id] != nil ||
 		!c.limits.live(c.start, c.active, now) {
-		return errV3Closed
+		return errClosed
 	}
-	addr := readAddressV3(c.observed[:])
+	addr := readAddress(c.observed[:])
 	if addr.Port() == 0 || addr != c.route.remote {
-		return errV3Source
+		return errSource
 	}
 	j, err := r.history.attach(c)
 	if err != nil {
 		return err
 	}
-	a := &v3Account{
-		journal: j, slots: make(map[uint64]*v3Slot), addr: addr,
-		pending: make(map[*v3Ticket]*v3Dispatch),
-		queued:  make(map[uint64]v3ClassCounts),
-		network: networkV3(addr.Addr()),
+	a := &account{
+		journal: j, slots: make(map[uint64]*registrationSlot), addr: addr,
+		pending: make(map[*dispatchTicket]*dispatch),
+		queued:  make(map[uint64]classCounts),
+		network: networkPrefix(addr.Addr()),
 	}
 	a.watch = r.channels.PushBack(a)
 	r.byID[c.id] = a
@@ -157,7 +158,7 @@ func (r *v3Registry) attachLocked(c *v3Channel) error {
 }
 
 // The caller holds both locks and has sampled time again at commit.
-func (r *v3Registry) current(a *v3Account, now time.Time) bool {
+func (r *registry) current(a *account, now time.Time) bool {
 	c := a.journal.channel
 	if c == nil {
 		return false
@@ -169,7 +170,7 @@ func (r *v3Registry) current(a *v3Account, now time.Time) bool {
 	return true
 }
 
-func (r *v3Registry) detach(c *v3Channel) {
+func (r *registry) detach(c *channelState) {
 	if c == nil {
 		return
 	}
@@ -182,7 +183,7 @@ func (r *v3Registry) detach(c *v3Channel) {
 	}
 }
 
-func (r *v3Registry) drop(a *v3Account) {
+func (r *registry) drop(a *account) {
 	for _, p := range a.pending {
 		r.release(p)
 	}
@@ -194,24 +195,24 @@ func (r *v3Registry) drop(a *v3Account) {
 	}
 }
 
-func (r *v3Registry) add(slot *v3Slot) {
+func (r *registry) add(slot *registrationSlot) {
 	a := slot.owner
 	a.slots[slot.serial.origin.create] = slot
 	r.refs[slot.serial.ref] = true
 	slot.watch = r.entries.PushBack(slot)
 }
 
-func (r *v3Registry) wait(slot *v3Slot) {
+func (r *registry) wait(slot *registrationSlot) {
 	r.add(slot)
 	r.waiting[slot.serial.origin.rid] = slot
 	r.ips[slot.owner.addr.Addr()]++
 	r.networks[slot.owner.network]++
-	if id := slot.grant.instance; id != (v3Instance{}) {
+	if id := slot.grant.instance; id != (instanceID{}) {
 		r.instances[id] = true
 	}
 }
 
-func releaseV3[K comparable](counts map[K]int, key K) bool {
+func release[K comparable](counts map[K]int, key K) bool {
 	if counts[key] == 1 {
 		delete(counts, key)
 		return true
@@ -222,16 +223,16 @@ func releaseV3[K comparable](counts map[K]int, key K) bool {
 
 // Stop matching and renewal. A committed match transfers the instance
 // reservation to its two results until the last recipient is removed.
-func (r *v3Registry) stopWaiting(s *v3Slot) {
+func (r *registry) stopWaiting(s *registrationSlot) {
 	delete(r.waiting, s.serial.origin.rid)
-	releaseV3(r.ips, s.owner.addr.Addr())
-	releaseV3(r.networks, s.owner.network)
+	release(r.ips, s.owner.addr.Addr())
+	release(r.networks, s.owner.network)
 	s.lease.retire()
 	s.lease = nil
 	s.serial.journal.forgetGrants(s.serial.origin.create)
 }
 
-func (r *v3Registry) remove(s *v3Slot) {
+func (r *registry) remove(s *registrationSlot) {
 	create := s.serial.origin.create
 	if s.owner.slots[create] != s {
 		return
@@ -245,7 +246,7 @@ func (r *v3Registry) remove(s *v3Slot) {
 	} else {
 		r.stopDelivery(s)
 		body := s.notice.result.body
-		if releaseV3(r.matches, body.match) {
+		if release(r.matches, body.match) {
 			delete(r.instances, body.instance)
 		}
 	}
@@ -253,22 +254,22 @@ func (r *v3Registry) remove(s *v3Slot) {
 
 // Recheck a referenced entry even when sweep work remains. Capture
 // the cause before retirement for a known elapsed invitation.
-func (r *v3Registry) check(s *v3Slot, now time.Time) error {
+func (r *registry) check(s *registrationSlot, now time.Time) error {
 	if s.notice == nil {
 		if err := s.lease.live(now); err != nil {
 			r.remove(s)
 			return err
 		}
-	} else if now.Sub(s.notice.result.committed) >= v3MatchWait {
+	} else if now.Sub(s.notice.result.committed) >= matchWait {
 		r.remove(s)
-		return errV3Expired
+		return errExpired
 	}
 	return nil
 }
 
 // Rotate both queues so repeated short batches cannot starve a quiet
 // owner. The independent timer driver runs outside these transitions.
-func (r *v3Registry) sweep() error {
+func (r *registry) sweep() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.clock.Now()
@@ -276,9 +277,9 @@ func (r *v3Registry) sweep() error {
 		return err
 	}
 	r.expireReplies(now)
-	for range min(r.channels.Len(), v3SweepBatch) {
+	for range min(r.channels.Len(), sweepBatch) {
 		first := r.channels.Front()
-		a := first.Value.(*v3Account)
+		a := first.Value.(*account)
 		c := a.journal.channel
 		c.mu.Lock()
 		if r.current(a, now) {
@@ -287,9 +288,9 @@ func (r *v3Registry) sweep() error {
 		}
 		c.mu.Unlock()
 	}
-	for range min(r.entries.Len(), v3SweepBatch) {
+	for range min(r.entries.Len(), sweepBatch) {
 		first := r.entries.Front()
-		if r.check(first.Value.(*v3Slot), now) == nil {
+		if r.check(first.Value.(*registrationSlot), now) == nil {
 			r.entries.MoveToBack(first)
 		}
 	}

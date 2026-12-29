@@ -14,57 +14,57 @@ import (
 
 // Transfer for the isolated fixtures only. A paused client must use
 // the separately tagged pin owner, even after authenticated Ready.
-func takeRecordsV3(a v3Attempt) (v3Records, error) {
+func takeRecords(a setupAttempt) (recordState, error) {
 	s := a.state
 	if s == nil {
-		return v3Records{}, errV3Closed
+		return recordState{}, errClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
-		return v3Records{}, err
+		return recordState{}, err
 	}
 	if s.approval.pause {
-		return v3Records{}, errV3Trust
+		return recordState{}, errTrust
 	}
-	if s.expect != v3Complete || s.pending == nil || s.pending.keys == nil || s.pending.ready != nil {
-		return v3Records{}, errV3Flight
+	if s.expect != complete || s.pending == nil || s.pending.keys == nil || s.pending.ready != nil {
+		return recordState{}, errFlight
 	}
-	var binding *v3ClientBinding
+	var binding *clientBinding
 	if len(s.flight) == 0 {
 		service, err := s.peer.BrokerServiceID()
 		if err != nil {
 			s.discard()
-			return v3Records{}, err
+			return recordState{}, err
 		}
-		binding = &v3ClientBinding{service: service}
+		binding = &clientBinding{service: service}
 	}
-	return transferRecordsV3(s, binding), nil
+	return transferRecords(s, binding), nil
 }
 
-func pairRecordsV3(t testing.TB, limits v3Limits) (*clockV3, v3Records, v3Records) {
+func pairRecords(t testing.TB, limits channelLimits) (*testClock, recordState, recordState) {
 	t.Helper()
 	a := require.New(t)
-	x := newSetupV3(t)
+	x := newSetup(t)
 	x.s.state.limits = limits
 	x.complete(t)
-	c, err := takeRecordsV3(x.c)
+	c, err := takeRecords(x.c)
 	a.NoError(err)
-	s, err := takeRecordsV3(x.s)
+	s, err := takeRecords(x.s)
 	a.NoError(err)
 	t.Cleanup(c.close)
 	t.Cleanup(s.close)
 	return x.now, c, s
 }
 
-func sealV3(t testing.TB, c v3Records, body []byte) []byte {
+func seal(t testing.TB, c recordState, body []byte) []byte {
 	t.Helper()
 	raw, err := c.seal(c.ch.route, body)
 	require.New(t).NoError(err)
 	return raw
 }
 
-func openedV3(t testing.TB, s v3Records, raw, expected []byte) {
+func opened(t testing.TB, s recordState, raw, expected []byte) {
 	t.Helper()
 	got, err := s.open(s.ch.route, raw)
 	a := require.New(t)
@@ -72,7 +72,7 @@ func openedV3(t testing.TB, s v3Records, raw, expected []byte) {
 	a.Equal(expected, got)
 }
 
-func refusedV3(t testing.TB, s v3Records, route v3Route, raw []byte, want error) {
+func requireRefusal(t testing.TB, s recordState, route wireRoute, raw []byte, want error) {
 	t.Helper()
 	a := require.New(t)
 	state := s.ch
@@ -87,107 +87,107 @@ func refusedV3(t testing.TB, s v3Records, route v3Route, raw []byte, want error)
 	a.Equal(keys, *state.keys)
 }
 
-func TestV3Records(t *testing.T) {
+func TestRecords(t *testing.T) {
 	a := require.New(t)
-	now, c, s := pairRecordsV3(t, capsV3())
+	now, c, s := pairRecords(t, testLimits())
 	for _, size := range []int{0, 1187} {
-		w, err := c.seal(clientRouteV3, make([]byte, size))
-		a.ErrorIs(err, errV3Wire)
+		w, err := c.seal(clientRoute, make([]byte, size))
+		a.ErrorIs(err, errWire)
 		a.Nil(w)
 	}
-	_, err := c.seal(serverRouteV3, []byte{1})
-	a.ErrorIs(err, errV3Source)
+	_, err := c.seal(serverRoute, []byte{1})
+	a.ErrorIs(err, errSource)
 	a.Zero(c.ch.tx)
 	body := bytes.Repeat([]byte{0xa1}, 1186)
-	w := sealV3(t, c, body)
+	w := seal(t, c, body)
 	a.Len(w, 1232)
 	a.Equal([]byte("KBRK\x03\x07"), w[:6])
 	a.Equal(c.ch.id[:], w[6:22])
 	a.Equal(uint64(1), binary.BigEndian.Uint64(w[22:]))
 	a.NotEqual(w[30:1216], body)
-	v := sealV3(t, s, body)
+	v := seal(t, s, body)
 	a.Equal(w[:30], v[:30])
 	a.NotEqual(w[30:], v[30:])
 	now.move(time.Second)
-	refusedV3(t, s, clientRouteV3, w, errV3Source)
-	other := serverRouteV3
+	requireRefusal(t, s, clientRoute, w, errSource)
+	other := serverRoute
 	other.socket++
-	refusedV3(t, s, other, w, errV3Source)
-	refusedV3(t, s, serverRouteV3, v, errV3Tag)
-	refusedV3(t, s, serverRouteV3, append(bytes.Clone(w), 0), errV3Wire)
+	requireRefusal(t, s, other, w, errSource)
+	requireRefusal(t, s, serverRoute, v, errTag)
+	requireRefusal(t, s, serverRoute, append(bytes.Clone(w), 0), errWire)
 	for _, tc := range []struct {
 		off int
 		err error
 	}{
-		{0, errV3Wire}, {4, errV3Version}, {5, errV3Wire}, {7, errV3Flight}, {22, errV3Replay},
-		{29, errV3Wire}, {30, errV3Tag}, {1231, errV3Tag},
+		{0, errWire}, {4, errVersion}, {5, errWire}, {7, errFlight}, {22, errReplay},
+		{29, errWire}, {30, errTag}, {1231, errTag},
 	} {
 		bad := bytes.Clone(w)
 		bad[tc.off] ^= 1
-		refusedV3(t, s, serverRouteV3, bad, tc.err)
+		requireRefusal(t, s, serverRoute, bad, tc.err)
 	}
 	s.ch.keys.final[3] ^= 1
-	refusedV3(t, s, serverRouteV3, w, errV3Tag)
+	requireRefusal(t, s, serverRoute, w, errTag)
 	s.ch.keys.final[3] ^= 1
-	openedV3(t, s, w, body)
-	openedV3(t, c, v, body)
+	opened(t, s, w, body)
+	opened(t, c, v, body)
 	a.Equal(now.Now(), c.ch.active)
 	a.Equal(now.Now(), s.ch.active)
 	now.move(time.Second)
-	refusedV3(t, s, serverRouteV3, w, errV3Replay)
-	a.Equal(v3Usage{1, 1186}, s.ch.rx)
+	requireRefusal(t, s, serverRoute, w, errReplay)
+	a.Equal(usage{1, 1186}, s.ch.rx)
 }
 
-func TestV3ReceiveWindow(t *testing.T) {
+func TestReceiveWindow(t *testing.T) {
 	a := require.New(t)
-	limits := capsV3()
+	limits := testLimits()
 	limits.records = 130
-	_, c, s := pairRecordsV3(t, limits)
+	_, c, s := pairRecords(t, limits)
 	all := make([][]byte, 131)
 	for i := 1; i <= 130; i++ {
-		all[i] = sealV3(t, c, []byte{byte(i)})
+		all[i] = seal(t, c, []byte{byte(i)})
 	}
 	a.Nil(c.ch.keys)
-	openedV3(t, s, all[1], []byte{1})
+	opened(t, s, all[1], []byte{1})
 	bad := bytes.Clone(all[130])
 	bad[len(bad)-1] ^= 1
-	refusedV3(t, s, serverRouteV3, bad, errV3Tag)
-	openedV3(t, s, all[2], []byte{2})
-	openedV3(t, s, all[130], []byte{130})
-	a.Equal(v3Window{top: 130, seen: 1}, s.ch.window)
-	refusedV3(t, s, serverRouteV3, all[66], errV3Replay)
-	openedV3(t, s, all[67], []byte{67})
-	refusedV3(t, s, serverRouteV3, all[67], errV3Replay)
+	requireRefusal(t, s, serverRoute, bad, errTag)
+	opened(t, s, all[2], []byte{2})
+	opened(t, s, all[130], []byte{130})
+	a.Equal(replayWindow{top: 130, seen: 1}, s.ch.window)
+	requireRefusal(t, s, serverRoute, all[66], errReplay)
+	opened(t, s, all[67], []byte{67})
+	requireRefusal(t, s, serverRoute, all[67], errReplay)
 	for i := 68; i <= 129; i++ {
 		a.NotNil(s.ch.keys)
-		openedV3(t, s, all[i], []byte{byte(i)})
+		opened(t, s, all[i], []byte{byte(i)})
 	}
 	a.Equal(uint64(66), s.ch.rx.records)
 	a.Nil(s.ch.keys)
 	a.Zero(s.ch.window)
 }
 
-func FuzzV3Record(f *testing.F) {
-	setup := loadV3[v3SetupVector](f, "setup", nil)[0]
-	records := loadV3[v3RecordGroup](f, "records", nil)
+func FuzzRecord(f *testing.F) {
+	setup := load[setupVector](f, "setup", nil)[0]
+	records := load[recordGroup](f, "records", nil)
 	_, server := setup.records(f)
 	in := server.ch
-	valid := hexV3(f, records[0].Records[0].Expected.Wire)
-	body := hexV3(f, records[0].Records[0].Expected.Plain)
+	valid := decodeHex(f, records[0].Records[0].Expected.Wire)
+	body := decodeHex(f, records[0].Records[0].Expected.Plain)
 	f.Add(valid)
 	f.Add(valid[:len(valid)-1])
 	f.Add([]byte{})
 	f.Add(bytes.Repeat([]byte{0}, 1233))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		keys := *in.keys
-		c := &v3Channel{clock: in.clock, keys: &keys, route: in.route, limits: in.limits,
+		c := &channelState{clock: in.clock, keys: &keys, route: in.route, limits: in.limits,
 			start: in.start, active: in.active, id: in.id}
-		r := v3Records{ch: c}
+		r := recordState{ch: c}
 		defer r.close()
 		plain, err := r.open(in.route, raw)
 		if err != nil {
 			if bytes.Equal(raw, valid) || plain != nil || c.keys == nil ||
-				c.rx != (v3Usage{}) || c.window != (v3Window{}) {
+				c.rx != (usage{}) || c.window != (replayWindow{}) {
 				t.Fatal("invalid record altered state or valid input rejected")
 			}
 			return
@@ -197,26 +197,26 @@ func FuzzV3Record(f *testing.F) {
 			bytes.Equal(raw, valid) && !bytes.Equal(body, plain) {
 			t.Fatal("record state mismatch")
 		}
-		refusedV3(t, r, in.route, raw, errV3Replay)
+		requireRefusal(t, r, in.route, raw, errReplay)
 	})
 }
 
-func BenchmarkV3BrokerRecords(b *testing.B) {
+func BenchmarkBrokerRecords(b *testing.B) {
 	for _, size := range []int{59, 94, 1186} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			b.ReportAllocs()
 			b.SetBytes(int64(size))
-			_, c, s := pairRecordsV3(b, capsV3())
+			_, c, s := pairRecords(b, testLimits())
 			body := make([]byte, size)
 			for b.Loop() {
 				if c.ch.keys == nil {
-					_, c, s = pairRecordsV3(b, capsV3())
+					_, c, s = pairRecords(b, testLimits())
 				}
-				raw, err := c.seal(clientRouteV3, body)
+				raw, err := c.seal(clientRoute, body)
 				if err != nil {
 					b.Fatal(err)
 				}
-				_, err = s.open(serverRouteV3, raw)
+				_, err = s.open(serverRoute, raw)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -225,71 +225,71 @@ func BenchmarkV3BrokerRecords(b *testing.B) {
 	}
 }
 
-func TestV3SmallWindowAndLoss(t *testing.T) {
+func TestSmallWindowAndLoss(t *testing.T) {
 	a := require.New(t)
-	_, c, s := pairRecordsV3(t, v3Limits{300, 30, 3, 300})
+	_, c, s := pairRecords(t, channelLimits{300, 30, 3, 300})
 	body := []byte{2, 3}
-	one, two, three := sealV3(t, c, body), sealV3(t, c, body), sealV3(t, c, body)
+	one, two, three := seal(t, c, body), seal(t, c, body), seal(t, c, body)
 	a.NotEqual(one, two)
 	a.NotEqual(two, three)
-	_, err := c.seal(clientRouteV3, body)
-	a.ErrorIs(err, errV3Closed)
+	_, err := c.seal(clientRoute, body)
+	a.ErrorIs(err, errClosed)
 	for _, n := range []uint64{0, 4, math.MaxUint64} {
 		bad := bytes.Clone(three)
 		binary.BigEndian.PutUint64(bad[22:], n)
-		want := errV3Replay
+		want := errReplay
 		if n == 0 {
-			want = errV3Wire
+			want = errWire
 		}
-		refusedV3(t, s, serverRouteV3, bad, want)
+		requireRefusal(t, s, serverRoute, bad, want)
 	}
-	openedV3(t, s, three, body)
-	openedV3(t, s, one, body)
-	refusedV3(t, s, serverRouteV3, three, errV3Replay)
-	openedV3(t, s, two, body)
+	opened(t, s, three, body)
+	opened(t, s, one, body)
+	requireRefusal(t, s, serverRoute, three, errReplay)
+	opened(t, s, two, body)
 	a.Nil(s.ch.keys)
-	a.Equal(v3Usage{3, 6}, s.ch.rx)
+	a.Equal(usage{3, 6}, s.ch.rx)
 }
 
-func TestV3RecordByteLimits(t *testing.T) {
+func TestRecordByteLimits(t *testing.T) {
 	a := require.New(t)
 	for _, n := range []int{1, 2} {
-		now, c, s := pairRecordsV3(t, capsV3())
+		now, c, s := pairRecords(t, testLimits())
 		s.ch.limits.bytes = 4
-		initial := sealV3(t, c, []byte{1, 2, 3})
-		openedV3(t, s, initial, []byte{1, 2, 3})
+		initial := seal(t, c, []byte{1, 2, 3})
+		opened(t, s, initial, []byte{1, 2, 3})
 		now.move(time.Second)
-		refusedV3(t, s, serverRouteV3, initial, errV3Replay)
-		changed := sealV3(t, c, []byte{1, 2})
+		requireRefusal(t, s, serverRoute, initial, errReplay)
+		changed := seal(t, c, []byte{1, 2})
 		changed[30] ^= 1
-		refusedV3(t, s, serverRouteV3, changed, errV3Tag)
+		requireRefusal(t, s, serverRoute, changed, errTag)
 		body := make([]byte, n)
 		original := s.ch.active
-		plain, err := s.open(serverRouteV3, sealV3(t, c, body))
+		plain, err := s.open(serverRoute, seal(t, c, body))
 		if n == 1 {
 			a.NoError(err)
 			a.Equal(body, plain)
 			a.Equal(uint64(4), s.ch.rx.bytes)
 		} else {
-			a.ErrorIs(err, errV3Exhausted)
+			a.ErrorIs(err, errExhausted)
 			a.Nil(plain)
 			a.Equal(uint64(3), s.ch.rx.bytes)
 			a.Equal(original, s.ch.active)
 		}
 		a.Nil(s.ch.keys)
 	}
-	_, c, _ := pairRecordsV3(t, v3Limits{300, 30, 10, 3})
-	sealV3(t, c, []byte{1, 2})
-	_, err := c.seal(clientRouteV3, []byte{1, 2})
-	a.ErrorIs(err, errV3Exhausted)
-	a.Equal(v3Usage{1, 2}, c.ch.tx)
+	_, c, _ := pairRecords(t, channelLimits{300, 30, 10, 3})
+	seal(t, c, []byte{1, 2})
+	_, err := c.seal(clientRoute, []byte{1, 2})
+	a.ErrorIs(err, errExhausted)
+	a.Equal(usage{1, 2}, c.ch.tx)
 	a.Nil(c.ch.keys)
-	_, c, _ = pairRecordsV3(t, v3Limits{300, 30, 10, 3})
-	sealV3(t, c, []byte{1, 2, 3})
+	_, c, _ = pairRecords(t, channelLimits{300, 30, 10, 3})
+	seal(t, c, []byte{1, 2, 3})
 	a.Nil(c.ch.keys)
 }
 
-func TestV3RecordTime(t *testing.T) {
+func TestRecordTime(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		age, idle uint64
@@ -298,61 +298,61 @@ func TestV3RecordTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			now, c, s := pairRecordsV3(t, v3Limits{tc.age, tc.idle, 10, 10})
+			now, c, s := pairRecords(t, channelLimits{tc.age, tc.idle, 10, 10})
 			now.move(3 * time.Second)
-			x := sealV3(t, c, []byte{1})
-			y := sealV3(t, c, []byte{2})
-			openedV3(t, s, x, []byte{1})
+			x := seal(t, c, []byte{1})
+			y := seal(t, c, []byte{2})
+			opened(t, s, x, []byte{1})
 			now.move(time.Second - 1)
-			refusedV3(t, s, serverRouteV3, x, errV3Replay)
+			requireRefusal(t, s, serverRoute, x, errReplay)
 			if tc.name == "idle" {
 				now.move(3 * time.Second)
-				refusedV3(t, s, serverRouteV3, x, errV3Replay)
+				requireRefusal(t, s, serverRoute, x, errReplay)
 			}
 			now.move(1)
-			got, err := s.open(serverRouteV3, y)
-			a.ErrorIs(err, errV3Expired)
+			got, err := s.open(serverRoute, y)
+			a.ErrorIs(err, errExpired)
 			a.Nil(got)
-			_, err = c.seal(clientRouteV3, []byte{3})
-			a.ErrorIs(err, errV3Expired)
+			_, err = c.seal(clientRoute, []byte{3})
+			a.ErrorIs(err, errExpired)
 			a.Nil(c.ch.keys)
 			a.Nil(s.ch.keys)
 		})
 	}
 	a := require.New(t)
-	now, c, s := pairRecordsV3(t, v3Limits{1, 1, 2, 2})
-	w := sealV3(t, c, []byte{1})
-	c.ch.clock = &advancingV3{now.Now(), time.Second}
-	s.ch.clock = &advancingV3{now.Now(), time.Second}
-	got, err := s.open(serverRouteV3, w)
-	a.ErrorIs(err, errV3Expired)
+	now, c, s := pairRecords(t, channelLimits{1, 1, 2, 2})
+	w := seal(t, c, []byte{1})
+	c.ch.clock = &advancing{now.Now(), time.Second}
+	s.ch.clock = &advancing{now.Now(), time.Second}
+	got, err := s.open(serverRoute, w)
+	a.ErrorIs(err, errExpired)
 	a.Nil(got)
-	got, err = c.seal(clientRouteV3, []byte{2})
-	a.ErrorIs(err, errV3Expired)
+	got, err = c.seal(clientRoute, []byte{2})
+	a.ErrorIs(err, errExpired)
 	a.Nil(got)
 	a.Nil(s.ch.keys)
 	a.Nil(c.ch.keys)
 }
 
-func TestV3RecordOriginsAndClaim(t *testing.T) {
+func TestRecordOriginsAndClaim(t *testing.T) {
 	a := require.New(t)
-	x := newSetupV3(t)
-	x.s.state.limits = v3Limits{10, 4, 10, 100}
+	x := newSetup(t)
+	x.s.state.limits = channelLimits{10, 4, 10, 100}
 	x.toConfirm(t)
 	first := x.now.Now()
-	_, err := takeRecordsV3(x.c)
-	a.ErrorIs(err, errV3Flight)
+	_, err := takeRecords(x.c)
+	a.ErrorIs(err, errFlight)
 	x.now.move(time.Second)
 	x.issueReady(t)
 	x.now.move(time.Second)
-	_, err = x.c.feed(clientRouteV3, x.ready)
+	_, err = x.c.feed(clientRoute, x.ready)
 	a.NoError(err)
-	results := make(chan v3Records, 16)
+	results := make(chan recordState, 16)
 	var wg sync.WaitGroup
 	for range cap(results) {
 		alias := x.c
 		wg.Go(func() {
-			r, err := takeRecordsV3(alias)
+			r, err := takeRecords(alias)
 			if err == nil {
 				results <- r
 			}
@@ -363,27 +363,27 @@ func TestV3RecordOriginsAndClaim(t *testing.T) {
 	a.Len(results, 1)
 	c := <-results
 	defer c.close()
-	s, err := takeRecordsV3(x.s)
+	s, err := takeRecords(x.s)
 	a.NoError(err)
 	defer s.close()
 	a.Equal(first, c.ch.start)
 	a.Equal(first.Add(time.Second), s.ch.start)
 	x.now.move(2 * time.Second)
-	_, err = c.seal(clientRouteV3, []byte{1})
-	a.ErrorIs(err, errV3Expired)
-	sealV3(t, s, []byte{1})
+	_, err = c.seal(clientRoute, []byte{1})
+	a.ErrorIs(err, errExpired)
+	seal(t, s, []byte{1})
 }
 
-func TestV3ConcurrentRecords(t *testing.T) {
+func TestConcurrentRecords(t *testing.T) {
 	a := require.New(t)
-	_, c, s := pairRecordsV3(t, capsV3())
+	_, c, s := pairRecords(t, testLimits())
 	const n = 48
 	results := make(chan []byte, n)
 	var wg sync.WaitGroup
 	for i := range n {
 		alias := c
 		wg.Go(func() {
-			raw, err := alias.seal(clientRouteV3, []byte{byte(i)})
+			raw, err := alias.seal(clientRoute, []byte{byte(i)})
 			if err != nil {
 				t.Errorf("send: %v", err)
 				return
@@ -399,7 +399,7 @@ func TestV3ConcurrentRecords(t *testing.T) {
 		for range 2 {
 			alias := s
 			wg.Go(func() {
-				body, err := alias.open(serverRouteV3, raw)
+				body, err := alias.open(serverRoute, raw)
 				if err == nil {
 					got <- body[0]
 				}
@@ -414,14 +414,14 @@ func TestV3ConcurrentRecords(t *testing.T) {
 		a.False(seen[index])
 		seen[index] = true
 	}
-	a.Equal(v3Usage{n, n}, c.ch.tx)
+	a.Equal(usage{n, n}, c.ch.tx)
 	a.Equal(c.ch.tx, s.ch.rx)
-	a.Equal(v3Window{n, 1<<n - 1}, s.ch.window)
+	a.Equal(replayWindow{n, 1<<n - 1}, s.ch.window)
 	for range 16 {
 		wg.Go(c.close)
 		wg.Go(s.close)
-		wg.Go(func() { _, _ = c.seal(clientRouteV3, []byte{1}) })
-		wg.Go(func() { _, _ = s.open(serverRouteV3, []byte{1}) })
+		wg.Go(func() { _, _ = c.seal(clientRoute, []byte{1}) })
+		wg.Go(func() { _, _ = s.open(serverRoute, []byte{1}) })
 	}
 	wg.Wait()
 	a.Nil(c.ch.keys)

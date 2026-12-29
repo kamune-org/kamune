@@ -18,7 +18,7 @@ import (
 
 // A real in-memory PacketConn with a controllable blocked write.
 // Every change to the active deadline wakes the blocked writer.
-type blockedV3 struct {
+type blocked struct {
 	net.PacketConn
 	allow       chan struct{}
 	closed      chan struct{}
@@ -30,7 +30,7 @@ type blockedV3 struct {
 	fail, short bool
 }
 
-func (p *blockedV3) SetWriteDeadline(t time.Time) error {
+func (p *blocked) SetWriteDeadline(t time.Time) error {
 	p.mu.Lock()
 	if p.fail {
 		p.mu.Unlock()
@@ -47,7 +47,7 @@ func (p *blockedV3) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-func (p *blockedV3) WriteTo(b []byte, to net.Addr) (int, error) {
+func (p *blocked) WriteTo(b []byte, to net.Addr) (int, error) {
 	p.mu.Lock()
 	p.calls++
 	p.mu.Unlock()
@@ -76,32 +76,32 @@ func (p *blockedV3) WriteTo(b []byte, to net.Addr) (int, error) {
 	}
 }
 
-func (p *blockedV3) Close() error {
+func (p *blocked) Close() error {
 	close(p.closed)
 	return p.PacketConn.Close()
 }
 
-func writerV3(t testing.TB) (*v3Endpoint, *blockedV3, []byte) {
+func writer(t testing.TB) (*socketEndpoint, *blocked, []byte) {
 	t.Helper()
 	n := udptest.New()
-	p := &blockedV3{PacketConn: socketV3(t, n, clientAddrV3), allow: make(chan struct{}, 1), closed: make(chan struct{}), wake: make(chan struct{})}
-	e, err := openEndpointV3(p, serverAddrV3, pauseV3)
+	p := &blocked{PacketConn: testSocket(t, n, clientAddr), allow: make(chan struct{}, 1), closed: make(chan struct{}), wake: make(chan struct{})}
+	e, err := openEndpoint(p, serverAddr, pause)
 	require.New(t).NoError(err)
-	_, _, h, _, _ := wireV3(t)
+	_, _, h, _, _ := wire(t)
 	return e, p, h.p[:]
 }
 
-func pathWriteV3(e *v3Endpoint) <-chan error {
+func pathWrite(e *socketEndpoint) <-chan error {
 	result := make(chan error, 1)
 	go func() {
-		_, err := e.PacketConn().WriteTo([]byte{1}, net.UDPAddrFromAddrPort(otherAddrV3))
+		_, err := e.PacketConn().WriteTo([]byte{1}, net.UDPAddrFromAddrPort(otherAddr))
 		result <- err
 	}()
 	synctest.Wait()
 	return result
 }
 
-func brokerWriteV3(ctx context.Context, e *v3Endpoint, probe []byte) <-chan error {
+func brokerWrite(ctx context.Context, e *socketEndpoint, probe []byte) <-chan error {
 	result := make(chan error, 1)
 	go func() {
 		result <- e.writeBroker(ctx, time.Time{}, probe)
@@ -110,13 +110,13 @@ func brokerWriteV3(ctx context.Context, e *v3Endpoint, probe []byte) <-chan erro
 	return result
 }
 
-func TestV3EndpointWriterOwnership(t *testing.T) {
+func TestEndpointWriterOwnership(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		e, p, probe := writerV3(t)
+		e, p, probe := writer(t)
 		defer e.Close()
 		pc := e.PacketConn()
-		path := pathWriteV3(e)
+		path := pathWrite(e)
 		a.Equal(1, p.calls)
 		start := time.Now()
 		// Broker cap includes waiting behind an indefinite path write.
@@ -126,27 +126,27 @@ func TestV3EndpointWriterOwnership(t *testing.T) {
 		a.Equal(1001*time.Millisecond, time.Since(start))
 		a.True(p.deadline.IsZero())
 		ctx, cancel := context.WithCancel(t.Context())
-		broker := brokerWriteV3(ctx, e, probe)
+		broker := brokerWrite(ctx, e, probe)
 		cancel()
 		a.ErrorIs(<-broker, context.Canceled)
 		a.Empty(path)
-		broker = brokerWriteV3(t.Context(), e, probe)
+		broker = brokerWrite(t.Context(), e, probe)
 		time.Sleep(200 * time.Millisecond)
 		a.NoError(pc.SetWriteDeadline(time.Now()))
 		a.ErrorIs(<-path, os.ErrDeadlineExceeded)
 		synctest.Wait()
 		a.Equal(2, p.calls)
 		a.Equal(800*time.Millisecond, time.Until(p.deadline))
-		a.ErrorIs(<-pathWriteV3(e), os.ErrDeadlineExceeded)
+		a.ErrorIs(<-pathWrite(e), os.ErrDeadlineExceeded)
 		a.NoError(pc.SetWriteDeadline(time.Time{}))
-		path = pathWriteV3(e)
+		path = pathWrite(e)
 		a.NoError(pc.SetDeadline(time.Now().Add(10 * time.Millisecond)))
 		a.ErrorIs(<-path, os.ErrDeadlineExceeded)
 		a.Equal(790*time.Millisecond, time.Until(p.deadline))
 		p.allow <- struct{}{}
 		a.NoError(<-broker)
 		a.NoError(pc.SetDeadline(time.Time{}))
-		path = pathWriteV3(e)
+		path = pathWrite(e)
 		a.True(p.deadline.IsZero())
 		a.NoError(pc.SetWriteDeadline(time.Now().Add(time.Second)))
 		time.Sleep(time.Second - 1)
@@ -158,18 +158,18 @@ func TestV3EndpointWriterOwnership(t *testing.T) {
 	})
 }
 
-func TestV3EndpointWriterCancellation(t *testing.T) {
+func TestEndpointWriterCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		e, p, probe := writerV3(t)
+		e, p, probe := writer(t)
 		defer e.Close()
 		ctx, cancel := context.WithCancel(t.Context())
-		broker := brokerWriteV3(ctx, e, probe)
+		broker := brokerWrite(ctx, e, probe)
 		p.fence = make(chan struct{})
 		cancel()
 		synctest.Wait()
 		// The write returned, but cancellation is still in the socket.
-		path := pathWriteV3(e)
+		path := pathWrite(e)
 		a.Equal(1, p.calls)
 		a.Empty(broker)
 		a.Empty(path)
@@ -182,33 +182,33 @@ func TestV3EndpointWriterCancellation(t *testing.T) {
 		a.NoError(<-path)
 		synctest.Wait()
 		p.fail = true
-		a.ErrorIs(<-pathWriteV3(e), io.ErrClosedPipe)
-		a.ErrorIs(<-brokerWriteV3(t.Context(), e, probe), io.ErrClosedPipe)
+		a.ErrorIs(<-pathWrite(e), io.ErrClosedPipe)
+		a.ErrorIs(<-brokerWrite(t.Context(), e, probe), io.ErrClosedPipe)
 		a.Equal(2, p.calls)
 		p.fail = false
 		p.short = true
 		p.allow <- struct{}{}
-		a.ErrorIs(<-brokerWriteV3(t.Context(), e, probe), io.ErrShortWrite)
+		a.ErrorIs(<-brokerWrite(t.Context(), e, probe), io.ErrShortWrite)
 		a.Equal(3, p.calls)
-		a.ErrorIs(e.writeBroker(t.Context(), time.Time{}, nil), errV3Wire)
-		_, _, h, _, _ := wireV3(t)
-		a.ErrorIs(e.writeBroker(t.Context(), time.Time{}, h.b[:]), errV3Flight)
+		a.ErrorIs(e.writeBroker(t.Context(), time.Time{}, nil), errWire)
+		_, _, h, _, _ := wire(t)
+		a.ErrorIs(e.writeBroker(t.Context(), time.Time{}, h.b[:]), errFlight)
 		a.Equal(3, p.calls)
 	})
 }
 
-func TestV3EndpointCloseWriters(t *testing.T) {
+func TestEndpointCloseWriters(t *testing.T) {
 	for _, brokerFirst := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
 			a := require.New(t)
-			e, p, probe := writerV3(t)
+			e, p, probe := writer(t)
 			var path, broker <-chan error
 			if brokerFirst {
-				broker = brokerWriteV3(t.Context(), e, probe)
-				path = pathWriteV3(e)
+				broker = brokerWrite(t.Context(), e, probe)
+				path = pathWrite(e)
 			} else {
-				path = pathWriteV3(e)
-				broker = brokerWriteV3(t.Context(), e, probe)
+				path = pathWrite(e)
+				broker = brokerWrite(t.Context(), e, probe)
 			}
 			a.Equal(1, p.calls)
 			var group sync.WaitGroup
@@ -218,27 +218,27 @@ func TestV3EndpointCloseWriters(t *testing.T) {
 			group.Wait()
 			a.ErrorIs(<-path, net.ErrClosed)
 			a.ErrorIs(<-broker, net.ErrClosed)
-			a.ErrorIs(<-pathWriteV3(e), net.ErrClosed)
-			a.ErrorIs(<-brokerWriteV3(t.Context(), e, probe), net.ErrClosed)
+			a.ErrorIs(<-pathWrite(e), net.ErrClosed)
+			a.ErrorIs(<-brokerWrite(t.Context(), e, probe), net.ErrClosed)
 			a.Equal(1, p.calls)
 		})
 	}
 }
 
-type refuseResetV3 struct{ net.PacketConn }
+type refuseReset struct{ net.PacketConn }
 
-var errResetV3 = errors.New("deadline reset failed")
+var errReset = errors.New("deadline reset failed")
 
-func (refuseResetV3) SetDeadline(time.Time) error { return errResetV3 }
+func (refuseReset) SetDeadline(time.Time) error { return errReset }
 
-func TestV3EndpointTransfer(t *testing.T) {
+func TestEndpointTransfer(t *testing.T) {
 	a := require.New(t)
 	network := udptest.New()
-	pc := socketV3(t, network, clientAddrV3)
+	pc := testSocket(t, network, clientAddr)
 	defer pc.Close()
-	_, err := openEndpointV3(refuseResetV3{pc}, serverAddrV3, pauseV3)
-	a.ErrorIs(err, errResetV3)
+	_, err := openEndpoint(refuseReset{pc}, serverAddr, pause)
+	a.ErrorIs(err, errReset)
 	a.NoError(pc.SetDeadline(time.Time{}))
-	_, err = newEndpointV3(nil, serverAddrV3)
-	a.ErrorIs(err, errV3Source)
+	_, err = newEndpoint(nil, serverAddr)
+	a.ErrorIs(err, errSource)
 }

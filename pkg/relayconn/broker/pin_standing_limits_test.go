@@ -20,14 +20,14 @@ import (
 
 // Ignore the listener's kicks. A new authenticated match supersedes
 // only the earlier admission. Unread results remain charged.
-func TestV3PinnedStandingWindow(t *testing.T) {
+func TestPinnedStandingWindow(t *testing.T) {
 	for _, what := range []string{"read", "disable", "channel", "global"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, ls, _ := registrationClockV3(t, nil)
-				l := newContactV3(ls, f.listen, f.dial)
-				ctx := registrationCtxV3(t)
+				f, ls, _ := registrationClock(t, nil)
+				l := newContact(ls, f.listen, f.dial)
+				ctx := registrationCtx(t)
 				var kicks atomic.Int32
 				f.l.n.SetFilter(func(from, to netip.AddrPort, b []byte) int {
 					if from == l.channel.Local && to != f.l.service.local && len(b) == 1 && b[0] == 0 {
@@ -35,9 +35,9 @@ func TestV3PinnedStandingWindow(t *testing.T) {
 					}
 					return 1
 				})
-				s := standingStartV3(t, ctx, l, l.check.verify)
+				s := standingStart(t, ctx, l, l.check.verify)
 				synctest.Wait()
-				for i := range standingWindowV3 {
+				for i := range standingWindow {
 					a.Len(s.window, i+1)
 					a.Len(s.total, i+1)
 					a.Equal(1, f.l.service.counts().waiting)
@@ -51,36 +51,36 @@ func TestV3PinnedStandingWindow(t *testing.T) {
 				}
 				time.Sleep(10 * time.Second)
 				synctest.Wait()
-				a.EqualValues(standingWindowV3, standingCreatesV3(l.pinnedV3))
+				a.EqualValues(standingWindow, standingCreates(l.pinned))
 				a.Zero(f.l.service.counts().waiting)
-				a.Len(s.results, standingWindowV3)
-				a.Len(s.total, standingWindowV3)
+				a.Len(s.results, standingWindow)
+				a.Len(s.total, standingWindow)
 				a.Zero(l.check.calls.Load())
-				_, err := l.registerRoute(ctx, routeOrderV3(t, l.route))
-				a.ErrorIs(err, errV3Flight)
+				_, err := l.registerRoute(ctx, routeOrder(t, l.route))
+				a.ErrorIs(err, errFlight)
 				read := func() {
-					v := standingResultV3(t, ctx, s)
+					v := standingResult(t, ctx, s)
 					a.Error(v.err)
 					a.False(v.transport)
 					a.Zero(v.chat)
 				}
-				left := standingWindowV3
+				left := standingWindow
 				switch what {
 				case "read":
 					read()
 					left--
 					synctest.Wait()
-					a.EqualValues(standingWindowV3+1, standingCreatesV3(l.pinnedV3))
+					a.EqualValues(standingWindow+1, standingCreates(l.pinned))
 					a.Equal(1, f.l.service.counts().waiting)
-					a.Len(s.window, standingWindowV3)
+					a.Len(s.window, standingWindow)
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
+					a.ErrorIs(endStanding(t, s), context.Canceled)
 				case "disable":
 					l.route.Close()
-					a.ErrorIs(endStandingV3(t, s), peer.ErrRouting)
+					a.ErrorIs(endStanding(t, s), peer.ErrRouting)
 				case "channel":
 					l.close()
-					a.ErrorIs(endStandingV3(t, s), errV3Closed)
+					a.ErrorIs(endStanding(t, s), errClosed)
 				case "global":
 					// Hold all remaining socket slots as unrelated workers.
 					// A consumer returns one slot as it reads. Saturation
@@ -91,18 +91,18 @@ func TestV3PinnedStandingWindow(t *testing.T) {
 					read()
 					left--
 					synctest.Wait()
-					a.Len(s.total, v3HandleLimit)
-					a.EqualValues(standingWindowV3+1, standingCreatesV3(l.pinnedV3))
+					a.Len(s.total, handleLimit)
+					a.EqualValues(standingWindow+1, standingCreates(l.pinned))
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
-					for range v3HandleLimit - standingWindowV3 {
+					a.ErrorIs(endStanding(t, s), context.Canceled)
+					for range handleLimit - standingWindow {
 						<-s.total
 					}
 				}
-				if left == standingWindowV3 {
+				if left == standingWindow {
 					a.True(s.published.end.complete)
-					a.EqualValues(v3Matched, s.published.end.response)
-					a.EqualValues(standingWindowV3, standingCreatesV3(l.pinnedV3))
+					a.EqualValues(opMatched, s.published.end.response)
+					a.EqualValues(standingWindow, standingCreates(l.pinned))
 				}
 				a.NoError(<-s.published.settled)
 				for range left {
@@ -114,51 +114,51 @@ func TestV3PinnedStandingWindow(t *testing.T) {
 				a.Empty(s.window)
 				a.Empty(s.total)
 				a.Zero(f.l.service.counts().waiting)
-				a.EqualValues(standingWindowV3, kicks.Load())
+				a.EqualValues(standingWindow, kicks.Load())
 			})
 		})
 	}
 }
 
-func TestV3PinnedStandingCapacity(t *testing.T) {
+func TestPinnedStandingCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, ls, d := registrationClockV3(t, nil)
-		l := newContactV3(ls, f.listen, f.dial)
-		ctx := registrationCtxV3(t)
+		f, ls, d := registrationClock(t, nil)
+		l := newContact(ls, f.listen, f.dial)
+		ctx := registrationCtx(t)
 		paths, err := l.listenPaths()
 		a.NoError(err)
 		book := &paths.registrations
 		t.Cleanup(func() { _ = paths.close(context.WithoutCancel(ctx)) })
-		for range v3HandleLimit {
+		for range handleLimit {
 			book.credits <- struct{}{}
 		}
 		_, err = l.startStanding(ctx, l.route, l.local.peers, l.check.verify)
-		a.ErrorIs(err, errV3Limit)
+		a.ErrorIs(err, errLimit)
 		l.noRouteTraffic(t)
 		<-book.credits
-		s := standingStartV3(t, ctx, l, l.check.verify)
+		s := standingStart(t, ctx, l, l.check.verify)
 		synctest.Wait()
-		a.Len(book.credits, v3HandleLimit)
+		a.Len(book.credits, handleLimit)
 		d.start(t, ctx)
 		synctest.Wait()
-		a.ErrorIs(endStandingV3(t, s), errV3Limit)
+		a.ErrorIs(endStanding(t, s), errLimit)
 		a.NoError(<-s.published.settled)
-		a.EqualValues(1, standingCreatesV3(l.pinnedV3))
-		a.Len(book.credits, v3HandleLimit)
+		a.EqualValues(1, standingCreates(l.pinned))
+		a.Len(book.credits, handleLimit)
 		a.Len(s.window, 1)
 		s.stop()
-		v := standingResultV3(t, ctx, s)
+		v := standingResult(t, ctx, s)
 		a.Error(v.err)
 		a.False(v.transport)
 		a.Zero(v.chat)
-		a.Len(book.credits, v3HandleLimit-1)
+		a.Len(book.credits, handleLimit-1)
 		a.Empty(s.window)
-		for range v3HandleLimit - 1 {
+		for range handleLimit - 1 {
 			<-book.credits
 		}
 		a.Zero(l.check.calls.Load())
-		for _, item := range []any{s, book, v, &pinStandingSeatV3{book: book}, &pinStandingRunV3{listener: s}} {
+		for _, item := range []any{s, book, v, &pinStandingSeat{book: book}, &pinStandingRun{listener: s}} {
 			a.Equal("[redacted]", fmt.Sprintf("%#v", item))
 			a.Equal("[redacted]", slog.AnyValue(item).Resolve().String())
 			b, err := json.Marshal(item)

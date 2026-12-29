@@ -22,7 +22,7 @@ import (
 
 // Local configuration. No certificate or access credential comes from
 // a deployment fingerprint, imported address or invitation.
-type V3Client struct {
+type Client struct {
 	Certificate *x509.Certificate
 	Access      relayleg.ServiceAccess
 	// Local authorization for this credential, never learned from a
@@ -30,27 +30,27 @@ type V3Client struct {
 	AccessEndpoint serviceaddr.Endpoint
 }
 
-type V3RefusalError struct{ Reason relaywire.Reason }
+type RefusalError struct{ Reason relaywire.Reason }
 
-func (e *V3RefusalError) Error() string {
+func (e *RefusalError) Error() string {
 	return "relay refused registration"
 }
 
 var (
-	ErrV3Certificate = errors.New("relay certificate mismatch")
-	ErrV3Outcome     = errors.New("relay registration outcome unknown")
+	ErrCertificate = errors.New("relay certificate mismatch")
+	ErrOutcome     = errors.New("relay registration outcome unknown")
 )
 
 // Check validates the local policy before starting a client. The
 // actual route is checked again for every carrier, including retries.
-func (c V3Client) Check() error {
+func (c Client) Check() error {
 	if c.AccessEndpoint.Transport() == serviceaddr.UDP {
 		return serviceaddr.ErrEndpoint
 	}
 	return c.Access.CheckClient(c.AccessEndpoint != (serviceaddr.Endpoint{}))
 }
 
-func (c V3Client) open(
+func (c Client) open(
 	ctx context.Context, key serviceaddr.Key,
 ) (relayleg.ServiceCarrier, error) {
 	var zero relayleg.ServiceCarrier
@@ -67,13 +67,13 @@ func (c V3Client) open(
 	config := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: u.Hostname()}
 	if cert := c.Certificate; cert != nil {
 		if key.Transport() != serviceaddr.TLS && key.Transport() != serviceaddr.WSS {
-			return zero, ErrV3Certificate
+			return zero, ErrCertificate
 		}
 		config.RootCAs = x509.NewCertPool()
 		config.RootCAs.AddCert(cert)
 		config.VerifyConnection = func(st tls.ConnectionState) error {
 			if len(st.PeerCertificates) == 0 || !cert.Equal(st.PeerCertificates[0]) {
-				return ErrV3Certificate
+				return ErrCertificate
 			}
 			return nil
 		}
@@ -115,9 +115,9 @@ func (c V3Client) open(
 // Connect claims one setup including the carrier. A discovery prompt
 // returns only after the provisional connection has been destroyed.
 // An authenticated refusal is distinct from loss after submission.
-func (c V3Client) Connect(
+func (c Client) Connect(
 	setup engine.V3RelaySetup, token engine.V3RelayToken,
-) (*V3Conn, engine.V3RelayQuestion, error) {
+) (*Conn, engine.V3RelayQuestion, error) {
 	var none engine.V3RelayQuestion
 	lost := make(chan struct{})
 	x, err := setup.Claim(lost)
@@ -154,16 +154,16 @@ func (c V3Client) Connect(
 	if err != nil {
 		return nil, none, err
 	}
-	if err = writeV3(ctx, r, req); err != nil {
-		return nil, none, errors.Join(ErrV3Outcome, err)
+	if err = writeFrame(ctx, r, req); err != nil {
+		return nil, none, errors.Join(ErrOutcome, err)
 	}
-	f, err := readV3(ctx, r)
+	f, err := readFrame(ctx, r)
 	at := time.Now()
 	if err != nil {
-		return nil, none, errors.Join(ErrV3Outcome, err)
+		return nil, none, errors.Join(ErrOutcome, err)
 	}
 	if refusal, ok := f.(relaywire.Refused); ok {
-		return nil, none, &V3RefusalError{Reason: refusal.Reason}
+		return nil, none, &RefusalError{Reason: refusal.Reason}
 	}
 	ack, ok := f.(relaywire.Registered)
 	if !ok {
@@ -182,5 +182,5 @@ func (c V3Client) Connect(
 		return nil, none, err
 	}
 	handed = true
-	return newV3Conn(ctx, r, g, lost, ack), none, nil
+	return newConn(ctx, r, g, lost, ack), none, nil
 }

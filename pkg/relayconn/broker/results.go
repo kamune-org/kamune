@@ -11,17 +11,17 @@ import (
 // The serialized client owns all results. Only the automatic test
 // driver installs a book on an unused channel. A live registration
 // reserves one result slot. ACK-only receipts use a separate budget.
-type v3Results struct {
-	v3Redacted
-	waiting  map[*v3Handle]v3LocalMatch
+type registrationResults struct {
+	redacted
+	waiting  map[*registrationHandle]localMatch
 	alarm    chan struct{}
 	ended    chan struct{}
 	launches int
 }
 
-func newResultsV3() *v3Results {
-	return &v3Results{
-		waiting: make(map[*v3Handle]v3LocalMatch),
+func newResults() *registrationResults {
+	return &registrationResults{
+		waiting: make(map[*registrationHandle]localMatch),
 		alarm:   make(chan struct{}, 1), ended: make(chan struct{}),
 	}
 }
@@ -29,92 +29,92 @@ func newResultsV3() *v3Results {
 // End pending admission at the start of orderly shutdown or at
 // channel retirement, whichever happens first. The broker remains
 // usable only to settle outstanding requests.
-func (o *v3ClientOwner) stopAdmission() {
+func (o *clientOwner) stopAdmission() {
 	if !o.draining && o.results != nil {
 		close(o.results.ended)
 	}
 	o.draining = true
 }
 
-type v3Report struct {
-	v3Redacted
-	book                         *v3Results
-	self                         *v3Handle
+type matchReport struct {
+	redacted
+	book                         *registrationResults
+	self                         *registrationHandle
 	changed                      chan struct{}
-	end                          v3Terminal
+	end                          terminalResult
 	published, canceled, expired bool
 }
 
 // Settlement is separate from both local cancellation and possession
 // of a match. A refusal to withdraw cannot confirm remote cancellation.
-type v3Terminal struct {
-	v3Redacted
+type terminalResult struct {
+	redacted
 	cause                     error
 	request, response, reason byte
 	complete                  bool
 }
 
-type v3HandleState struct {
-	v3Redacted
+type handleState struct {
+	redacted
 	changed                      <-chan struct{}
 	lease                        time.Time
-	end                          v3Terminal
+	end                          terminalResult
 	canceled, available, expired bool
 }
 
 // A first timely match has its own deadline. No token, link, RID or
 // mutable eligibility lookup belongs in the captured constraints.
-type v3LocalMatch struct {
-	v3Redacted
-	pair     *v3RouteGuard
-	delivery v3Delivery
+type localMatch struct {
+	redacted
+	pair     *routeGuard
+	delivery matchDelivery
 	until    time.Time
-	route    v3Route
-	response v3Operation
-	channel  v3ID
+	route    wireRoute
+	response operation
+	channel  wireID
 	use      byte
 }
 
-func (o *v3ClientOwner) full() bool {
+func (o *clientOwner) full() bool {
 	n := len(o.live)
 	if o.results != nil {
 		o.expireMatches(o.c.clock.Now())
 		n += len(o.results.waiting) + o.results.launches
 	}
-	return n >= v3HandleLimit
+	return n >= handleLimit
 }
 
-func (o *v3ClientOwner) tracks(h *v3Handle) bool {
+func (o *clientOwner) tracks(h *registrationHandle) bool {
 	return o.results != nil && h != nil && h.report != nil &&
 		h.report.book == o.results && h.report.self == h
 }
 
 // Return a new generation for each status change. Closing wakes every
 // waiter without retaining events or requiring a consuming reader.
-func (h *v3Handle) notify() {
+func (h *registrationHandle) notify() {
 	if r := h.report; r != nil {
 		close(r.changed)
 		r.changed = make(chan struct{})
 	}
 }
 
-func (h *v3Handle) answer(op v3Operation) {
+func (h *registrationHandle) answer(op operation) {
 	if r := h.report; r != nil {
 		r.end.response, r.end.reason = op.kind, op.reason
 	}
 }
 
-func (t *v3Task) settle(cause error) {
+func (t *task) settle(cause error) {
 	h := t.handle
 	if r := h.report; r != nil {
-		if t.change.closing && r.end.response != v3Withdrawn &&
-			!errors.Is(cause, errV3Uncertain) {
-			cause = errors.Join(errV3Uncertain, cause)
+		if t.change.closing && r.end.response != opWithdrawn &&
+			!errors.Is(cause, errUncertain) {
+			cause = errors.Join(errUncertain, cause)
 		}
 		r.end.complete, r.end.cause = true, cause
 		r.end.request = t.change.reg.assoc.current.kind
-		if r.end.response == v3Matched {
-			r.end.request = v3Register
+		if r.end.response == opMatched {
+			r.end.request = opRegister
 		}
 		h.notify()
 	}
@@ -122,7 +122,7 @@ func (t *v3Task) settle(cause error) {
 	h.settled <- cause
 }
 
-func (o *v3ClientOwner) retain(t *v3Task, op v3Operation, d v3Delivery) {
+func (o *clientOwner) retain(t *task, op operation, d matchDelivery) {
 	h := t.handle
 	if !o.tracks(h) {
 		return
@@ -131,7 +131,7 @@ func (o *v3ClientOwner) retain(t *v3Task, op v3Operation, d v3Delivery) {
 	if !d.discovery.IsZero() && d.discovery.Before(end) {
 		end = d.discovery
 	}
-	o.results.waiting[h] = v3LocalMatch{
+	o.results.waiting[h] = localMatch{
 		pair:     h.pair,
 		delivery: d, response: op, until: end, route: o.route, channel: o.c.id,
 		use: t.change.reg.assoc.register.use,
@@ -139,7 +139,7 @@ func (o *v3ClientOwner) retain(t *v3Task, op v3Operation, d v3Delivery) {
 	h.answer(op)
 }
 
-func (o *v3ClientOwner) abandon(h *v3Handle) bool {
+func (o *clientOwner) abandon(h *registrationHandle) bool {
 	if !o.tracks(h) {
 		return false
 	}
@@ -152,7 +152,7 @@ func (o *v3ClientOwner) abandon(h *v3Handle) bool {
 	return true
 }
 
-func (o *v3ClientOwner) expireMatches(now time.Time) {
+func (o *clientOwner) expireMatches(now time.Time) {
 	if o.results == nil {
 		return
 	}
@@ -169,20 +169,20 @@ func (o *v3ClientOwner) expireMatches(now time.Time) {
 
 // Synchronous reads cannot return stale availability just because a
 // timer has not run. Preserve settlement after loss of the channel.
-func (o *v3ClientOwner) status(h *v3Handle) (v3HandleState, error) {
+func (o *clientOwner) status(h *registrationHandle) (handleState, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var s v3HandleState
+	var s handleState
 	if !o.tracks(h) || !h.report.published {
-		return s, errV3Association
+		return s, errAssociation
 	}
 	if now, err := o.current(); err == nil {
 		o.expireMatches(now)
 		t := o.live[h.create]
 		if t != nil && t.handle == h && !o.lostRoute(t, now) {
 			if err := t.change.check(now); err != nil {
-				o.finish(t, now, errV3Uncertain, true)
+				o.finish(t, now, errUncertain, true)
 			} else if !t.change.closing {
 				s.lease = t.change.reg.lease
 			}
@@ -196,36 +196,36 @@ func (o *v3ClientOwner) status(h *v3Handle) (v3HandleState, error) {
 
 // Serialized with local cancellation and revocation. A caller which
 // wins take owns the original punch budget, never a fresh one.
-func (o *v3ClientOwner) take(
-	ctx context.Context, h *v3Handle,
-) (v3LocalMatch, error) {
+func (o *clientOwner) take(
+	ctx context.Context, h *registrationHandle,
+) (localMatch, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if h != nil && h.peerOrder != (invitation.Attempt{}) {
-		return v3LocalMatch{}, errV3Association
+		return localMatch{}, errAssociation
 	}
 	return o.takeLocked(ctx, h)
 }
 
-func (o *v3ClientOwner) takeLocked(
-	ctx context.Context, h *v3Handle,
-) (v3LocalMatch, error) {
+func (o *clientOwner) takeLocked(
+	ctx context.Context, h *registrationHandle,
+) (localMatch, error) {
 	c := o.c
-	var zero v3LocalMatch
+	var zero localMatch
 	if !o.tracks(h) || !h.report.published || h.pair != nil {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	if err := o.check(); err != nil {
 		return zero, err
 	}
 	v, ok := o.results.waiting[h]
 	if !ok || v.pair != nil {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	if o.draining || !o.matches(h, v) {
 		o.abandon(h)
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	now, err := o.authorize(c.clock.Now(), c.active)
 	if err != nil {
@@ -238,15 +238,15 @@ func (o *v3ClientOwner) takeLocked(
 	}
 	o.abandon(h)
 	if now.Before(v.delivery.accepted) || !now.Before(v.until) {
-		return zero, errV3Expired
+		return zero, errExpired
 	}
 	return v, nil
 }
 
-func (o *v3ClientOwner) matches(h *v3Handle, v v3LocalMatch) bool {
+func (o *clientOwner) matches(h *registrationHandle, v localMatch) bool {
 	op := v.response
-	self := readAddressV3(o.c.observed[:])
-	return v.channel == o.c.id && v.route == o.route && op.kind == v3Matched &&
+	self := readAddress(o.c.observed[:])
+	return v.channel == o.c.id && v.route == o.route && op.kind == opMatched &&
 		op.create == h.create && op.role == o.role && self == op.self &&
 		o.policy.permits(self, op.peer)
 }

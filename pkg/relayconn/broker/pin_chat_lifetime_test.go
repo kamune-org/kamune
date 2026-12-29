@@ -17,24 +17,24 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func chatFixtureV3(t testing.TB) *chatPairV3 {
+func chatFixture(t testing.TB) *chatPair {
 	t.Helper()
-	l := runningListenerV3(t)
-	return newChatPairV3(t, l, chatOwnerV3(t, l.local), chatMemoryV3(t))
+	l := runningListener(t)
+	return newChatPair(t, l, chatOwner(t, l.local), chatMemory(t))
 }
 
-func TestV3PinnedChatRefusal(t *testing.T) {
+func TestPinnedChatRefusal(t *testing.T) {
 	for _, what := range []string{"listener expects another", "listener refuses", "dialer refuses", "changed at prompt", "cancel dial", "cancel listen"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
-			c := chatFixtureV3(t)
+			c := chatFixture(t)
 			expect := c.dial.id
 			refuse := func(context.Context) error { return peer.ErrVerification }
 			switch what {
 			case "listener expects another":
-				expect = chatMemoryV3(t).id
+				expect = chatMemory(t).id
 			case "listener refuses":
 				c.left.prompt = refuse
 			case "dialer refuses":
@@ -64,7 +64,7 @@ func TestV3PinnedChatRefusal(t *testing.T) {
 			}
 			link, _ := c.offer(t, ctx, expect, time.Now().Add(time.Minute))
 			// The inviter digest alone never approves the listener.
-			c.join(t, ctx, otherAddrV3, link, attest.PublicIdentity{})
+			c.join(t, ctx, otherAddr, link, attest.PublicIdentity{})
 			left, right := c.exchange(t, ctx)
 			a.Error(left.err)
 			a.Error(right.err)
@@ -94,21 +94,21 @@ func TestV3PinnedChatRefusal(t *testing.T) {
 			}
 			// A peer refusal cannot undo redemption or issue another kick.
 			_, err := c.issuer.accept(c.paths)
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			_, err = c.redeemer.dial()
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			a.Zero(c.l.service.counts().waiting)
 			a.NoError(ctx.Err())
 		})
 	}
 }
 
-func TestV3PinnedChatPreflight(t *testing.T) {
+func TestPinnedChatPreflight(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	c := chatFixtureV3(t)
-	other := chatMemoryV3(t)
+	c := chatFixture(t)
+	other := chatMemory(t)
 	l := c.l
 	until := time.Now().Add(2 * time.Minute)
 	_, err := l.issueChat(ctx, other.peers, uint64(until.Unix()), c.dial.id, c.left.verify)
@@ -119,13 +119,13 @@ func TestV3PinnedChatPreflight(t *testing.T) {
 	link, _ := c.offer(t, ctx, c.dial.id, until)
 	var probes atomic.Int32
 	l.n.SetFilter(func(from, to netip.AddrPort, raw []byte) int {
-		if from == otherAddrV3 && len(raw) >= v3Header && raw[5] == v3Probe {
+		if from == otherAddr && len(raw) >= headerSize && raw[5] == kindProbe {
 			probes.Add(1)
 		}
 		return 1
 	})
-	goal := pinTargetV3(t, l.service.local, engine.V3Dial)
-	driver := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), l.service.local, goal.Role)
+	goal := pinTarget(t, l.service.local, engine.V3Dial)
+	driver := pinEndpoint(t, testSocket(t, l.n, otherAddr), l.service.local, goal.Role)
 	redeem := func(want attest.PublicIdentity) error {
 		k, err := driver.redeemChat(ctx, c.dial.peers, goal, l.service.signer.Identity(), want, link, c.right.verify)
 		if k != nil {
@@ -149,13 +149,13 @@ func TestV3PinnedChatPreflight(t *testing.T) {
 	a.Zero(l.service.counts().waiting)
 }
 
-func TestV3PinnedChatWaitCancellation(t *testing.T) {
+func TestPinnedChatWaitCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		c := chatFixtureV3(t)
-		next := newChatPairV3(t, c.l, c.listen, c.dial)
+		c := chatFixture(t)
+		next := newChatPair(t, c.l, c.listen, c.dial)
 		until := time.Now().Add(2 * time.Minute)
 		firstCtx, stop := context.WithCancel(ctx)
 		_, _ = c.offer(t, firstCtx, c.dial.id, until)
@@ -183,38 +183,38 @@ func TestV3PinnedChatWaitCancellation(t *testing.T) {
 	})
 }
 
-func TestV3PinnedChatUnusedMatch(t *testing.T) {
+func TestPinnedChatUnusedMatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		c := chatFixtureV3(t)
-		spare := newChatPairV3(t, c.l, c.listen, c.dial)
+		c := chatFixture(t)
+		spare := newChatPair(t, c.l, c.listen, c.dial)
 		until := time.Now().Add(2 * time.Minute)
 		link, _ := c.offer(t, ctx, c.dial.id, until)
 		other, _ := spare.offer(t, ctx, c.dial.id, until)
-		c.join(t, ctx, otherAddrV3, link, c.listen.id)
+		c.join(t, ctx, otherAddr, link, c.listen.id)
 		time.Sleep(10*time.Second - time.Nanosecond)
 		synctest.Wait()
-		for _, k := range []*pinChatV3{c.issuer, c.redeemer} {
-			a.True(statusV3(t, k.p.owner, k.h).available)
+		for _, k := range []*pinChat{c.issuer, c.redeemer} {
+			a.True(status(t, k.p.owner, k.h).available)
 			a.NoError(k.ctx.Err())
 		}
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		for _, k := range []*pinChatV3{c.issuer, c.redeemer} {
+		for _, k := range []*pinChat{c.issuer, c.redeemer} {
 			<-k.watched
 			a.ErrorIs(k.ctx.Err(), context.Canceled)
-			state := statusV3(t, k.p.owner, k.h)
+			state := status(t, k.p.owner, k.h)
 			a.True(state.expired)
 			a.False(state.available)
 			a.NoError(state.end.cause)
-			a.Equal(v3Matched, state.end.response)
+			a.Equal(opMatched, state.end.response)
 		}
 		_, err := c.issuer.accept(c.paths)
-		a.ErrorIs(err, errV3Expired)
+		a.ErrorIs(err, errExpired)
 		_, err = c.redeemer.dial()
-		a.ErrorIs(err, errV3Expired)
+		a.ErrorIs(err, errExpired)
 		text, _, err := spare.issuer.share()
 		a.NoError(err)
 		a.True(other == text)
@@ -223,19 +223,19 @@ func TestV3PinnedChatUnusedMatch(t *testing.T) {
 	})
 }
 
-func TestV3PinnedChatSpentInvitation(t *testing.T) {
+func TestPinnedChatSpentInvitation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		c := chatFixtureV3(t)
+		c := chatFixture(t)
 		link, _ := c.offer(t, ctx, c.dial.id, time.Now().Add(time.Minute))
-		c.join(t, ctx, otherAddrV3, link, c.listen.id)
+		c.join(t, ctx, otherAddr, link, c.listen.id)
 		// A second redemption can receive a refusal before the caller
 		// even asks for a path. Preserve the authenticated outcome.
-		goal := pinTargetV3(t, c.l.service.local, engine.V3Dial)
+		goal := pinTarget(t, c.l.service.local, engine.V3Dial)
 		addr := netip.MustParseAddrPort("192.0.2.90:4509")
-		d := pinEndpointV3(t, socketV3(t, c.l.n, addr), c.l.service.local, goal.Role)
+		d := pinEndpoint(t, testSocket(t, c.l.n, addr), c.l.service.local, goal.Role)
 		k, err := d.redeemChat(ctx, c.dial.peers, goal, c.l.service.signer.Identity(), c.listen.id, link, c.right.verify)
 		a.NoError(err)
 		t.Cleanup(k.p.close)
@@ -243,10 +243,10 @@ func TestV3PinnedChatSpentInvitation(t *testing.T) {
 		synctest.Wait()
 		<-k.watched
 		_, err = k.dial()
-		a.ErrorIs(err, errV3Denied)
-		a.EqualValues(v3Unavailable, statusV3(t, k.p.owner, k.h).end.reason)
-		a.True(statusV3(t, c.l.owner, c.issuer.h).available)
-		a.True(statusV3(t, c.redeemer.p.owner, c.redeemer.h).available)
+		a.ErrorIs(err, errDenied)
+		a.EqualValues(unavailable, status(t, k.p.owner, k.h).end.reason)
+		a.True(status(t, c.l.owner, c.issuer.h).available)
+		a.True(status(t, c.redeemer.p.owner, c.redeemer.h).available)
 		a.Zero(c.left.calls.Load())
 		a.Zero(c.right.calls.Load())
 		a.Equal(1, c.l.service.counts().matches)

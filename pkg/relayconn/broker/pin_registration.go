@@ -13,13 +13,15 @@ import (
 // One explicit paired registration. The order already captures the
 // original caller's cancellation and deadline. Do not borrow a caller
 // context for a shared registration scheduler or a withdrawal.
-func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3BrokerRouteOrder) (*v3Handle, error) {
+func (p *pinned) registerRoute(
+	caller context.Context, order peer.V3BrokerRouteOrder,
+) (*registrationHandle, error) {
 	return p.registerForSeat(caller, order, nil)
 }
 
-func (p *pinnedV3) registerForSeat(
-	caller context.Context, order peer.V3BrokerRouteOrder, seat *pinStandingSeatV3,
-) (*v3Handle, error) {
+func (p *pinned) registerForSeat(
+	caller context.Context, order peer.V3BrokerRouteOrder, seat *pinStandingSeat,
+) (*registrationHandle, error) {
 	prep, err := p.prepareFor(order, seat)
 	if err != nil {
 		return nil, err
@@ -28,10 +30,10 @@ func (p *pinnedV3) registerForSeat(
 	return p.registerPrepared(caller, prep, seat, nil)
 }
 
-func (p *pinnedV3) registerPrepared(
-	caller context.Context, prep *pinRoutePrepV3, seat *pinStandingSeatV3,
-	transfer *pinStandingTransferV3,
-) (*v3Handle, error) {
+func (p *pinned) registerPrepared(
+	caller context.Context, prep *pinRoutePrep, seat *pinStandingSeat,
+	transfer *pinStandingTransfer,
+) (*registrationHandle, error) {
 	use, err := prep.take()
 	if err != nil {
 		return nil, err
@@ -39,11 +41,11 @@ func (p *pinnedV3) registerPrepared(
 	a := prep.trust
 	o := p.owner
 	watch := use.Life.Watch()
-	path := &pinRoutePathV3{
+	path := &pinRoutePath{
 		order: use.Path, watch: watch, grant: p.grant.Done(), seat: seat,
 		endpoint: p.driver.endpoint,
 	}
-	if o.role == v3Listen {
+	if o.role == roleListen {
 		path.paths, err = p.listenPaths()
 		if err == nil {
 			err = path.paths.registrations.claim(path)
@@ -54,24 +56,24 @@ func (p *pinnedV3) registerPrepared(
 		}
 	} else if seat != nil {
 		clear(use.RID[:])
-		return nil, errV3Association
+		return nil, errAssociation
 	}
-	g := &v3RouteGuard{
+	g := &routeGuard{
 		authority: a, watch: watch, path: path, stop: make(chan struct{}),
-		permit: &v3Permit{owner: o},
+		permit: &permit{owner: o},
 	}
-	req := v3Intent{
+	req := intent{
 		permit: g.permit, pair: g, service: prep.id,
-		register: v3Operation{
-			kind: v3Register, role: a.role(), use: v3Reuse,
-			rid: v3RID{value: use.RID},
+		register: operation{
+			kind: opRegister, role: a.role(), use: useReusable,
+			rid: routingID{value: use.RID},
 		},
 	}
 	clear(use.RID[:])
 	req.permit.original = req
 	defer func() {
 		clear(req.register.rid.value[:])
-		req.permit.original = v3Intent{}
+		req.permit.original = intent{}
 	}()
 	// The send can stop earlier. Its caller cannot extend the order.
 	ctx, cancel := context.WithCancel(caller)
@@ -83,7 +85,7 @@ func (p *pinnedV3) registerPrepared(
 		case p.run.watches <- struct{}{}:
 			p.jobs.Go(func() { p.watchRoute(g, watch, cancel) })
 		default:
-			err = errV3Limit
+			err = errLimit
 		}
 	}
 	o.c.mu.Unlock()
@@ -94,11 +96,11 @@ func (p *pinnedV3) registerPrepared(
 	if transfer != nil {
 		defer transfer.interrupt(ctx, cancel)()
 	}
-	h, err := p.run.send(ctx, pinWorkV3{register: &req, transfer: transfer})
+	h, err := p.run.send(ctx, pinWork{register: &req, transfer: transfer})
 	// Only beginWrite can have consumed this exact permit. An
 	// unpublished write can already own the dedicated dial socket.
 	o.c.mu.Lock()
-	prep.spent = req.permit.original == (v3Intent{}) && o.ids.create != 0
+	prep.spent = req.permit.original == (intent{}) && o.ids.create != 0
 	o.c.mu.Unlock()
 	if err != nil {
 		o.c.mu.Lock()
@@ -119,8 +121,8 @@ func (p *pinnedV3) registerPrepared(
 // One waiter per bounded registration, including the first writer
 // wait. A release can race this wake. Only the exact owner may act.
 // Always recheck synchronously in the channel and result transitions.
-func (p *pinnedV3) watchRoute(
-	g *v3RouteGuard, watch peer.V3BrokerRouteWatch, cancel context.CancelFunc,
+func (p *pinned) watchRoute(
+	g *routeGuard, watch peer.V3BrokerRouteWatch, cancel context.CancelFunc,
 ) {
 	defer func() { <-p.run.watches }()
 	lost := watch.Wait(g.stop)

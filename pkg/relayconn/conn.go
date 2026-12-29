@@ -17,7 +17,7 @@ import (
 
 // One registered leg. The read pump keeps the first reusable Message
 // in order, and hands off a one-time listener on Matched alone.
-type V3Conn struct {
+type Conn struct {
 	ctx                           context.Context
 	err                           error
 	records                       relayleg.ServiceRecords
@@ -34,14 +34,14 @@ type V3Conn struct {
 	accepted, writing             bool
 }
 
-func newV3Conn(
+func newConn(
 	setup context.Context, r relayleg.ServiceRecords, g *engine.V3RelayGrant,
 	lost chan struct{}, ack relaywire.Registered,
-) *V3Conn {
+) *Conn {
 	// The setup context has ended. Only the active grant and the
 	// exact peer owner can end this leg now.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(setup))
-	c := &V3Conn{
+	c := &Conn{
 		ctx: ctx, cancel: cancel, records: r, grant: g, lost: lost,
 		in:    make(chan []byte, 8),
 		ready: make(chan struct{}), changed: make(chan struct{}),
@@ -69,22 +69,22 @@ func newV3Conn(
 	return c
 }
 
-func (c *V3Conn) InvitationExpiry() uint64 {
+func (c *Conn) InvitationExpiry() uint64 {
 	return c.expiry
 }
 
-func (c *V3Conn) TTL() time.Duration        { return c.ttl }
-func (c *V3Conn) SessionTTL() time.Duration { return c.session }
-func (c *V3Conn) MaxFrameSize() int         { return relaywire.MaxMessage }
-func (c *V3Conn) Registered() time.Time     { return c.grant.Registered() }
-func (c *V3Conn) Done() <-chan struct{}     { return c.lost }
-func (c *V3Conn) Inviter() ([32]byte, bool) { return c.grant.Inviter() }
-func (c *V3Conn) Share() (string, error)    { return c.grant.Share() }
+func (c *Conn) TTL() time.Duration        { return c.ttl }
+func (c *Conn) SessionTTL() time.Duration { return c.session }
+func (c *Conn) MaxFrameSize() int         { return relaywire.MaxMessage }
+func (c *Conn) Registered() time.Time     { return c.grant.Registered() }
+func (c *Conn) Done() <-chan struct{}     { return c.lost }
+func (c *Conn) Inviter() ([32]byte, bool) { return c.grant.Inviter() }
+func (c *Conn) Share() (string, error)    { return c.grant.Share() }
 
 // The invitation deadline ends on Matched. From that instant, or the
 // first reusable Message, the listener enforces the initial RFC007
 // admission deadline until the peer reader takes responsibility.
-func (c *V3Conn) arm(end time.Time) {
+func (c *Conn) arm(end time.Time) {
 	if c.timer != nil {
 		c.timer.Stop()
 	}
@@ -103,7 +103,7 @@ func (c *V3Conn) arm(end time.Time) {
 	})
 }
 
-func (c *V3Conn) Accept(ctx context.Context) (time.Time, error) {
+func (c *Conn) Accept(ctx context.Context) (time.Time, error) {
 	select {
 	case <-ctx.Done():
 	case <-c.lost:
@@ -136,18 +136,18 @@ func (c *V3Conn) Accept(ctx context.Context) (time.Time, error) {
 // Err reports the original terminal cause without starting a second
 // reader. A peer can retire an idle session on Done, distinguishing
 // transport loss from failed record authentication or malformed input.
-func (c *V3Conn) Err() error {
+func (c *Conn) Err() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err
 }
 
-func (c *V3Conn) stop(err error) {
+func (c *Conn) stop(err error) {
 	c.mu.Lock()
 	c.stopLocked(err)
 }
 
-func (c *V3Conn) stopLocked(err error) {
+func (c *Conn) stopLocked(err error) {
 	if c.err != nil {
 		c.mu.Unlock()
 		return
@@ -166,7 +166,7 @@ func (c *V3Conn) stopLocked(err error) {
 	c.grant.Close()
 }
 
-func (c *V3Conn) Close() error {
+func (c *Conn) Close() error {
 	c.stop(net.ErrClosed)
 	// Join the exact in-flight write after interrupting its carrier.
 	c.writeMu.Lock()
@@ -174,9 +174,9 @@ func (c *V3Conn) Close() error {
 	return nil
 }
 
-func (c *V3Conn) pump() {
+func (c *Conn) pump() {
 	for {
-		f, err := readV3(c.ctx, c.records)
+		f, err := readFrame(c.ctx, c.records)
 		if err == nil {
 			err = c.dispatch(f)
 		}
@@ -187,7 +187,7 @@ func (c *V3Conn) pump() {
 	}
 }
 
-func (c *V3Conn) dispatch(f relaywire.Frame) error {
+func (c *Conn) dispatch(f relaywire.Frame) error {
 	now, err := c.grant.Check()
 	if err != nil {
 		return err
@@ -234,7 +234,7 @@ func (c *V3Conn) dispatch(f relaywire.Frame) error {
 	}
 }
 
-func (c *V3Conn) ReadBytes() ([]byte, error) {
+func (c *Conn) ReadBytes() ([]byte, error) {
 	for {
 		c.mu.Lock()
 		if c.err != nil {
@@ -287,14 +287,14 @@ func (c *V3Conn) ReadBytes() ([]byte, error) {
 	}
 }
 
-func (c *V3Conn) WriteBytes(b []byte) error {
+func (c *Conn) WriteBytes(b []byte) error {
 	if len(b) == 0 || len(b) > relaywire.MaxMessage {
 		return relaywire.ErrFrame
 	}
 	return c.write(relaywire.Message{Data: b})
 }
 
-func (c *V3Conn) write(f relaywire.Frame) error {
+func (c *Conn) write(f relaywire.Frame) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	c.mu.Lock()
@@ -316,7 +316,7 @@ func (c *V3Conn) write(f relaywire.Frame) error {
 	c.mu.Unlock()
 	_, err := c.grant.Check()
 	if err == nil {
-		err = writeV3(c.ctx, c.records, f)
+		err = writeFrame(c.ctx, c.records, f)
 	}
 	c.mu.Lock()
 	c.writing = false
@@ -331,7 +331,7 @@ func (c *V3Conn) write(f relaywire.Frame) error {
 	return err
 }
 
-func (c *V3Conn) armWrite() {
+func (c *Conn) armWrite() {
 	if c.writer != nil {
 		c.writer.Stop()
 		c.writer = nil
@@ -350,7 +350,7 @@ func (c *V3Conn) armWrite() {
 	})
 }
 
-func (c *V3Conn) SetDeadline(end time.Time) error {
+func (c *Conn) SetDeadline(end time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
@@ -363,7 +363,7 @@ func (c *V3Conn) SetDeadline(end time.Time) error {
 	return nil
 }
 
-func (c *V3Conn) SetWriteDeadline(end time.Time) error {
+func (c *Conn) SetWriteDeadline(end time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {

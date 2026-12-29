@@ -13,10 +13,10 @@ import (
 
 // Bound active workers and unread outcomes together. Each waiting
 // registration already owns space for its possible result.
-const standingWindowV3 = 4
+const standingWindow = 4
 
-type pinStandingResultV3 struct {
-	v3Redacted
+type pinStandingResult struct {
+	redacted
 	chat      peer.V3BrokerChat
 	err       error
 	transport bool
@@ -26,45 +26,45 @@ type pinStandingResultV3 struct {
 // publish a chat. Drain next even after stop. Read err and published
 // only after done. A failed successor can have no published handle.
 // Its error (including uncertainty) belongs to err alone.
-type pinStandingV3 struct {
-	v3Redacted
-	self          *pinStandingV3
-	origin        pinStandingChoiceV3
-	control       *pinStandingControlV3
+type pinStanding struct {
+	redacted
+	self          *pinStanding
+	origin        pinStandingChoice
+	control       *pinStandingControl
 	stop          context.CancelFunc
 	done          chan struct{}
-	results       chan pinStandingResultV3
+	results       chan pinStandingResult
 	window, total chan struct{}
 	err           error
-	published     pinPublishedV3
+	published     pinPublished
 }
 
 // Only the last published create can have a separate settlement.
 // Its snapshot at the end of the wait may precede withdrawal.
-type pinPublishedV3 struct {
-	v3Redacted
+type pinPublished struct {
+	redacted
 	create  uint64
 	settled <-chan error
-	end     v3Terminal
+	end     terminalResult
 }
 
-func (s *pinStandingV3) giveBack() {
+func (s *pinStanding) giveBack() {
 	<-s.total
 	<-s.window
 }
 
 // A canceled read never cancels a listener. Successful handoffs are
 // delivered once, including when the consumer falls behind.
-func (s *pinStandingV3) next(ctx context.Context) (pinStandingResultV3, error) {
+func (s *pinStanding) next(ctx context.Context) (pinStandingResult, error) {
 	if err := ctx.Err(); err != nil {
-		return pinStandingResultV3{}, err
+		return pinStandingResult{}, err
 	}
 	select {
 	case <-ctx.Done():
-		return pinStandingResultV3{}, ctx.Err()
+		return pinStandingResult{}, ctx.Err()
 	case v, ok := <-s.results:
 		if !ok {
-			return pinStandingResultV3{}, s.err
+			return pinStandingResult{}, s.err
 		}
 		s.giveBack()
 		return v, nil
@@ -73,22 +73,22 @@ func (s *pinStandingV3) next(ctx context.Context) (pinStandingResultV3, error) {
 
 // Kept by the caller only. No peer or verifier reference belongs
 // to the broker socket, channel, registration or UDP path table.
-type pinStandingChoiceV3 struct {
-	v3Redacted
+type pinStandingChoice struct {
+	redacted
 	caller context.Context
 	route  peer.V3BrokerRoute
 	local  peer.V3BrokerPeers
 	verify peer.V3BrokerVerifier
-	peer   *pinStandingPeerV3
+	peer   *pinStandingPeer
 }
 
-type pinStandingRunV3 struct {
-	pinStandingChoiceV3
-	listener *pinStandingV3
-	p        *pinnedV3
+type pinStandingRun struct {
+	pinStandingChoice
+	listener *pinStanding
+	p        *pinned
 	ctx      context.Context
 	cancel   context.CancelFunc
-	seat     *pinStandingSeatV3
+	seat     *pinStandingSeat
 	workers  sync.WaitGroup
 	jitter   uint8
 	held     bool
@@ -97,35 +97,35 @@ type pinStandingRunV3 struct {
 // Only explicit standing listeners may automatically make new orders.
 // The first Register is synchronous. No implicit channel restoration,
 // discovery phase, replacement pin or background service selection.
-func (p *pinnedV3) startStanding(
+func (p *pinned) startStanding(
 	caller context.Context, route peer.V3BrokerRoute,
 	local peer.V3BrokerPeers, verify peer.V3BrokerVerifier,
-) (*pinStandingV3, error) {
-	if p.owner.role != v3Listen || verify == nil {
-		return nil, errV3Association
+) (*pinStanding, error) {
+	if p.owner.role != roleListen || verify == nil {
+		return nil, errAssociation
 	}
 	selected, err := route.Standing(caller, local)
 	if err != nil {
 		return nil, err
 	}
-	s, err := p.startChoice(pinStandingChoiceV3{
+	s, err := p.startChoice(pinStandingChoice{
 		caller: caller, route: route, local: local, verify: verify,
-		peer: &pinStandingPeerV3{listener: selected},
-	}, make(chan struct{}, standingWindowV3), nil)
+		peer: &pinStandingPeer{listener: selected},
+	}, make(chan struct{}, standingWindow), nil)
 	if err != nil {
 		selected.Close()
 	}
 	return s, err
 }
 
-func (p *pinnedV3) startChoice(
-	choice pinStandingChoiceV3, window chan struct{}, transfer *pinStandingTransferV3,
-) (*pinStandingV3, error) {
-	if p.owner.role != v3Listen || choice.verify == nil || choice.peer == nil {
-		return nil, errV3Association
+func (p *pinned) startChoice(
+	choice pinStandingChoice, window chan struct{}, transfer *pinStandingTransfer,
+) (*pinStanding, error) {
+	if p.owner.role != roleListen || choice.verify == nil || choice.peer == nil {
+		return nil, errAssociation
 	}
 	ctx, cancel := context.WithCancel(choice.caller)
-	r := &pinStandingRunV3{pinStandingChoiceV3: choice, p: p, ctx: ctx, cancel: cancel}
+	r := &pinStandingRun{pinStandingChoice: choice, p: p, ctx: ctx, cancel: cancel}
 	s, err := r.begin(window, transfer)
 	if err != nil {
 		cancel()
@@ -133,9 +133,9 @@ func (p *pinnedV3) startChoice(
 	return s, err
 }
 
-func (r *pinStandingRunV3) begin(
-	window chan struct{}, transfer *pinStandingTransferV3,
-) (*pinStandingV3, error) {
+func (r *pinStandingRun) begin(
+	window chan struct{}, transfer *pinStandingTransfer,
+) (*pinStanding, error) {
 	order, err := r.peer.listener.Order(r.route)
 	if err != nil {
 		return nil, err
@@ -160,13 +160,13 @@ func (r *pinStandingRunV3) begin(
 	select {
 	case book.credits <- struct{}{}:
 	default:
-		return nil, errV3Limit
+		return nil, errLimit
 	}
 	select {
 	case window <- struct{}{}:
 	default:
 		<-book.credits
-		return nil, errV3Limit
+		return nil, errLimit
 	}
 	o := p.owner
 	o.c.mu.Lock()
@@ -180,10 +180,10 @@ func (r *pinStandingRunV3) begin(
 	ended := o.results.ended
 	r.jitter = o.loss
 	o.c.mu.Unlock()
-	control := &pinStandingControlV3{stopped: make(chan struct{})}
+	control := &pinStandingControl{stopped: make(chan struct{})}
 	cancel, selected := r.cancel, r.peer.listener
-	s := &pinStandingV3{
-		done: make(chan struct{}), origin: r.pinStandingChoiceV3, control: control,
+	s := &pinStanding{
+		done: make(chan struct{}), origin: r.pinStandingChoice, control: control,
 		stop: func() {
 			if control.stop() {
 				cancel()
@@ -191,12 +191,12 @@ func (r *pinStandingRunV3) begin(
 			}
 		},
 		total: book.credits, window: window,
-		results: make(chan pinStandingResultV3, standingWindowV3),
+		results: make(chan pinStandingResult, standingWindow),
 	}
 	s.self = s
 	r.listener = s
 	r.held = true
-	seat := &pinStandingSeatV3{
+	seat := &pinStandingSeat{
 		control: control, book: book, watch: watch,
 		stopped: make(chan struct{}), lost: make(chan struct{}),
 	}
@@ -216,7 +216,7 @@ func (r *pinStandingRunV3) begin(
 	return s, nil
 }
 
-func (r *pinStandingRunV3) serve(h *v3Handle) {
+func (r *pinStandingRun) serve(h *registrationHandle) {
 	s := r.listener
 	s.err = r.loop(h)
 	if r.held {
@@ -238,11 +238,11 @@ func (r *pinStandingRunV3) serve(h *v3Handle) {
 	r.releasePeer(offer)
 }
 
-func (r *pinStandingRunV3) loop(h *v3Handle) error {
+func (r *pinStandingRun) loop(h *registrationHandle) error {
 	s := r.listener
 	var refusals uint8
 	for {
-		s.published = pinPublishedV3{create: h.create, settled: h.settled}
+		s.published = pinPublished{create: h.create, settled: h.settled}
 		err := r.p.await(r.ctx, h, false)
 		if err != nil {
 			// Wake cleanup synchronously even if the route watcher is
@@ -258,10 +258,10 @@ func (r *pinStandingRunV3) loop(h *v3Handle) error {
 			if check = r.seat.check(); check != nil {
 				return errors.Join(err, check)
 			}
-			if !retryStandingV3(state, refusals) {
+			if !retryStanding(state, refusals) {
 				return err
 			}
-			if err = r.pause(retryDelayV3(refusals, r.jitter)); err != nil {
+			if err = r.pause(retryDelay(refusals, r.jitter)); err != nil {
 				return err
 			}
 			refusals++
@@ -290,11 +290,11 @@ func (r *pinStandingRunV3) loop(h *v3Handle) error {
 
 // A wakeup, a refused Refresh or an uncertain outcome cannot authorize
 // a fresh Register. Consult the exact authenticated terminal operation.
-func retryStandingV3(state v3HandleState, refusals uint8) bool {
-	return refusals < v3RefusalRetries && retryRegisterV3(state)
+func retryStanding(state handleState, refusals uint8) bool {
+	return refusals < refusalRetries && retryRegister(state)
 }
 
-func (r *pinStandingRunV3) pause(delay time.Duration) error {
+func (r *pinStandingRun) pause(delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -306,7 +306,7 @@ func (r *pinStandingRunV3) pause(delay time.Duration) error {
 
 // Wait for a local consumer only outside a registration. A saturated
 // socket refuses fresh work without taking another owner's credit.
-func (r *pinStandingRunV3) space() error {
+func (r *pinStandingRun) space() error {
 	s := r.listener
 	select {
 	case <-r.seat.lost:
@@ -319,21 +319,21 @@ func (r *pinStandingRunV3) space() error {
 		return nil
 	default:
 		<-s.window
-		return errV3Limit
+		return errLimit
 	}
 }
 
 // A successor Register can suppress a late kick. Wait for exactly
 // this dispatch to finish, never for peer traffic or a verifier.
-func (r *pinStandingRunV3) dispatch(h *v3Handle) error {
-	a, err := r.p.launchForSeat(r.ctx, h, v3Listen, r.seat)
+func (r *pinStandingRun) dispatch(h *registrationHandle) error {
+	a, err := r.p.launchForSeat(r.ctx, h, roleListen, r.seat)
 	if err != nil {
 		_ = r.p.owner.cancel(h)
 		return err
 	}
 	if !r.peer.hold() {
 		a.dropUnusedPair()
-		return errV3Closed
+		return errClosed
 	}
 	a.dispatched = make(chan struct{})
 	r.held = false

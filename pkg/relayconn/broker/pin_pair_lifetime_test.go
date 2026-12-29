@@ -12,17 +12,17 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func (c *pairingChatV3) stopSignaling(t testing.TB) {
+func (c *pairingChat) stopSignaling(t testing.TB) {
 	t.Helper()
 	c.issuer.cancel()
 	c.redeemer.cancel()
 	c.redeemer.p.close()
-	require.New(t).NoError(c.paths.close(timedPairCtxV3(t)))
+	require.New(t).NoError(c.paths.close(timedPairCtx(t)))
 }
 
-func TestV3PinnedPairSignalingLoss(t *testing.T) {
+func TestPinnedPairSignalingLoss(t *testing.T) {
 	a := require.New(t)
-	c := pairingFixtureV3(t, true).connect(t, otherAddrV3)
+	c := pairingFixture(t, true).connect(t, otherAddr)
 	c.selectPair(t, true)
 	c.stopSignaling(t)
 	c.l.service.shutdown()
@@ -34,14 +34,14 @@ func TestV3PinnedPairSignalingLoss(t *testing.T) {
 	c.hi.message(t, c.lo)
 	c.lo.Interrupt()
 	c.hi.Interrupt()
-	for _, p := range []chatLocalV3{c.listen, c.dial} {
+	for _, p := range []chatLocal{c.listen, c.dial} {
 		a.NoError(p.peers.Close())
 		a.NoError(p.store.Close())
 		a.ErrorIs(p.store.Ledger.Read(nil, func(*peerstate.Ledger) error {
 			t.Fatal("closed incognito store was readable")
 			return nil
 		}), engine.ErrV3Closed)
-		fresh := pairingOwnerV3(t, newChatStoreV3(t))
+		fresh := pairingOwner(t, newChatStore(t))
 		a.False(fresh.id == p.id)
 		a.Zero(fresh.pin(t))
 		state := fresh.state(t)
@@ -50,11 +50,11 @@ func TestV3PinnedPairSignalingLoss(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairRefusal(t *testing.T) {
+func TestPinnedPairRefusal(t *testing.T) {
 	for _, side := range []string{"higher", "lower"} {
 		t.Run(side, func(t *testing.T) {
 			a := require.New(t)
-			c := pairingFixtureV3(t, true).connect(t, otherAddrV3)
+			c := pairingFixture(t, true).connect(t, otherAddr)
 			c.selectPair(t, side == "lower")
 			yes, no := c.lo, c.hi
 			if side == "lower" {
@@ -64,7 +64,7 @@ func TestV3PinnedPairRefusal(t *testing.T) {
 			refusal := no.decide(t, false)
 			a.False(refusal.HasAttempt())
 			a.Equal(peer.V3PairDeclined, no.transfer(t, refusal, yes).Result())
-			for _, s := range []*pairingSideV3{yes, no} {
+			for _, s := range []*pairingSide{yes, no} {
 				a.Error(s.CommitPair(s.step))
 				_, err := s.AskToPair()
 				a.ErrorIs(err, peer.ErrPairStale)
@@ -77,11 +77,11 @@ func TestV3PinnedPairRefusal(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairInterrupted(t *testing.T) {
+func TestPinnedPairInterrupted(t *testing.T) {
 	for _, when := range []string{"proposal", "approval", "authorized", "one confirmation", "mutual", "one saved"} {
 		t.Run(when, func(t *testing.T) {
 			a := require.New(t)
-			c := pairingFixtureV3(t, false).connect(t, otherAddrV3)
+			c := pairingFixture(t, false).connect(t, otherAddr)
 			lo, hi := c.lo, c.hi
 			c.selectPair(t, false)
 			switch when {
@@ -116,7 +116,7 @@ func TestV3PinnedPairInterrupted(t *testing.T) {
 				a.Error(hi.CommitPair(hi.step))
 				c.unpaired(t)
 			}
-			for _, s := range []*pairingSideV3{lo, hi} {
+			for _, s := range []*pairingSide{lo, hi} {
 				state := s.local.state(t)
 				a.Len(state.Sessions, 1)
 				for _, row := range state.Sessions {
@@ -135,11 +135,11 @@ func TestV3PinnedPairInterrupted(t *testing.T) {
 // Measure just the additional bilateral pairing work after the chat.
 // Include a request from the higher identity, both complete proof
 // exchanges and both in-memory publications. No user think time.
-func BenchmarkV3PinnedPair(b *testing.B) {
+func BenchmarkPinnedPair(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		c := pairingFixtureV3(b, true).connect(b, otherAddrV3)
+		c := pairingFixture(b, true).connect(b, otherAddr)
 		a := require.New(b)
 		lo, hi := c.lo, c.hi
 		b.StartTimer()
@@ -164,7 +164,7 @@ func BenchmarkV3PinnedPair(b *testing.B) {
 		c.hi.Interrupt()
 		c.stopSignaling(b)
 		c.l.service.shutdown()
-		for _, p := range []chatLocalV3{c.listen, c.dial} {
+		for _, p := range []chatLocal{c.listen, c.dial} {
 			a.NoError(p.peers.Close())
 			a.NoError(p.store.Close())
 		}

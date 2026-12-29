@@ -12,141 +12,141 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 )
 
-var errV3Stopped = errors.New("broker setup service stopped")
+var errStopped = errors.New("broker setup service stopped")
 
 // Hold identifiers through all live use and at least as long as any
 // previously issued cookie can validate, even with a stalled UTC clock.
-const v3Hold = 2 * v3CookieSeconds * time.Second
+const hold = 2 * cookieSeconds * time.Second
 
 // One service instance owns the socket generation, cookie secrets and
 // setup attempts. Lock setup before registry, then channel. The setup
 // lock serializes one transient flight. No physical I/O under a lock.
-type v3SetupService struct {
-	v3Redacted
-	registry *v3Registry
-	quota    *v3SetupQuota
+type setupService struct {
+	redacted
+	registry *registry
+	quota    *setupQuota
 	signer   peercred.BrokerSigner
-	cookies  *v3Cookies
-	entries  map[v3ID]*v3SetupEntry
-	reserved map[v3ID]bool
+	cookies  *cookieKeys
+	entries  map[wireID]*setupEntry
+	reserved map[wireID]bool
 	cancel   context.CancelFunc
 	done     <-chan struct{}
 	local    netip.AddrPort
 	watch    list.List
-	limits   v3Limits
+	limits   channelLimits
 	socket   uint64
 	mu       sync.Mutex
 	closed   bool
 }
 
-type v3SetupEntry struct {
-	v3Redacted
-	seat        *v3Seat
+type setupEntry struct {
+	redacted
+	seat        *seat
 	watch       *list.Element
-	partial     *v3Partial
-	channel     *v3Channel
-	ready       *v3ReadyCache
+	partial     *partial
+	channel     *channelState
+	ready       *readyCache
 	end, hold   time.Time
-	route       v3Route
-	attempt, id v3ID
+	route       wireRoute
+	attempt, id wireID
 }
 
-type v3Partial struct {
-	v3Redacted
-	attempt   v3Attempt
+type partial struct {
+	redacted
+	attempt   setupAttempt
 	next      time.Time
 	client    []byte
-	challenge v3Challenge
+	challenge setupChallenge
 }
 
-type v3ReadyCache struct {
-	v3Redacted
+type readyCache struct {
+	redacted
 	next  time.Time
-	f     [v3ConfirmLen]byte
-	wire  [v3ReadyLen]byte
+	f     [confirmLen]byte
+	wire  [readyLen]byte
 	sends int
 }
 
-func newSetupServiceV3(
+func newSetupService(
 	c clock.Clock, local netip.AddrPort, socket uint64,
-	signer peercred.BrokerSigner, limits v3SetupLimits,
-) (*v3SetupService, error) {
-	return setupWithRegistryV3(c, local, socket, signer, limits,
-		registryCapsV3())
+	signer peercred.BrokerSigner, limits setupLimits,
+) (*setupService, error) {
+	return setupWithRegistry(c, local, socket, signer, limits,
+		registryCaps())
 }
 
-func setupWithRegistryV3(
+func setupWithRegistry(
 	c clock.Clock, local netip.AddrPort, socket uint64,
-	signer peercred.BrokerSigner, limits v3SetupLimits, cfg v3RegistryLimits,
-) (*v3SetupService, error) {
-	if _, err := addressV3(local); err != nil || socket == 0 {
-		return nil, errV3Source
+	signer peercred.BrokerSigner, limits setupLimits, cfg registryLimits,
+) (*setupService, error) {
+	if _, err := address(local); err != nil || socket == 0 {
+		return nil, errSource
 	}
 	if _, err := signer.Identity().BrokerServiceID(); err != nil {
-		return nil, errV3Identity
+		return nil, errIdentity
 	}
 	if limits.service.channels > cfg.channels {
-		return nil, errV3Limit
+		return nil, errLimit
 	}
-	r, err := newRegistryV3(c, cfg)
+	r, err := newRegistry(c, cfg)
 	if err != nil {
 		return nil, err
 	}
 	at := c.Now()
 	if at.IsZero() {
-		return nil, errV3Clock
+		return nil, errClock
 	}
-	return &v3SetupService{
-		registry: r, quota: newQuotaV3(at, limits), signer: signer,
-		cookies: &v3Cookies{clock: c}, entries: make(map[v3ID]*v3SetupEntry),
-		reserved: make(map[v3ID]bool), limits: capsV3(),
+	return &setupService{
+		registry: r, quota: newQuota(at, limits), signer: signer,
+		cookies: &cookieKeys{clock: c}, entries: make(map[wireID]*setupEntry),
+		reserved: make(map[wireID]bool), limits: testLimits(),
 		socket: socket, local: local,
 	}, nil
 }
 
 // Sample after lock waits and again before handing off output.
-func (s *v3SetupService) sampleLocked() (time.Time, error) {
+func (s *setupService) sampleLocked() (time.Time, error) {
 	r := s.registry
 	if s.closed || r.closed {
-		return time.Time{}, errV3Stopped
+		return time.Time{}, errStopped
 	}
 	at := r.clock.Now()
 	select {
 	case <-s.done:
-		return time.Time{}, errV3Stopped
+		return time.Time{}, errStopped
 	default:
 	}
 	if r.history.failed || at.IsZero() || at.Before(s.quota.last) ||
 		at.Before(r.history.last) {
-		return time.Time{}, errV3Clock
+		return time.Time{}, errClock
 	}
 	s.quota.last = at
 	return at, nil
 }
 
-func (s *v3SetupService) sample() (time.Time, error) {
+func (s *setupService) sample() (time.Time, error) {
 	s.registry.mu.Lock()
 	defer s.registry.mu.Unlock()
 	return s.sampleLocked()
 }
 
-func (s *v3SetupService) reserve(
-	at time.Time, route v3Route, challenge v3Challenge,
-) (*v3SetupEntry, error) {
+func (s *setupService) reserve(
+	at time.Time, route wireRoute, challenge setupChallenge,
+) (*setupEntry, error) {
 	seat, err := s.quota.reserve(route.remote.Addr())
 	if err != nil {
 		return nil, err
 	}
-	id, err := randomIDV3()
+	id, err := randomID()
 	if err != nil || s.reserved[id] {
 		seat.forget()
-		return nil, errV3Key
+		return nil, errKey
 	}
-	budget := v3Reservation{
+	budget := setupReservation{
 		clock: s.registry.clock, route: route, limits: s.limits,
-		budget: v3SetupBudget,
+		budget: setupBudget,
 	}
-	a, err := awaitV3(budget, challenge.id(), id, s.cookies, s.signer)
+	a, err := await(budget, challenge.id(), id, s.cookies, s.signer)
 	if err != nil {
 		seat.forget()
 		return nil, err
@@ -154,20 +154,20 @@ func (s *v3SetupService) reserve(
 	if a.state.start.Before(at) {
 		a.close()
 		seat.forget()
-		return nil, errV3Clock
+		return nil, errClock
 	}
 	a.state.start = at
-	e := &v3SetupEntry{
+	e := &setupEntry{
 		seat: seat, id: id, route: route, attempt: challenge.id(),
-		end: at.Add(v3SetupBudget), hold: at.Add(v3Hold),
-		partial: &v3Partial{attempt: a, challenge: challenge},
+		end: at.Add(setupBudget), hold: at.Add(hold),
+		partial: &partial{attempt: a, challenge: challenge},
 	}
 	e.watch = s.watch.PushBack(e)
 	s.entries[e.attempt], s.reserved[id] = e, true
 	return e, nil
 }
 
-func (e *v3SetupEntry) retire() {
+func (e *setupEntry) retire() {
 	if e.partial != nil {
 		e.partial.attempt.close()
 		e.partial = nil
@@ -176,7 +176,7 @@ func (e *v3SetupEntry) retire() {
 	e.seat.retired()
 }
 
-func (s *v3SetupService) forget(e *v3SetupEntry) {
+func (s *setupService) forget(e *setupEntry) {
 	e.seat.forget()
 	s.watch.Remove(e.watch)
 	delete(s.entries, e.attempt)
@@ -185,7 +185,7 @@ func (s *v3SetupService) forget(e *v3SetupEntry) {
 
 // A retained identifier is never an authorization. A live entry can
 // keep its channel long after the Ready retry cache has expired.
-func (s *v3SetupService) inspect(e *v3SetupEntry, now time.Time) error {
+func (s *setupService) inspect(e *setupEntry, now time.Time) error {
 	if c := e.channel; c != nil {
 		r := s.registry
 		r.mu.Lock()
@@ -216,7 +216,7 @@ func (s *v3SetupService) inspect(e *v3SetupEntry, now time.Time) error {
 	return nil
 }
 
-func (s *v3SetupService) stop() {
+func (s *setupService) stop() {
 	if s.closed {
 		return
 	}
@@ -233,7 +233,7 @@ func (s *v3SetupService) stop() {
 	s.signer = peercred.BrokerSigner{}
 }
 
-func (s *v3SetupService) close() {
+func (s *setupService) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stop()

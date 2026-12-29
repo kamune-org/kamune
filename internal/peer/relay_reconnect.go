@@ -18,7 +18,7 @@ import (
 // index. One live drop witness owns the pool listener's only search.
 func relayFailure(err error, side role, cutoff time.Time) attemptResult {
 	//nolint:errorlint // Only a direct, authenticated refusal is decisive.
-	if refusal, ok := err.(*relayconn.V3RefusalError); ok {
+	if refusal, ok := err.(*relayconn.RefusalError); ok {
 		switch refusal.Reason {
 		case relaywire.NotFound:
 			if side == dialer {
@@ -187,7 +187,7 @@ func (a *relayReconnect) trial(
 	cancel()
 	stop()
 	if err != nil {
-		if w.V3Conn != nil {
+		if w.Conn != nil {
 			_ = w.Close()
 		}
 		next, cleanup := x.failRoute(relayFailure(err, x.side, cutoff))

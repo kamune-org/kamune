@@ -8,25 +8,25 @@ import (
 )
 
 var (
-	errV3Networks    = errors.New("unavailable broker network information")
-	errV3Destination = errors.New("broker match destination denied")
+	errNetworks    = errors.New("unavailable broker network information")
+	errDestination = errors.New("broker match destination denied")
 )
 
 // Local configuration for one broker. No operation supplies these fields.
-type v3AddressConfig struct {
+type addressConfig struct {
 	AllowPrivatePeers bool
 }
 
 // Immutable once built. Replace on policy or network changes before
 // dispatch. A missing snapshot cannot admit even a public destination.
-type v3AddressPolicy struct {
-	v3Redacted
+type addressPolicy struct {
+	redacted
 	broadcasts map[netip.Addr]struct{}
 	broker     netip.AddrPort
 	private    bool
 }
 
-func endpointV3(ap netip.AddrPort) netip.AddrPort {
+func normalizeEndpoint(ap netip.AddrPort) netip.AddrPort {
 	ip := ap.Addr().Unmap()
 	if !ip.Is4() || ap.Addr().Zone() != "" || ap.Port() == 0 {
 		return netip.AddrPort{}
@@ -35,13 +35,13 @@ func endpointV3(ap netip.AddrPort) netip.AddrPort {
 }
 
 // Both inputs to this test have already been normalized to IPv4.
-func privatePeerV3(ip netip.Addr) bool {
+func privatePeer(ip netip.Addr) bool {
 	b := ip.As4()
 	return ip.IsPrivate() || b[0] == 100 && b[1] >= 64 && b[1] < 128
 }
 
-func (p v3AddressPolicy) permits(self, peer netip.AddrPort) bool {
-	self, peer = endpointV3(self), endpointV3(peer)
+func (p addressPolicy) permits(self, peer netip.AddrPort) bool {
+	self, peer = normalizeEndpoint(self), normalizeEndpoint(peer)
 	if !p.broker.IsValid() || !self.IsValid() || !peer.IsValid() ||
 		peer == self || peer == p.broker {
 		return false
@@ -56,31 +56,31 @@ func (p v3AddressPolicy) permits(self, peer netip.AddrPort) bool {
 	if _, broadcast := p.broadcasts[ip]; broadcast {
 		return false
 	}
-	return !privatePeerV3(ip) || p.private && privatePeerV3(self.Addr())
+	return !privatePeer(ip) || p.private && privatePeer(self.Addr())
 }
 
 // Build from trusted broadcast network prefixes, never from the broker.
 // Store only the directed broadcasts. No interface lookup or prefix
 // scan is needed while processing a datagram.
-func (cfg v3AddressConfig) bind(
+func (cfg addressConfig) bind(
 	broker netip.AddrPort, networks []netip.Prefix,
-) (v3AddressPolicy, error) {
-	broker = endpointV3(broker)
+) (addressPolicy, error) {
+	broker = normalizeEndpoint(broker)
 	if !broker.IsValid() {
-		return v3AddressPolicy{}, errV3Source
+		return addressPolicy{}, errSource
 	}
-	p := v3AddressPolicy{
+	p := addressPolicy{
 		broker: broker, private: cfg.AllowPrivatePeers,
 		broadcasts: make(map[netip.Addr]struct{}),
 	}
 	for _, network := range networks {
 		if !network.IsValid() {
-			return v3AddressPolicy{}, errV3Networks
+			return addressPolicy{}, errNetworks
 		}
 		addr, bits := network.Addr(), network.Bits()
 		if addr.Is4In6() {
 			if bits < 96 {
-				return v3AddressPolicy{}, errV3Networks
+				return addressPolicy{}, errNetworks
 			}
 			addr, bits = addr.Unmap(), bits-96
 		}
@@ -97,26 +97,26 @@ func (cfg v3AddressConfig) bind(
 
 // A net.IPNet may use a mapped 16-byte IP with a native 32-bit mask.
 // Only a 128-bit mapped prefix includes the extra 96 bits.
-func interfacePrefixV3(n *net.IPNet) (netip.Prefix, error) {
+func interfacePrefix(n *net.IPNet) (netip.Prefix, error) {
 	ip, ok := netip.AddrFromSlice(n.IP)
 	ones, width := n.Mask.Size()
 	if width == 32 {
 		ip = ip.Unmap()
 	}
 	if !ok || width != ip.BitLen() {
-		return netip.Prefix{}, errV3Networks
+		return netip.Prefix{}, errNetworks
 	}
 	return netip.PrefixFrom(ip, ones), nil
 }
 
 // Collect local broadcast information outside the reader and channel
 // lock. Distinguish an empty set from incomplete interface information.
-func (cfg v3AddressConfig) snapshot(
+func (cfg addressConfig) snapshot(
 	broker netip.AddrPort, known []netip.Prefix,
-) (v3AddressPolicy, error) {
+) (addressPolicy, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return v3AddressPolicy{}, errV3Networks
+		return addressPolicy{}, errNetworks
 	}
 	networks := known[:len(known):len(known)]
 	for _, iface := range interfaces {
@@ -126,16 +126,16 @@ func (cfg v3AddressConfig) snapshot(
 		}
 		addrs, err := iface.Addrs()
 		if err != nil {
-			return v3AddressPolicy{}, errV3Networks
+			return addressPolicy{}, errNetworks
 		}
 		for _, addr := range addrs {
 			n, ok := addr.(*net.IPNet)
 			if !ok || n == nil {
-				return v3AddressPolicy{}, errV3Networks
+				return addressPolicy{}, errNetworks
 			}
-			prefix, err := interfacePrefixV3(n)
+			prefix, err := interfacePrefix(n)
 			if err != nil {
-				return v3AddressPolicy{}, err
+				return addressPolicy{}, err
 			}
 			networks = append(networks, prefix)
 		}

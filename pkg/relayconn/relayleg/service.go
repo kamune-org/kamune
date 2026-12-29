@@ -11,15 +11,15 @@ import (
 
 // GenerateAccessKey is the explicit operator action for a new private
 // relay. Never generate a key as a fallback for absent configuration.
-func GenerateAccessKey() (string, error) { return generateV3AccessKey() }
+func GenerateAccessKey() (string, error) { return generateAccessKey() }
 
 // ServiceAccess is shared by all carriers until the service stops.
-type ServiceAccess struct{ v3Access }
+type ServiceAccess struct{ accessPolicy }
 
-func PublicAccess() ServiceAccess { return ServiceAccess{publicV3()} }
+func PublicAccess() ServiceAccess { return ServiceAccess{publicAccess()} }
 
 func PrivateAccess(key string) (ServiceAccess, error) {
-	a, err := privateV3(key)
+	a, err := privateAccess(key)
 	return ServiceAccess{a}, err
 }
 
@@ -30,14 +30,14 @@ func (a ServiceAccess) Check() error {
 
 func (a ServiceAccess) Close() { a.discard() }
 
-type ServiceCarrier struct{ wire v3Carrier }
+type ServiceCarrier struct{ wire frameCarrier }
 
 func StreamCarrier(conn net.Conn) ServiceCarrier {
-	return ServiceCarrier{v3Stream{conn}}
+	return ServiceCarrier{streamCarrier{conn}}
 }
 
 func SocketCarrier(conn *websocket.Conn) ServiceCarrier {
-	return ServiceCarrier{v3Socket{conn}}
+	return ServiceCarrier{socketCarrier{conn}}
 }
 
 // Answer requires an active service admission reservation. An invalid
@@ -54,11 +54,11 @@ func (c ServiceCarrier) Answer(
 	if err := a.Check(); err != nil {
 		return r, err
 	}
-	raw, err := c.wire.read(ctx, v3Bounds{v3ClientSize, v3ClientSize})
+	raw, err := c.wire.read(ctx, frameBounds{clientSize, clientSize})
 	if err != nil {
 		return r, err
 	}
-	pending, reply, err := answerV3(a.v3Access, signer, raw)
+	pending, reply, err := answer(a.accessPolicy, signer, raw)
 	if err != nil {
 		return r, err
 	}
@@ -66,11 +66,11 @@ func (c ServiceCarrier) Answer(
 	if err = c.wire.write(ctx, reply); err != nil {
 		return r, err
 	}
-	r.v3Records, err = takeRecordsV3(pending.server, false, c.wire)
+	r.recordState, err = takeRecords(pending.server, false, c.wire)
 	return r, err
 }
 
-type ServiceRecords struct{ v3Records }
+type ServiceRecords struct{ recordState }
 
 func (r ServiceRecords) Close() { r.close() }
 
@@ -87,15 +87,15 @@ func (r ServiceRecords) Receive(ctx context.Context) ([]byte, error) {
 func (r ServiceRecords) Registered() error {
 	l := r.leg
 	if l == nil {
-		return errV3Closed
+		return errClosed
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.keys == nil {
-		return errV3Closed
+		return errClosed
 	}
 	if l.registered || l.c2s.seq != 1 || l.s2c.seq != 1 {
-		return errV3Order
+		return errOrder
 	}
 	l.registered = true
 	return nil

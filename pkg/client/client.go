@@ -15,12 +15,12 @@ import (
 type v3Runtime struct {
 	answer  *peerprompt.Scope
 	replace *replacement
-	client  relayconn.V3Client
+	client  relayconn.Client
 }
 
 type v3Channels struct {
 	invite *v3Invitation
-	broker broker.V3Client
+	broker broker.Client
 	chats  map[string]*v3Chat
 	revoke *v3Revoke
 	app    *peer.V3Application
@@ -31,7 +31,7 @@ type v3Channels struct {
 // returns and must provide an explicit public or private relay policy.
 func NewV3(
 	ctx context.Context, application uint8,
-	client relayconn.V3Client, keys V3Keychain,
+	client relayconn.Client, keys V3Keychain,
 ) (*V3Client, error) {
 	if err := client.Check(); err != nil {
 		return nil, err

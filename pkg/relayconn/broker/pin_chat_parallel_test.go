@@ -16,16 +16,16 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func (c *chatPairV3) dialAsync() <-chan chatResultV3 {
-	done := make(chan chatResultV3, 1)
+func (c *chatPair) dialAsync() <-chan chatResult {
+	done := make(chan chatResult, 1)
 	go func() {
 		r, err := c.redeemer.dial()
-		done <- chatResultV3{chat: r, err: err}
+		done <- chatResult{chat: r, err: err}
 	}()
 	return done
 }
 
-func (c *chatPairV3) pauseVerifier(t testing.TB, ctx context.Context, until time.Time) (uint64, chan struct{}, <-chan chatResultV3, <-chan chatResultV3) {
+func (c *chatPair) pauseVerifier(t testing.TB, ctx context.Context, until time.Time) (uint64, chan struct{}, <-chan chatResult, <-chan chatResult) {
 	t.Helper()
 	entered, resume := make(chan struct{}), make(chan struct{})
 	c.left.prompt = func(ctx context.Context) error {
@@ -39,7 +39,7 @@ func (c *chatPairV3) pauseVerifier(t testing.TB, ctx context.Context, until time
 	}
 	var empty attest.PublicIdentity
 	text, expiry := c.offer(t, ctx, empty, until)
-	c.join(t, ctx, otherAddrV3, text, empty)
+	c.join(t, ctx, otherAddr, text, empty)
 	left := c.start()
 	right := c.dialAsync()
 	select {
@@ -50,11 +50,11 @@ func (c *chatPairV3) pauseVerifier(t testing.TB, ctx context.Context, until time
 	return expiry, resume, left, right
 }
 
-func TestV3PinnedChatAfterExpiry(t *testing.T) {
+func TestPinnedChatAfterExpiry(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	c := chatFixtureV3(t)
+	c := chatFixture(t)
 	expiry, resume, left, right := c.pauseVerifier(t, ctx, time.Now().Add(3*time.Second))
 	// Neither owner can hold a broker job, record lock or store lock
 	// while waiting for the human. Acceptance already ended link timing.
@@ -77,24 +77,24 @@ func TestV3PinnedChatAfterExpiry(t *testing.T) {
 	a.NoError(x.err)
 	a.NoError(y.err)
 	a.Equal(c.dial.id, c.listen.pin(t))
-	chatTrafficV3(t, ctx, x.chat, y.chat)
+	chatTraffic(t, ctx, x.chat, y.chat)
 }
 
-func TestV3PinnedChatParallel(t *testing.T) {
+func TestPinnedChatParallel(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	c := chatFixtureV3(t)
+	c := chatFixture(t)
 	// Two already verified contacts, neither paired. Opening a chat
 	// must still call both verifiers and use the same original pin.
-	for _, pair := range [][2]chatLocalV3{{c.listen, c.dial}, {c.dial, c.listen}} {
+	for _, pair := range [][2]chatLocal{{c.listen, c.dial}, {c.dial, c.listen}} {
 		pin, err := pair[0].store.Pins.Snapshot(ctx)
 		a.NoError(err)
 		_, err = pair[0].store.Pins.Commit(ctx, pin, pair[1].id)
 		a.NoError(err)
 	}
-	first := newChatPairV3(t, c.l, c.listen, c.dial)
-	next := newChatPairV3(t, c.l, c.listen, c.dial)
+	first := newChatPair(t, c.l, c.listen, c.dial)
+	next := newChatPair(t, c.l, c.listen, c.dial)
 	until := time.Now().Add(time.Minute)
 	_, _, left, right := first.pauseVerifier(t, ctx, until)
 	link, _ := next.offer(t, ctx, attest.PublicIdentity{}, until)
@@ -104,14 +104,14 @@ func TestV3PinnedChatParallel(t *testing.T) {
 	a.NoError(y.err)
 	a.Equal(int32(1), next.left.calls.Load())
 	a.Equal(int32(1), next.right.calls.Load())
-	chatTrafficV3(t, ctx, x.chat, y.chat)
+	chatTraffic(t, ctx, x.chat, y.chat)
 	first.issuer.cancel()
 	a.ErrorIs((<-left).err, peer.ErrVerification)
 	a.Error((<-right).err)
 	a.NoError(ctx.Err())
 	a.Len(c.listen.state(t).Sessions, 1)
 	a.Len(c.dial.state(t).Sessions, 1)
-	chatTrafficV3(t, ctx, x.chat, y.chat)
+	chatTraffic(t, ctx, x.chat, y.chat)
 	// Actual socket loss interrupts the affected records. No peer
 	// close was sent. Detachment cannot infer delivery or consent.
 	done := make(chan error, 1)
@@ -132,18 +132,18 @@ func TestV3PinnedChatParallel(t *testing.T) {
 	}
 }
 
-func TestV3PinnedChatObsoleteMatch(t *testing.T) {
+func TestPinnedChatObsoleteMatch(t *testing.T) {
 	for _, side := range []string{"listen", "dial"} {
 		t.Run(side, func(t *testing.T) {
 			a := require.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
-			c := chatFixtureV3(t)
+			c := chatFixture(t)
 			link, _ := c.offer(t, ctx, c.dial.id, time.Now().Add(time.Minute))
-			c.join(t, ctx, otherAddrV3, link, c.listen.id)
+			c.join(t, ctx, otherAddr, link, c.listen.id)
 			var pathPackets atomic.Int32
 			c.l.n.SetFilter(func(from, to netip.AddrPort, data []byte) int {
-				if from != serverAddrV3 && to != serverAddrV3 {
+				if from != serverAddr && to != serverAddr {
 					pathPackets.Add(1)
 				}
 				return 1

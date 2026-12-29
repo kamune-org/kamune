@@ -9,39 +9,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3OwnerFairRenewals(t *testing.T) {
+func TestOwnerFairRenewals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		now := &clockV3{source: time.Now}
-		r, err := newRegistryV3(now, registryCapsV3())
+		now := &testClock{source: time.Now}
+		r, err := newRegistry(now, registryCaps())
 		a.NoError(err)
-		l := ownV3(t, joinRegistryV3(t, r, now, clientAddrV3), v3Listen)
+		l := own(t, joinRegistry(t, r, now, clientAddr), roleListen)
 		o := l.owner
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
-		out := make(chan v3Handoff, v3HandleLimit)
-		a.ErrorIs(o.run(ctx, nil), errV3Limit)
-		a.ErrorIs(o.run(ctx, make(chan v3Handoff, v3HandleLimit+1)), errV3Limit)
+		out := make(chan recordHandoff, handleLimit)
+		a.ErrorIs(o.run(ctx, nil), errLimit)
+		a.ErrorIs(o.run(ctx, make(chan recordHandoff, handleLimit+1)), errLimit)
 		go func() { done <- o.run(ctx, out) }()
 		synctest.Wait()
-		a.ErrorIs(o.run(ctx, out), errV3Closed)
-		var active []*v3Handle
-		for i := range v3HandleLimit {
-			h, replies := l.start(t, listenerV3(i+1))
+		a.ErrorIs(o.run(ctx, out), errClosed)
+		var active []*registrationHandle
+		for i := range handleLimit {
+			h, replies := l.start(t, testListener(i+1))
 			e := l.accept(t, replies.sender)
 			a.Same(h, e.handle)
 			active = append(active, h)
 		}
-		_, _, err = o.begin(l.intent(t, listenerV3(500)))
-		a.ErrorIs(err, errV3Limit)
+		_, _, err = o.begin(l.intent(t, testListener(500)))
+		a.ErrorIs(err, errLimit)
 		synctest.Wait()
 		time.Sleep(30*time.Second - time.Nanosecond)
 		a.Empty(out)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		a.Len(out, len(active))
-		seen := make(map[*v3Handle]bool)
+		seen := make(map[*registrationHandle]bool)
 		for range active {
 			response := l.send(t, <-out)
 			e := l.accept(t, response.sender)
@@ -63,7 +63,7 @@ func TestV3OwnerFairRenewals(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		for _, h := range active {
-			a.ErrorIs(<-h.settled, errV3Uncertain)
+			a.ErrorIs(<-h.settled, errUncertain)
 		}
 		cancel()
 		a.ErrorIs(<-done, context.Canceled)
@@ -73,25 +73,25 @@ func TestV3OwnerFairRenewals(t *testing.T) {
 	})
 }
 
-func TestV3OwnerSilentAndIdle(t *testing.T) {
+func TestOwnerSilentAndIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		now := &clockV3{source: time.Now}
-		r, err := newRegistryV3(now, registryCapsV3())
+		now := &testClock{source: time.Now}
+		r, err := newRegistry(now, registryCaps())
 		a.NoError(err)
-		l := ownV3(t, joinRegistryV3(t, r, now, clientAddrV3), v3Listen)
+		l := own(t, joinRegistry(t, r, now, clientAddr), roleListen)
 		o := l.owner
-		out := make(chan v3Handoff, v3MaxRetries)
+		out := make(chan recordHandoff, maxRetries)
 		done := make(chan error, 1)
 		go func() { done <- o.run(t.Context(), out) }()
 		synctest.Wait()
 		time.Sleep(100 * time.Millisecond)
-		h, first := l.start(t, listenerV3(1))
+		h, first := l.start(t, testListener(1))
 		r.discard(first.sender)
 		synctest.Wait()
-		time.Sleep(v3MatchWait - time.Nanosecond)
+		time.Sleep(matchWait - time.Nanosecond)
 		synctest.Wait()
-		a.Len(out, v3MaxRetries)
+		a.Len(out, maxRetries)
 		select {
 		case <-h.done:
 			t.Fatal("early loss of the original delivery window")
@@ -100,37 +100,37 @@ func TestV3OwnerSilentAndIdle(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		<-h.done
-		a.ErrorIs(h.cause, errV3Uncertain)
-		a.ErrorIs(<-h.settled, errV3Uncertain)
-		time.Sleep(v3MatchWait)
+		a.ErrorIs(h.cause, errUncertain)
+		a.ErrorIs(<-h.settled, errUncertain)
+		time.Sleep(matchWait)
 		synctest.Wait()
 		o.c.mu.Lock()
 		remaining := len(o.late)
 		o.c.mu.Unlock()
 		a.Zero(remaining)
 		time.Sleep(84 * time.Second)
-		a.ErrorIs(<-done, errV3Expired)
+		a.ErrorIs(<-done, errExpired)
 		a.Nil(o.c.keys)
 	})
 }
 
-func TestV3OwnerQuietClose(t *testing.T) {
+func TestOwnerQuietClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		now := &clockV3{source: time.Now}
-		r, err := newRegistryV3(now, registryCapsV3())
+		now := &testClock{source: time.Now}
+		r, err := newRegistry(now, registryCaps())
 		a.NoError(err)
-		l := ownV3(t, joinRegistryV3(t, r, now, clientAddrV3), v3Listen)
+		l := own(t, joinRegistry(t, r, now, clientAddr), roleListen)
 		o := l.owner
 		done := make(chan error, 1)
-		go func() { done <- o.run(t.Context(), make(chan v3Handoff)) }()
-		h, first := l.start(t, listenerV3(1))
+		go func() { done <- o.run(t.Context(), make(chan recordHandoff)) }()
+		h, first := l.start(t, testListener(1))
 		r.discard(first.sender)
 		synctest.Wait()
 		at := time.Now()
 		o.close()
-		a.ErrorIs(<-done, errV3Closed)
+		a.ErrorIs(<-done, errClosed)
 		a.Equal(at, time.Now())
-		a.ErrorIs(<-h.settled, errV3Uncertain)
+		a.ErrorIs(<-h.settled, errUncertain)
 	})
 }

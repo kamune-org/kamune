@@ -19,22 +19,22 @@ import (
 // Admit a protected reply to the new channel while the first write is
 // returning. Only an independently successful publication can dispatch
 // this match, including when the old stop races that publication.
-func TestV3PinnedRestorePublication(t *testing.T) {
+func TestPinnedRestorePublication(t *testing.T) {
 	for _, what := range []string{"success", "stop", "cancel batch", "disable", "write error", "competing copies"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, _, _ := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
-				pc := &standingWriteV3{PacketConn: socketV3(t, f.l.n, netip.MustParseAddrPort("192.0.2.94:7474")), release: make(chan error, 1)}
+				f, _, _ := registrationClock(t, nil)
+				ctx := registrationCtx(t)
+				pc := &standingWrite{PacketConn: testSocket(t, f.l.n, netip.MustParseAddrPort("192.0.2.94:7474")), release: make(chan error, 1)}
 				defer close(pc.release)
-				goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
+				goal := pinTarget(t, serverAddr, engine.V3Listen)
 				goal.Automatic = true
-				driver := pinEndpointV3(t, pc, serverAddrV3, goal.Role)
-				p := pinOpenV3(t, driver, pinBeginV3(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
+				driver := pinEndpoint(t, pc, serverAddr, goal.Role)
+				p := pinOpen(t, driver, pinBegin(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
 				a.NoError(p.automate())
 				l := p.pairedContact(t, f.listen, f.dial)
-				old := standingStartV3(t, ctx, l, l.check.verify)
+				old := standingStart(t, ctx, l, l.check.verify)
 				synctest.Wait()
 				loss, err := p.signalLoss()
 				a.NoError(err)
@@ -43,16 +43,16 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 				d := f.freshDial(t, "192.0.2.80:7475")
 				d.start(t, ctx)
 				a.NoError(d.await(ctx, d.h, true))
-				count := watchRestoreV3(f, l, false)
+				count := watchRestore(f, l, false)
 				batch, cancel := context.WithCancel(ctx)
 				defer cancel()
 				type result struct {
-					p   *pinnedV3
-					r   []pinRestoredV3
+					p   *pinned
+					r   []pinRestored
 					err error
 				}
 				done := make(chan result, 2)
-				start := func(copy pinLossV3) {
+				start := func(copy pinLoss) {
 					live, results, err := copy.restore(batch, old)
 					done <- result{live, results, err}
 				}
@@ -60,7 +60,7 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 				if what == "competing copies" {
 					go start(loss)
 					v := <-done
-					a.ErrorIs(v.err, errV3Association)
+					a.ErrorIs(v.err, errAssociation)
 					a.Nil(v.p)
 				}
 				synctest.Wait()
@@ -77,15 +77,15 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 				a.NotNil(fresh)
 				o := fresh.owner
 				o.c.mu.Lock()
-				var hidden *v3Handle
+				var hidden *registrationHandle
 				for h := range o.results.waiting {
 					hidden = h
 				}
 				waiting := hidden != nil && !hidden.report.published
 				o.c.mu.Unlock()
 				a.True(waiting)
-				_, err = fresh.launchPair(ctx, hidden, v3Listen)
-				a.ErrorIs(err, errV3Association)
+				_, err = fresh.launchPair(ctx, hidden, roleListen)
+				a.ErrorIs(err, errAssociation)
 				var failure error
 				switch what {
 				case "stop":
@@ -101,33 +101,33 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 				res := <-done
 				synctest.Wait()
 				a.Len(res.r, 1)
-				a.ErrorIs(<-old.published.settled, errV3Uncertain)
+				a.ErrorIs(<-old.published.settled, errUncertain)
 				a.Zero(l.check.calls.Load())
 				if what == "success" || what == "competing copies" {
 					a.NoError(res.err)
 					a.Same(fresh, res.p)
 					s := res.r[0].listener
 					a.NotNil(s)
-					trackRestoreV3(t, fresh, s)
+					trackRestore(t, fresh, s)
 					old.stop()
 					cancel()
 					synctest.Wait()
-					a.EqualValues(2, standingCreatesV3(fresh))
+					a.EqualValues(2, standingCreates(fresh))
 					a.Equal(1, f.l.service.counts().waiting)
 					a.Len(s.window, 2)
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
+					a.ErrorIs(endStanding(t, s), context.Canceled)
 					a.NoError(<-s.published.settled)
-					v := standingResultV3(t, ctx, s)
+					v := standingResult(t, ctx, s)
 					a.Error(v.err)
 					a.False(v.transport)
 					a.Empty(s.total)
 				} else {
-					a.ErrorIs(res.err, errV3Uncertain)
-					a.ErrorIs(res.r[0].err, errV3Uncertain)
+					a.ErrorIs(res.err, errUncertain)
+					a.ErrorIs(res.r[0].err, errUncertain)
 					a.Nil(res.r[0].listener)
 					a.Nil(res.p)
-					a.EqualValues(1, standingCreatesV3(fresh))
+					a.EqualValues(1, standingCreates(fresh))
 					a.Nil(driver.active)
 					a.Empty(old.total)
 				}
@@ -139,18 +139,18 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 
 // Pause deterministically after sealing and before the UDP call. No
 // asynchronous wake is needed to suppress the packet in this window.
-func TestV3PinnedRestorePostSeal(t *testing.T) {
+func TestPinnedRestorePostSeal(t *testing.T) {
 	for _, what := range []string{"old stop", "batch canceled", "batch deadline"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				_, _, p := pinListenerV3(t)
-				control := &pinStandingControlV3{stopped: make(chan struct{})}
+				_, _, p := pinListener(t)
+				control := &pinStandingControl{stopped: make(chan struct{})}
 				batch, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				end := time.Now().Add(time.Millisecond)
-				req := p.synthetic(t, listenerV3(1), time.Time{})
-				work := pinWorkV3{register: &req, transfer: &pinStandingTransferV3{
+				req := p.synthetic(t, testListener(1), time.Time{})
+				work := pinWork{register: &req, transfer: &pinStandingTransfer{
 					from: control, canceled: batch.Done(), until: end,
 				}}
 				until, err := work.cutoff(p.owner, time.Now().Add(time.Second))
@@ -176,8 +176,8 @@ func TestV3PinnedRestorePostSeal(t *testing.T) {
 				w.release()
 				a.ErrorIs(err, want)
 				a.False(w.sent)
-				a.ErrorIs(p.sent(t.Context(), h, w.until, err, work.transfer), errV3Uncertain)
-				a.ErrorIs(<-h.settled, errV3Uncertain)
+				a.ErrorIs(p.sent(t.Context(), h, w.until, err, work.transfer), errUncertain)
+				a.ErrorIs(<-h.settled, errUncertain)
 				a.Empty(p.owner.live)
 			})
 		})

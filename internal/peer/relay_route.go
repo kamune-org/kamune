@@ -357,7 +357,7 @@ func (r *relayRoute) forward(
 	w, at, err := r.receiveForward(x.ctx, x, cutoff)
 	stop()
 	if err != nil {
-		if w.V3Conn != nil {
+		if w.Conn != nil {
 			_ = w.Close()
 		}
 		_, cleanup := x.failRoute(searchTerminal)

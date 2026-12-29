@@ -8,11 +8,11 @@ import (
 
 // At most one pass over the initial count. Release the setup lock
 // every batch. Incoming packets independently check their own entries.
-func (s *v3SetupService) sweep() error {
+func (s *setupService) sweep() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return errV3Stopped
+		return errStopped
 	}
 	s.cookies.mu.Lock()
 	_, err := s.cookies.advanceLocked()
@@ -27,15 +27,15 @@ func (s *v3SetupService) sweep() error {
 			s.stop()
 			return err
 		}
-		for range min(remaining, s.watch.Len(), v3SweepBatch) {
+		for range min(remaining, s.watch.Len(), sweepBatch) {
 			head := s.watch.Front()
 			s.watch.MoveToBack(head)
-			if err = s.inspect(head.Value.(*v3SetupEntry), now); err != nil {
+			if err = s.inspect(head.Value.(*setupEntry), now); err != nil {
 				s.stop()
 				return err
 			}
 		}
-		remaining -= v3SweepBatch
+		remaining -= sweepBatch
 		if remaining <= 0 {
 			return nil
 		}
@@ -47,14 +47,14 @@ func (s *v3SetupService) sweep() error {
 // One private service lifetime for the registry and setup timers.
 // An independent registry failure also retires outstanding handshakes.
 // Closing the service has no authority over client sockets or peer paths.
-func (s *v3SetupService) run(ctx context.Context, out chan<- v3Reply) error {
+func (s *setupService) run(ctx context.Context, out chan<- serviceReply) error {
 	if out == nil || cap(out) > s.registry.limits.outbound {
-		return errV3Limit
+		return errLimit
 	}
 	s.mu.Lock()
 	if s.closed || s.cancel != nil {
 		s.mu.Unlock()
-		return errV3Stopped
+		return errStopped
 	}
 	run, cancel := context.WithCancel(ctx)
 	s.cancel, s.done = cancel, run.Done()

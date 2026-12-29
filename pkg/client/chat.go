@@ -90,7 +90,7 @@ type v3Chat struct {
 	direct     *peer.V3DirectUDP
 	saved      *v3SavedChat
 	offer      atomic.Pointer[v3Offer]
-	route      *broker.V3Route
+	route      *broker.Route
 	budget     time.Duration
 	ctx        context.Context
 	setup      context.Context
@@ -316,7 +316,7 @@ func failureKind(err error) string {
 	switch {
 	case errors.Is(err, peer.ErrDirectPunch):
 		return "udp_path_failed"
-	case errors.Is(err, relayleg.ErrV3HandshakeRejected):
+	case errors.Is(err, relayleg.ErrHandshakeRejected):
 		return "relay_handshake_rejected"
 	case errors.Is(err, peer.ErrVerification):
 		return "verification_failed"
@@ -326,17 +326,17 @@ func failureKind(err error) string {
 		return "session_busy"
 	case errors.Is(err, peer.ErrOutcome):
 		return "handshake_rejected"
-	case errors.Is(err, broker.ErrV3Uncertain):
+	case errors.Is(err, broker.ErrUncertain):
 		return "broker_uncertain"
-	case errors.Is(err, broker.ErrV3Busy):
+	case errors.Is(err, broker.ErrBusy):
 		return "broker_busy"
-	case errors.Is(err, broker.ErrV3Quota):
+	case errors.Is(err, broker.ErrQuota):
 		return "broker_quota"
-	case errors.Is(err, broker.ErrV3Setup):
+	case errors.Is(err, broker.ErrSetup):
 		return "broker_setup_failed"
-	case errors.Is(err, broker.ErrV3Match):
+	case errors.Is(err, broker.ErrMatch):
 		return "broker_match_failed"
-	case errors.Is(err, broker.ErrV3Path):
+	case errors.Is(err, broker.ErrPath):
 		return "broker_path_failed"
 	default:
 		return "failed"

@@ -13,11 +13,11 @@ import (
 // All operations are local, under the protected channel's lock. Never
 // retain the RID, credentials or a reference to the peer or ledger.
 // Ownership moves from the handle to one launch at take.
-type pinRoutePathV3 struct {
-	v3Redacted
-	paths    *pinPathsV3
-	seat     *pinStandingSeatV3
-	endpoint *v3Endpoint
+type pinRoutePath struct {
+	redacted
+	paths    *pinPaths
+	seat     *pinStandingSeat
+	endpoint *socketEndpoint
 	grant    <-chan struct{}
 	watch    peer.V3BrokerRouteWatch
 	order    peer.V3BrokerPathOrder
@@ -26,31 +26,31 @@ type pinRoutePathV3 struct {
 	claimed  atomic.Bool
 }
 
-func (r *pinRoutePathV3) superseded() <-chan struct{} {
+func (r *pinRoutePath) superseded() <-chan struct{} {
 	return r.slot.Superseded()
 }
 
-func (r *pinRoutePathV3) retire() {
+func (r *pinRoutePath) retire() {
 	r.slot.Retire()
 	r.releaseSingle()
 }
 
-func pinSideV3(side byte) peer.V3BrokerRole {
+func pinSide(side byte) peer.V3BrokerRole {
 	switch side {
-	case v3Listen:
+	case roleListen:
 		return peer.V3BrokerListen
-	case v3Dial:
+	case roleDial:
 		return peer.V3BrokerDial
 	}
 	return 0
 }
 
-func (r *pinRoutePathV3) reserve(
-	o *v3ClientOwner, w *v3BrokerWriter, create uint64, at time.Time,
+func (r *pinRoutePath) reserve(
+	o *clientOwner, w *brokerWriter, create uint64, at time.Time,
 ) (time.Time, error) {
 	if w == nil || w.endpoint != r.endpoint || o.results == nil ||
-		o.role == v3Listen != (r.paths != nil) {
-		return time.Time{}, errV3Association
+		o.role == roleListen != (r.paths != nil) {
+		return time.Time{}, errAssociation
 	}
 	var l peer.V3BrokerListener
 	if r.paths != nil {
@@ -63,7 +63,9 @@ func (r *pinRoutePathV3) reserve(
 			Canceled: w.ctx.Done(),
 		},
 	}
-	slot, err := r.order.Reserve(l, pinSideV3(o.role), o.service, o.c.id, create, check)
+	slot, err := r.order.Reserve(
+		l, pinSide(o.role), o.service, o.c.id, create, check,
+	)
 	r.order = peer.V3BrokerPathOrder{}
 	if err != nil {
 		return time.Time{}, err
@@ -74,18 +76,18 @@ func (r *pinRoutePathV3) reserve(
 
 // No invitation, implicit expectation or new deadline can accompany
 // a reusable delivery. The local order supplies every peer constraint.
-func pairedNoticeV3(channel v3ID, op v3Operation) peer.V3BrokerMatch {
+func pairedNotice(channel wireID, op operation) peer.V3BrokerMatch {
 	return peer.V3BrokerMatch{
-		Channel: channel, Role: pinSideV3(op.role), Create: op.create,
+		Channel: channel, Role: pinSide(op.role), Create: op.create,
 		Reference: op.ref.value, Match: op.match.value, Instance: op.instance.value,
 	}
 }
 
-func (r *pinRoutePathV3) accept(
-	o *v3ClientOwner, op v3Operation, checked, cutoff time.Time,
+func (r *pinRoutePath) accept(
+	o *clientOwner, op operation, checked, cutoff time.Time,
 ) (time.Time, error) {
-	if op.expiry != 0 || op.kind != v3Matched || op.role != o.role {
-		return time.Time{}, errV3Association
+	if op.expiry != 0 || op.kind != opMatched || op.role != o.role {
+		return time.Time{}, errAssociation
 	}
 	c := o.c
 	for _, end := range []time.Time{
@@ -96,7 +98,7 @@ func (r *pinRoutePathV3) accept(
 			cutoff = end
 		}
 	}
-	m := pairedNoticeV3(c.id, op)
+	m := pairedNotice(c.id, op)
 	path, err := r.slot.Match(m, op.peer, checked, cutoff)
 	if err != nil {
 		return time.Time{}, err

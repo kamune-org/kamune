@@ -9,31 +9,31 @@ import (
 // Independent of path admission, channel traffic and registration
 // quotas. These are private test ceilings for a single broker service.
 const (
-	v3HelloCost = v3CLen + v3ServerFlight
-	v3ReadyCost = v3ConfirmLen + v3ReadyLen
+	helloCost = clientLen + serverFlight
+	readyCost = confirmLen + readyLen
 )
 
 const (
-	v3ProbeWork = iota
-	v3FragmentWork
-	v3ConfirmWork
-	v3SignWork
-	v3ReplyBytes
-	v3Resources
+	probeWork = iota
+	fragmentWork
+	confirmWork
+	signWork
+	replyBytes
+	resources
 )
 
-type v3Cost [v3Resources]uint32
+type setupCost [resources]uint32
 
 // One second of service time, aligned to the same origin at all
 // scopes. Two full allowances can occur across a window boundary.
-type v3Meter struct {
+type rateMeter struct {
 	window time.Duration
-	used   v3Cost
+	used   setupCost
 }
 
-func (m *v3Meter) fits(window time.Duration, rate, cost v3Cost) bool {
+func (m *rateMeter) fits(window time.Duration, rate, cost setupCost) bool {
 	if m.window != window {
-		*m = v3Meter{window: window}
+		*m = rateMeter{window: window}
 	}
 	for i, n := range cost {
 		if m.used[i] > rate[i] || n > rate[i]-m.used[i] {
@@ -43,41 +43,41 @@ func (m *v3Meter) fits(window time.Duration, rate, cost v3Cost) bool {
 	return true
 }
 
-func (m *v3Meter) pay(cost v3Cost) {
+func (m *rateMeter) pay(cost setupCost) {
 	for i, n := range cost {
 		m.used[i] += n
 	}
 }
 
-type v3Counts struct {
+type budgetCounts struct {
 	pending, channels, retained int
 }
 
-func (n v3Counts) room(limit v3Counts) bool {
+func (n budgetCounts) room(limit budgetCounts) bool {
 	return n.pending < limit.pending && n.channels < limit.channels &&
 		n.retained < limit.retained
 }
 
-type v3RateLimits struct {
-	global, ip, subnet v3Cost
+type rateLimits struct {
+	global, ip, subnet setupCost
 }
 
-type v3SetupLimits struct {
-	v3RateLimits
-	service, source, network v3Counts
+type setupLimits struct {
+	rateLimits
+	service, source, network budgetCounts
 	helloBytes, readyBytes   int
 }
 
-func setupCapsV3() v3SetupLimits {
-	return v3SetupLimits{
-		service:    v3Counts{1024, 4096, 65536},
-		source:     v3Counts{32, 256, 1024},
-		network:    v3Counts{128, 1024, 8192},
-		helloBytes: 8 << 20, readyBytes: 4096 * v3ReadyCost,
-		v3RateLimits: v3RateLimits{
-			global: v3Cost{4096, 8192, 2048, 256, 4 << 20},
-			ip:     v3Cost{32, 128, 32, 8, 128 << 10},
-			subnet: v3Cost{256, 1024, 256, 64, 1 << 20},
+func setupCaps() setupLimits {
+	return setupLimits{
+		service:    budgetCounts{1024, 4096, 65536},
+		source:     budgetCounts{32, 256, 1024},
+		network:    budgetCounts{128, 1024, 8192},
+		helloBytes: 8 << 20, readyBytes: 4096 * readyCost,
+		rateLimits: rateLimits{
+			global: setupCost{4096, 8192, 2048, 256, 4 << 20},
+			ip:     setupCost{32, 128, 32, 8, 128 << 10},
+			subnet: setupCost{256, 1024, 256, 64, 1 << 20},
 		},
 	}
 }
@@ -85,67 +85,67 @@ func setupCapsV3() v3SetupLimits {
 // The single setup owner serializes all charges. Unvalidated sources
 // never allocate a map entry. A collision shares the same allowance,
 // even when the UDP port changes. Exact counts start after validation.
-type v3SetupQuota struct {
-	v3Redacted
-	ips      map[netip.Addr]v3Counts
-	networks map[netip.Prefix]v3Counts
-	*v3Meters
-	total  v3Counts
-	limits v3SetupLimits
+type setupQuota struct {
+	redacted
+	ips      map[netip.Addr]budgetCounts
+	networks map[netip.Prefix]budgetCounts
+	*rateMeters
+	total  budgetCounts
+	limits setupLimits
 }
 
 // Each class of service has independent indices, origins and rates.
-type v3Meters struct {
+type rateMeters struct {
 	start, last time.Time
 	seed        maphash.Seed
-	global      v3Meter
-	sources     [4096]v3Meter
-	subnets     [1024]v3Meter
+	global      rateMeter
+	sources     [4096]rateMeter
+	subnets     [1024]rateMeter
 }
 
-func newMetersV3(now time.Time) *v3Meters {
-	return &v3Meters{start: now, last: now, seed: maphash.MakeSeed()}
+func newMeters(now time.Time) *rateMeters {
+	return &rateMeters{start: now, last: now, seed: maphash.MakeSeed()}
 }
 
-func newQuotaV3(now time.Time, limits v3SetupLimits) *v3SetupQuota {
-	return &v3SetupQuota{
-		v3Meters: newMetersV3(now), limits: limits,
-		ips:      make(map[netip.Addr]v3Counts),
-		networks: make(map[netip.Prefix]v3Counts),
+func newQuota(now time.Time, limits setupLimits) *setupQuota {
+	return &setupQuota{
+		rateMeters: newMeters(now), limits: limits,
+		ips:      make(map[netip.Addr]budgetCounts),
+		networks: make(map[netip.Prefix]budgetCounts),
 	}
 }
 
-func networkV3(ip netip.Addr) netip.Prefix {
+func networkPrefix(ip netip.Addr) netip.Prefix {
 	return netip.PrefixFrom(ip, 24).Masked()
 }
 
-func (q *v3Meters) meters(ip netip.Addr) (*v3Meter, *v3Meter) {
+func (q *rateMeters) meters(ip netip.Addr) (*rateMeter, *rateMeter) {
 	i := maphash.Comparable(q.seed, ip) % uint64(len(q.sources))
-	j := maphash.Comparable(q.seed, networkV3(ip)) % uint64(len(q.subnets))
+	j := maphash.Comparable(q.seed, networkPrefix(ip)) % uint64(len(q.subnets))
 	return &q.sources[i], &q.subnets[j]
 }
 
-func (q *v3SetupQuota) pay(
-	now time.Time, ip netip.Addr, cost v3Cost,
+func (q *setupQuota) pay(
+	now time.Time, ip netip.Addr, cost setupCost,
 ) error {
-	return q.charge(now, ip, &q.limits.v3RateLimits, cost)
+	return q.charge(now, ip, &q.limits.rateLimits, cost)
 }
 
-func (q *v3Meters) charge(
-	now time.Time, ip netip.Addr, l *v3RateLimits, cost v3Cost,
+func (q *rateMeters) charge(
+	now time.Time, ip netip.Addr, l *rateLimits, cost setupCost,
 ) error {
 	if now.IsZero() || now.Before(q.last) {
-		return errV3Clock
+		return errClock
 	}
 	q.last = now
 	if !ip.Is4() {
-		return errV3Source
+		return errSource
 	}
 	epoch := now.Sub(q.start) / time.Second
 	addr, subnet := q.meters(ip)
 	if !q.global.fits(epoch, l.global, cost) ||
 		!addr.fits(epoch, l.ip, cost) || !subnet.fits(epoch, l.subnet, cost) {
-		return errV3Limit
+		return errLimit
 	}
 	q.global.pay(cost)
 	addr.pay(cost)
@@ -156,39 +156,39 @@ func (q *v3Meters) charge(
 // A reservation can only shrink. Reserve future channel and duplicate
 // history capacity up front. Abandoning an attempt releases its channel
 // but cannot refund work or release replay protection early.
-type v3Seat struct {
-	v3Redacted
-	quota *v3SetupQuota
+type seat struct {
+	redacted
+	quota *setupQuota
 	ip    netip.Addr
-	held  v3Counts
+	held  budgetCounts
 }
 
-func (q *v3SetupQuota) reserve(ip netip.Addr) (*v3Seat, error) {
+func (q *setupQuota) reserve(ip netip.Addr) (*seat, error) {
 	if !ip.Is4() {
-		return nil, errV3Source
+		return nil, errSource
 	}
 	l := &q.limits
 	if !q.total.room(l.service) || !q.ips[ip].room(l.source) ||
-		!q.networks[networkV3(ip)].room(l.network) ||
-		q.total.pending >= l.helloBytes/v3HelloCost ||
-		q.total.channels >= l.readyBytes/v3ReadyCost {
-		return nil, errV3Limit
+		!q.networks[networkPrefix(ip)].room(l.network) ||
+		q.total.pending >= l.helloBytes/helloCost ||
+		q.total.channels >= l.readyBytes/readyCost {
+		return nil, errLimit
 	}
-	s := &v3Seat{quota: q, ip: ip}
-	s.set(v3Counts{1, 1, 1})
+	s := &seat{quota: q, ip: ip}
+	s.set(budgetCounts{1, 1, 1})
 	return s, nil
 }
 
-func (n v3Counts) adjust(old, next v3Counts) v3Counts {
+func (n budgetCounts) adjust(old, next budgetCounts) budgetCounts {
 	n.pending += next.pending - old.pending
 	n.channels += next.channels - old.channels
 	n.retained += next.retained - old.retained
 	return n
 }
 
-func (s *v3Seat) set(next v3Counts) {
+func (s *seat) set(next budgetCounts) {
 	q := s.quota
-	ip, network := s.ip, networkV3(s.ip)
+	ip, network := s.ip, networkPrefix(s.ip)
 	q.total = q.total.adjust(s.held, next)
 	addr := q.ips[ip].adjust(s.held, next)
 	net := q.networks[network].adjust(s.held, next)
@@ -205,14 +205,14 @@ func (s *v3Seat) set(next v3Counts) {
 	s.held = next
 }
 
-func (s *v3Seat) installed() {
+func (s *seat) installed() {
 	n := s.held
 	n.pending = 0
 	s.set(n)
 }
 
-func (s *v3Seat) retired() {
-	s.set(v3Counts{retained: s.held.retained})
+func (s *seat) retired() {
+	s.set(budgetCounts{retained: s.held.retained})
 }
 
-func (s *v3Seat) forget() { s.set(v3Counts{}) }
+func (s *seat) forget() { s.set(budgetCounts{}) }

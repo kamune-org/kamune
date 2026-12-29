@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func (p v3PacketConn) deadlines(t time.Time, read, write bool) error {
+func (p packetConn) deadlines(t time.Time, read, write bool) error {
 	e := p.endpoint
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -34,19 +34,19 @@ func (p v3PacketConn) deadlines(t time.Time, read, write bool) error {
 	return nil
 }
 
-func (p v3PacketConn) SetDeadline(t time.Time) error {
+func (p packetConn) SetDeadline(t time.Time) error {
 	return p.deadlines(t, true, true)
 }
 
-func (p v3PacketConn) SetReadDeadline(t time.Time) error {
+func (p packetConn) SetReadDeadline(t time.Time) error {
 	return p.deadlines(t, true, false)
 }
 
-func (p v3PacketConn) SetWriteDeadline(t time.Time) error {
+func (p packetConn) SetWriteDeadline(t time.Time) error {
 	return p.deadlines(t, false, true)
 }
 
-func (e *v3Endpoint) acquire(
+func (e *socketEndpoint) acquire(
 	ctx context.Context, path bool, until time.Time,
 ) error {
 	e.mu.Lock()
@@ -61,7 +61,7 @@ func (e *v3Endpoint) acquire(
 		if path {
 			until = e.writeDL
 		}
-		if expiredV3(until) {
+		if deadlineExpired(until) {
 			return os.ErrDeadlineExceeded
 		}
 		if !e.writing {
@@ -74,19 +74,19 @@ func (e *v3Endpoint) acquire(
 		}
 		wake := e.writeWait.listen()
 		e.mu.Unlock()
-		waitV3(ctx, wake, until)
+		wait(ctx, wake, until)
 		e.mu.Lock()
 	}
 }
 
-func (e *v3Endpoint) release() {
+func (e *socketEndpoint) release() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.writing, e.pathWrite = false, false
 	e.writeWait.notify()
 }
 
-func (e *v3Endpoint) write(raw []byte, to net.Addr) (int, error) {
+func (e *socketEndpoint) write(raw []byte, to net.Addr) (int, error) {
 	n, err := e.pc.WriteTo(raw, to)
 	if err == nil && n != len(raw) {
 		err = io.ErrShortWrite
@@ -94,7 +94,7 @@ func (e *v3Endpoint) write(raw []byte, to net.Addr) (int, error) {
 	return n, err
 }
 
-func (p v3PacketConn) WriteTo(raw []byte, to net.Addr) (int, error) {
+func (p packetConn) WriteTo(raw []byte, to net.Addr) (int, error) {
 	e := p.endpoint
 	if err := e.acquire(context.Background(), true, time.Time{}); err != nil {
 		return 0, err
@@ -105,17 +105,17 @@ func (p v3PacketConn) WriteTo(raw []byte, to net.Addr) (int, error) {
 
 // One whole datagram, including the wait for the shared writer. The
 // owner must independently check its flight, retry and traffic budgets.
-func (e *v3Endpoint) writeBroker(
+func (e *socketEndpoint) writeBroker(
 	ctx context.Context, until time.Time, raw []byte,
 ) error {
-	p, err := parseV3(raw)
+	p, err := parse(raw)
 	if err != nil {
 		return err
 	}
 	switch p.kind {
-	case v3Probe, v3Client, v3Confirm, v3Record:
+	case kindProbe, kindClient, kindConfirm, kindRecord:
 	default:
-		return errV3Flight
+		return errFlight
 	}
 	w, err := e.reserveBroker(ctx, until)
 	if err != nil {
@@ -128,16 +128,16 @@ func (e *v3Endpoint) writeBroker(
 // Reserve one exclusive writer before choosing an operation. No
 // channel lock is held while waiting. Always release after send or
 // cancellation, including when a recheck suppresses the packet.
-type v3BrokerWriter struct {
+type brokerWriter struct {
 	ctx          context.Context
-	endpoint     *v3Endpoint
+	endpoint     *socketEndpoint
 	until        time.Time
 	sealed, sent bool
 }
 
-func (e *v3Endpoint) reserveBroker(
+func (e *socketEndpoint) reserveBroker(
 	ctx context.Context, until time.Time,
-) (*v3BrokerWriter, error) {
+) (*brokerWriter, error) {
 	capAt := time.Now().Add(time.Second)
 	if until.IsZero() || until.After(capAt) {
 		until = capAt
@@ -148,17 +148,17 @@ func (e *v3Endpoint) reserveBroker(
 	if err := e.acquire(ctx, false, until); err != nil {
 		return nil, err
 	}
-	return &v3BrokerWriter{ctx: ctx, endpoint: e, until: until}, nil
+	return &brokerWriter{ctx: ctx, endpoint: e, until: until}, nil
 }
 
-func (w *v3BrokerWriter) release() {
+func (w *brokerWriter) release() {
 	w.endpoint.release()
 	w.endpoint = nil
 }
 
-func (w *v3BrokerWriter) check(at time.Time) error {
+func (w *brokerWriter) check(at time.Time) error {
 	if w.endpoint == nil {
-		return errV3Closed
+		return errClosed
 	}
 	select {
 	case <-w.endpoint.stop:
@@ -174,19 +174,19 @@ func (w *v3BrokerWriter) check(at time.Time) error {
 	return nil
 }
 
-func (w *v3BrokerWriter) send(raw []byte) error {
+func (w *brokerWriter) send(raw []byte) error {
 	if w.endpoint == nil {
-		return errV3Closed
+		return errClosed
 	}
 	return w.writeTo(raw, w.endpoint.route.remote)
 }
 
 // The tagged listener also uses this one-shot reservation for its
 // validated kick. It never changes an unrelated path's deadline.
-func (w *v3BrokerWriter) writeTo(raw []byte, to netip.AddrPort) error {
+func (w *brokerWriter) writeTo(raw []byte, to netip.AddrPort) error {
 	e, ctx := w.endpoint, w.ctx
 	if e == nil || w.sent {
-		return errV3Closed
+		return errClosed
 	}
 	w.sent = true
 	// Keep exclusive ownership through callback completion, so a late

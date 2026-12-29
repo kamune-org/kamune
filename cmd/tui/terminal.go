@@ -25,7 +25,7 @@ import (
 // The caller owns relay access until the client has fully stopped.
 func runV3Terminal(
 	ctx context.Context, args []string, p prompter, in io.Reader,
-	relay relayconn.V3Client, opts ...tea.ProgramOption,
+	relay relayconn.Client, opts ...tea.ProgramOption,
 ) (err error) {
 	if err = relay.Check(); err != nil {
 		return err

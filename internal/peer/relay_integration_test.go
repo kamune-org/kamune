@@ -30,7 +30,7 @@ import (
 // without telling either peer why its connection disappeared.
 type liveRelay struct {
 	id      attest.PublicIdentity
-	client  relayconn.V3Client
+	client  relayconn.Client
 	target  engine.V3RelayTarget
 	sockets chan net.Conn
 	initial [2]net.Conn
@@ -46,14 +46,14 @@ func startLiveRelay(t testing.TB) *liveRelay {
 	a.NoError(err)
 	access := relayleg.PublicAccess()
 	t.Cleanup(access.Close)
-	service, err := relayconn.V3TestNewService(h, access, d.Relay(), 16, admit.Rate{PerSecond: 64, Burst: 64})
+	service, err := relayconn.TestNewService(h, access, d.Relay(), 16, admit.Rate{PerSecond: 64, Burst: 64})
 	a.NoError(err)
 	ctx, stop := context.WithCancel(t.Context())
 	ln, err := new(net.ListenConfig).Listen(ctx, "tcp4", "127.0.0.1:0")
 	a.NoError(err)
 	addr, err := serviceaddr.Parse("tcp://"+ln.Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
-	r := &liveRelay{id: d.Identity(), client: relayconn.V3Client{Access: access},
+	r := &liveRelay{id: d.Identity(), client: relayconn.Client{Access: access},
 		target: engine.V3RelayTarget{Installation: servicepin.Installation{1}, Address: addr, Mode: relaywire.Create}, sockets: make(chan net.Conn, 128)}
 	var group sync.WaitGroup
 	group.Go(func() {
@@ -193,7 +193,7 @@ func TestRelayPeerReject(t *testing.T) {
 	a.Error(receiveRelay(t, in).err)
 	a.Zero(l.verified.Load())
 	_, err = d.redeem(ctx, r.join(), r.id, l.id(), link, d.verify(l))
-	var refused *relayconn.V3RefusalError
+	var refused *relayconn.RefusalError
 	a.ErrorAs(err, &refused)
 	a.Equal(relaywire.NotFound, refused.Reason)
 	a.Empty(localState(t, d.peers.owner).Sessions)

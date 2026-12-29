@@ -94,11 +94,11 @@ func stdioClient(t *testing.T, ctx context.Context, binary string, pool *clientt
 	if pool == nil {
 		return d
 	}
-	local := broker.V3TestLink(t, pool.Sockets, nil)
+	local := broker.TestLink(t, pool.Sockets, nil)
 	a.NoError(json.NewEncoder(in).Encode(local))
 	var remote clienttest.Mappings
 	a.NoError(d.out.Decode(&remote))
-	broker.V3TestLink(t, pool.Sockets, remote)
+	broker.TestLink(t, pool.Sockets, remote)
 	return d
 }
 
@@ -176,7 +176,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			if service == "broker" {
 				life, stop := context.WithCancel(ctx)
 				done := make(chan error, 1)
-				go func() { done <- broker.V3TestServe(life, pool.Sockets[clienttest.BrokerAddress], signer.Broker()) }()
+				go func() { done <- broker.TestServe(life, pool.Sockets[clienttest.BrokerAddress], signer.Broker()) }()
 				t.Cleanup(func() { stop(); a.ErrorIs(<-done, context.Canceled) })
 			}
 			b, err := newV3Service(ctx, relay.Client)

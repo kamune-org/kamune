@@ -16,26 +16,26 @@ import (
 // A single owner drives one endpoint. No caller supplies proof
 // or Ready fields. A successful dial and all failed dial attempts
 // consume their socket reservation. The path reader stays independent.
-type pinDriverV3 struct {
-	v3Redacted
-	endpoint      *v3Endpoint
-	active        *pinnedV3
-	starting      *pinConnectV3
+type pinDriver struct {
+	redacted
+	endpoint      *socketEndpoint
+	active        *pinned
+	starting      *pinConnect
 	generation    chan struct{} // superseded by an unrelated setup
-	paths         *pinPathsV3
-	policy        v3AddressPolicy
+	paths         *pinPaths
+	policy        addressPolicy
 	mu            sync.Mutex
 	role          engine.V3BrokerRole
 	busy, stopped bool
 	trial         bool // dedicated reconnect attempt
 }
 
-type pinConnectV3 struct {
+type pinConnect struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-func (d *pinDriverV3) release(p *pinnedV3) {
+func (d *pinDriver) release(p *pinned) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.active == p {
@@ -46,21 +46,23 @@ func (d *pinDriverV3) release(p *pinnedV3) {
 	}
 }
 
-func (d *pinDriverV3) connect(caller context.Context, setup engine.V3BrokerSetup) (*pinnedV3, engine.V3BrokerQuestion, error) {
+func (d *pinDriver) connect(
+	caller context.Context, setup engine.V3BrokerSetup,
+) (*pinned, engine.V3BrokerQuestion, error) {
 	return d.connectAfter(caller, setup, nil)
 }
 
-func (d *pinDriverV3) connectAfter(
+func (d *pinDriver) connectAfter(
 	caller context.Context, setup engine.V3BrokerSetup, previous <-chan struct{},
-) (*pinnedV3, engine.V3BrokerQuestion, error) {
+) (*pinned, engine.V3BrokerQuestion, error) {
 	var none engine.V3BrokerQuestion
 	d.mu.Lock()
 	if d.busy || d.stopped || previous != nil && previous != d.generation {
 		d.mu.Unlock()
-		return nil, none, errV3Flight
+		return nil, none, errFlight
 	}
 	caller, cancel := context.WithCancel(caller)
-	start := &pinConnectV3{cancel: cancel, done: make(chan struct{})}
+	start := &pinConnect{cancel: cancel, done: make(chan struct{})}
 	d.busy, d.starting = true, start
 	if previous == nil && d.generation != nil {
 		close(d.generation)
@@ -78,14 +80,17 @@ func (d *pinDriverV3) connectAfter(
 		d.mu.Unlock()
 	}()
 	e := d.endpoint
-	r := v3Reservation{clock: clock.Real(), route: e.route, limits: capsV3(), budget: v3SetupBudget}
-	x, probe, err := startSetupV3(r, v3Approval{route: e.route, pause: true}, 20)
+	r := setupReservation{
+		clock: clock.Real(), route: e.route,
+		limits: testLimits(), budget: setupBudget,
+	}
+	x, probe, err := startSetup(r, setupApproval{route: e.route, pause: true}, 20)
 	if err != nil {
 		return nil, none, err
 	}
 	defer x.attempt.close()
 	s := x.attempt.state
-	p := &pinFlightV3{timer: x, driver: d, attempt: pinAttemptV3(s, d.role)}
+	p := &pinFlight{timer: x, driver: d, attempt: pinAttempt(s, d.role)}
 	p.exchange, err = setup.Claim(p.attempt, e.stop)
 	if err != nil {
 		return nil, none, err
@@ -108,14 +113,16 @@ func (d *pinDriverV3) connectAfter(
 
 // Both the caller and the claimed ticket bound the wire work.
 // Adoption ends the ticket context even on success.
-func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3BrokerQuestion, error) {
+func (p *pinFlight) flights(
+	caller context.Context, probe [][]byte,
+) (engine.V3BrokerQuestion, error) {
 	var none engine.V3BrokerQuestion
 	x, e := p.timer, p.driver.endpoint
 	s := x.attempt.state
 	ticket := p.exchange.WireContext()
 	deadline, ok := ticket.Deadline()
 	if !ok || !time.Now().Before(deadline) {
-		return none, errV3Expired
+		return none, errExpired
 	}
 	ctx, cancel := context.WithDeadline(caller, deadline)
 	defer cancel()
@@ -133,20 +140,24 @@ func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3
 			return p.dialSilence(caller, ticket, next, cause)
 		}
 	}
-	if err := driveObservedFlightV3(ctx, e, x, probe, nil, observe); err != nil {
+	if err := driveObservedFlight(ctx, e, x, probe, nil, observe); err != nil {
 		return none, err
 	}
 	wire, q, err := p.confirm()
 	if err != nil {
 		return q, err
 	}
-	if err := driveObservedFlightV3(ctx, e, x, wire, p.recheck, observe); err != nil {
+	if err := driveObservedFlight(
+		ctx, e, x, wire, p.recheck, observe,
+	); err != nil {
 		return none, err
 	}
 	return none, nil
 }
 
-func pinAttemptV3(s *v3Setup, role engine.V3BrokerRole) engine.V3BrokerAttempt {
+func pinAttempt(
+	s *channelSetup, role engine.V3BrokerRole,
+) engine.V3BrokerAttempt {
 	return engine.V3BrokerAttempt{
 		Local: s.route.local, Remote: s.route.remote, Socket: s.route.socket,
 		Attempt: s.id, Role: role,
@@ -155,51 +166,51 @@ func pinAttemptV3(s *v3Setup, role engine.V3BrokerRole) engine.V3BrokerAttempt {
 
 // Only this serialized driver moves a verified attempt out of pause.
 // A local permit releases one Confirm flight and its identical retries.
-type pinFlightV3 struct {
-	v3Redacted
-	timer    *v3SetupTimer
-	driver   *pinDriverV3
+type pinFlight struct {
+	redacted
+	timer    *setupTimer
+	driver   *pinDriver
 	exchange engine.V3BrokerExchange
 	attempt  engine.V3BrokerAttempt
 	permit   engine.V3BrokerConfirm
 }
 
-type pinProofV3 struct {
+type pinProof struct {
 	identity attest.PublicIdentity
-	pending  *v3Pending
+	pending  *setupPending
 	observed netip.AddrPort
 }
 
-func (p *pinFlightV3) checkLocked(s *v3Setup) error {
+func (p *pinFlight) checkLocked(s *channelSetup) error {
 	if err := s.check(); err != nil {
 		return err
 	}
 	if !p.timer.gated || !s.approval.pause || s.route != p.driver.endpoint.route ||
-		pinAttemptV3(s, p.driver.role) != p.attempt ||
+		pinAttempt(s, p.driver.role) != p.attempt ||
 		s.pending == nil || s.pending.keys == nil {
-		return errV3Trust
+		return errTrust
 	}
 	return nil
 }
 
-func (p *pinFlightV3) paused() (pinProofV3, error) {
+func (p *pinFlight) paused() (pinProof, error) {
 	s := p.timer.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := p.checkLocked(s); err != nil {
-		return pinProofV3{}, err
+		return pinProof{}, err
 	}
-	if !p.timer.paused || s.expect != v3Paused || s.pending.ready == nil ||
+	if !p.timer.paused || s.expect != paused || s.pending.ready == nil ||
 		s.sends != 0 || len(s.flight) != 0 || !s.timeZero.IsZero() {
-		return pinProofV3{}, errV3Flight
+		return pinProof{}, errFlight
 	}
-	return pinProofV3{
+	return pinProof{
 		identity: s.peer, pending: s.pending,
-		observed: readAddressV3(s.pending.observed[:]),
+		observed: readAddress(s.pending.observed[:]),
 	}, nil
 }
 
-func (p *pinFlightV3) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
+func (p *pinFlight) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
 	var none engine.V3BrokerQuestion
 	proof, err := p.paused()
 	if err != nil {
@@ -217,15 +228,15 @@ func (p *pinFlightV3) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
 	if err := p.checkLocked(s); err != nil {
 		return nil, none, err
 	}
-	if !x.paused || s.expect != v3Paused ||
+	if !x.paused || s.expect != paused ||
 		s.pending != proof.pending || s.peer != proof.identity ||
-		readAddressV3(s.pending.observed[:]) != proof.observed ||
+		readAddress(s.pending.observed[:]) != proof.observed ||
 		permit.First().Before(s.start) || permit.First().After(s.last) {
-		return nil, none, errV3Trust
+		return nil, none, errTrust
 	}
 	p.permit = permit
 	s.timeZero = permit.First()
-	s.setFlight(v3Ready, [][]byte{s.pending.f[:]})
+	s.setFlight(kindReady, [][]byte{s.pending.f[:]})
 	wire, err := s.send()
 	if err != nil {
 		return nil, none, err
@@ -234,7 +245,7 @@ func (p *pinFlightV3) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
 	return wire, none, nil
 }
 
-func (p *pinFlightV3) recheck() error {
+func (p *pinFlight) recheck() error {
 	if err := p.permit.Check(p.exchange.WireContext(), p.attempt); err != nil {
 		return err
 	}
@@ -244,8 +255,9 @@ func (p *pinFlightV3) recheck() error {
 	if err := p.checkLocked(s); err != nil {
 		return err
 	}
-	if s.expect != v3Ready || !p.timer.writing || s.timeZero != p.permit.First() {
-		return errV3Flight
+	if s.expect != kindReady || !p.timer.writing ||
+		s.timeZero != p.permit.First() {
+		return errFlight
 	}
 	return nil
 }

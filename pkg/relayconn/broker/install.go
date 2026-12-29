@@ -5,8 +5,8 @@ import "bytes"
 // Hold the setup and registry locks through the entire transition.
 // No other operation can use this attempt or observe a half-installed
 // account. Only the protected record channel receives traffic keys.
-func (s *v3SetupService) install(
-	e *v3SetupEntry, p v3Packet,
+func (s *setupService) install(
+	e *setupEntry, p wirePacket,
 ) ([][]byte, error) {
 	r := s.registry
 	part := e.partial
@@ -16,13 +16,13 @@ func (s *v3SetupService) install(
 		e.retire()
 		return nil, err
 	}
-	c := &v3Channel{
+	c := &channelState{
 		clock: r.clock, id: e.id, route: e.route, limits: state.limits,
 		start: state.timeZero, active: state.timeZero,
 		keys: state.pending.keys, observed: state.pending.observed,
 	}
-	cache := &v3ReadyCache{
-		f: state.pending.f, wire: [v3ReadyLen]byte(result.wire[0]),
+	cache := &readyCache{
+		f: state.pending.f, wire: [readyLen]byte(result.wire[0]),
 		sends: 1,
 	}
 	state.pending.keys = nil
@@ -44,10 +44,10 @@ func (s *v3SetupService) install(
 		if err != nil {
 			return nil, err
 		}
-		return nil, errV3Expired
+		return nil, errExpired
 	}
 	e.seat.installed()
-	cache.next = nextFlightV3(now, 1)
+	cache.next = nextFlight(now, 1)
 	e.channel, e.ready = c, cache
 	return result.wire, nil
 }
@@ -55,7 +55,7 @@ func (s *v3SetupService) install(
 // Keep the exact original Ready only within the original setup and
 // send budgets. Never refresh the channel clocks, replay window or
 // sequences. Losing a cache cannot evict the installed account.
-func (s *v3SetupService) repeatReady(e *v3SetupEntry) ([][]byte, error) {
+func (s *setupService) repeatReady(e *setupEntry) ([][]byte, error) {
 	r := s.registry
 	c := e.channel
 	c.mu.Lock()
@@ -69,17 +69,17 @@ func (s *v3SetupService) repeatReady(e *v3SetupEntry) ([][]byte, error) {
 	a := r.byID[e.id]
 	if a == nil || a.journal.channel != c || !r.current(a, now) {
 		e.retire()
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	if !now.Before(e.end) {
 		e.ready = nil
-		return nil, errV3Expired
+		return nil, errExpired
 	}
 	cache.sends++
-	if cache.sends == v3MaxSends {
+	if cache.sends == maxSends {
 		e.ready = nil
 	} else {
-		cache.next = nextFlightV3(now, cache.sends)
+		cache.next = nextFlight(now, cache.sends)
 	}
 	return [][]byte{wire}, nil
 }

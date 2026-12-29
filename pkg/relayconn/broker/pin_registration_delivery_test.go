@@ -18,24 +18,24 @@ import (
 
 // Hold the write after remote acceptance. The receive worker must
 // correlate the reply without giving the caller a provisional result.
-func TestV3PinnedRegistrationEarly(t *testing.T) {
+func TestPinnedRegistrationEarly(t *testing.T) {
 	for _, what := range []string{"ok", "cancel", "disable", "revoke service", "failed write", "deadline", "idle lease"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
 				release := make(chan error, 1)
 				defer close(release)
-				f, l, d := registrationClockV3(t, release)
+				f, l, d := registrationClock(t, release)
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				if what != "idle lease" {
-					l.start(t, registrationCtxV3(t))
+					l.start(t, registrationCtx(t))
 					a.NoError(l.await(ctx, l.h, true))
 				}
 				order, err := d.route.Order(ctx)
 				a.NoError(err)
 				done := make(chan error, 1)
-				var result *v3Handle
+				var result *registrationHandle
 				go func() {
 					var err error
 					result, err = d.registerRoute(ctx, order)
@@ -44,7 +44,7 @@ func TestV3PinnedRegistrationEarly(t *testing.T) {
 				synctest.Wait()
 				a.Empty(done)
 				o := d.owner
-				var hidden *v3Handle
+				var hidden *registrationHandle
 				o.c.mu.Lock()
 				if what == "idle lease" {
 					if live := o.live[1]; live != nil {
@@ -57,10 +57,10 @@ func TestV3PinnedRegistrationEarly(t *testing.T) {
 				o.c.mu.Unlock()
 				a.NotNil(hidden)
 				_, err = o.status(hidden)
-				a.ErrorIs(err, errV3Association)
-				a.ErrorIs(o.cancel(hidden), errV3Association)
+				a.ErrorIs(err, errAssociation)
+				a.ErrorIs(o.cancel(hidden), errAssociation)
 				_, err = o.take(ctx, hidden)
-				a.ErrorIs(err, errV3Association)
+				a.ErrorIs(err, errAssociation)
 				var fault error
 				switch what {
 				case "cancel":
@@ -84,10 +84,10 @@ func TestV3PinnedRegistrationEarly(t *testing.T) {
 					d.match(t, ctx)
 					a.NoError(o.cancel(result))
 				} else {
-					a.ErrorIs(err, errV3Uncertain)
+					a.ErrorIs(err, errUncertain)
 					a.Nil(result)
 					_, err = o.status(hidden)
-					a.ErrorIs(err, errV3Association)
+					a.ErrorIs(err, errAssociation)
 				}
 				d.released(t)
 				if what == "idle lease" {
@@ -95,7 +95,7 @@ func TestV3PinnedRegistrationEarly(t *testing.T) {
 					a.EqualValues(2, d.sentCount())
 				} else {
 					a.NoError(<-hidden.settled)
-					a.True(statusV3(t, l.owner, l.h).available)
+					a.True(status(t, l.owner, l.h).available)
 				}
 				a.Zero(f.l.service.counts().waiting)
 			})
@@ -103,28 +103,28 @@ func TestV3PinnedRegistrationEarly(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRegistrationLoss(t *testing.T) {
+func TestPinnedRegistrationLoss(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, l, d := registrationClockV3(t, nil)
-		ctx := registrationCtxV3(t)
+		f, l, d := registrationClock(t, nil)
+		ctx := registrationCtx(t)
 		var requests, replies, acks, notices atomic.Int32
 		wires := make(chan []byte, 3)
 		f.l.n.SetFilter(func(from, to netip.AddrPort, wire []byte) int {
 			switch {
-			case from == clientAddrV3 && len(wire) == 105:
+			case from == clientAddr && len(wire) == 105:
 				if requests.Add(1) <= 2 {
 					wires <- bytes.Clone(wire)
 				}
-			case to == clientAddrV3 && len(wire) == v3RecordCost+v3Prefix+26:
+			case to == clientAddr && len(wire) == recordOverhead+operationPrefix+26:
 				if replies.Add(1) == 1 {
 					return 0
 				}
-			case from == clientAddrV3 && len(wire) == v3RecordCost+v3Prefix+32:
+			case from == clientAddr && len(wire) == recordOverhead+operationPrefix+32:
 				if acks.Add(1) == 1 {
 					return 0
 				}
-			case to == clientAddrV3 && len(wire) == v3RecordCost+v3Prefix+45:
+			case to == clientAddr && len(wire) == recordOverhead+operationPrefix+45:
 				notices.Add(1)
 			}
 			return 1
@@ -133,16 +133,16 @@ func TestV3PinnedRegistrationLoss(t *testing.T) {
 		l.start(t, ctx)
 		synctest.Wait()
 		a.Equal(1, f.l.service.counts().waiting)
-		a.Zero(statusV3(t, l.owner, l.h).lease)
+		a.Zero(status(t, l.owner, l.h).lease)
 		time.Sleep(250 * time.Millisecond)
 		synctest.Wait()
 		a.Equal(int32(2), requests.Load())
 		a.Equal(int32(2), replies.Load())
 		first, second := <-wires, <-wires
-		a.True(bytes.Equal(first[:v3Header], second[:v3Header]))
-		a.EqualValues(1, binary.BigEndian.Uint64(first[v3Header:]))
-		a.EqualValues(2, binary.BigEndian.Uint64(second[v3Header:]))
-		a.False(bytes.Equal(first[v3RecordHeader:], second[v3RecordHeader:]))
+		a.True(bytes.Equal(first[:headerSize], second[:headerSize]))
+		a.EqualValues(1, binary.BigEndian.Uint64(first[headerSize:]))
+		a.EqualValues(2, binary.BigEndian.Uint64(second[headerSize:]))
+		a.False(bytes.Equal(first[recordHeader:], second[recordHeader:]))
 		reg := l.snapshot(t)
 		a.EqualValues(1, reg.assoc.register.create)
 		a.EqualValues(1, reg.assoc.register.operation)
@@ -158,37 +158,37 @@ func TestV3PinnedRegistrationLoss(t *testing.T) {
 		a.Zero(f.l.service.counts().retries)
 		a.Equal(1, f.l.service.counts().matches)
 		time.Sleep(time.Until(original.until))
-		a.True(statusV3(t, l.owner, l.h).expired)
+		a.True(status(t, l.owner, l.h).expired)
 		l.released(t)
 		d.released(t)
 	})
 }
 
-func TestV3PinnedRegistrationDeliveryDeadline(t *testing.T) {
+func TestPinnedRegistrationDeliveryDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		dial, initial bool
 		wait          time.Duration
 	}{
-		{"dial", true, true, v3MatchWait},
-		{"initial listen", false, true, v3MatchWait},
-		{"renewal lost", false, false, time.Minute + v3MatchWait},
+		{"dial", true, true, matchWait},
+		{"initial listen", false, true, matchWait},
+		{"renewal lost", false, false, time.Minute + matchWait},
 	} {
 		for _, delta := range []time.Duration{-1, 0, 1} {
 			t.Run(tc.name+"/"+delta.String(), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					f, l, d := registrationClockV3(t, nil)
+					f, l, d := registrationClock(t, nil)
 					s, other := l, d
 					if tc.dial {
 						s, other = d, l
 					}
-					ctx := registrationCtxV3(t)
+					ctx := registrationCtx(t)
 					target := s.channel.Local
 					held := make(chan []byte, 1)
 					drop := func(from, to netip.AddrPort, raw []byte) int {
-						if from == serverAddrV3 && to == target {
-							if len(raw) == v3RecordCost+v3Prefix+45 {
+						if from == serverAddr && to == target {
+							if len(raw) == recordOverhead+operationPrefix+45 {
 								select {
 								case held <- bytes.Clone(raw):
 								default:
@@ -214,16 +214,16 @@ func TestV3PinnedRegistrationDeliveryDeadline(t *testing.T) {
 					a.Len(held, 1)
 					time.Sleep(time.Until(start.Add(tc.wait + delta)))
 					synctest.Wait()
-					state := statusV3(t, s.owner, s.h)
+					state := status(t, s.owner, s.h)
 					a.Zero(state.lease)
 					a.False(state.available)
 					a.Equal(delta >= 0, state.end.complete)
 					before := s.sentCount()
 					f.l.n.SetFilter(nil)
 					wire := <-held
-					f.l.n.Inject(serverAddrV3, target, wire)
+					f.l.n.Inject(serverAddr, target, wire)
 					synctest.Wait()
-					after := statusV3(t, s.owner, s.h)
+					after := status(t, s.owner, s.h)
 					a.Equal(before+1, s.sentCount())
 					if delta < 0 {
 						got := s.match(t, ctx)
@@ -232,9 +232,9 @@ func TestV3PinnedRegistrationDeliveryDeadline(t *testing.T) {
 						a.NoError(s.owner.cancel(s.h))
 					} else {
 						a.False(after.available)
-						a.ErrorIs(after.end.cause, errV3Uncertain)
+						a.ErrorIs(after.end.cause, errUncertain)
 					}
-					f.l.n.Inject(serverAddrV3, target, wire)
+					f.l.n.Inject(serverAddr, target, wire)
 					synctest.Wait()
 					a.Equal(before+1, s.sentCount())
 					s.released(t)

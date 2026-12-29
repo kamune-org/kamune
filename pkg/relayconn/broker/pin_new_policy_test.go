@@ -20,22 +20,22 @@ import (
 
 // Give the local fixtures a matching routing credential but vary an
 // independent peer constraint. The broker still delivers a real match.
-func TestV3PinnedNewConstraints(t *testing.T) {
+func TestPinnedNewConstraints(t *testing.T) {
 	for _, what := range []string{"wrong listener", "wrong dialer", "generation", "lost stop", "dial refusal", "listener refusal"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			var contacts []chatLocalV3
+			var contacts []chatLocal
 			for range 3 {
-				contacts = append(contacts, pairingOwnerV3(t, newChatStoreV3(t)))
+				contacts = append(contacts, pairingOwner(t, newChatStore(t)))
 			}
-			slices.SortFunc(contacts, func(x, y chatLocalV3) int {
+			slices.SortFunc(contacts, func(x, y chatLocal) int {
 				left, err := x.id.MarshalBinary()
 				a.NoError(err)
 				right, err := y.id.MarshalBinary()
 				a.NoError(err)
 				return bytes.Compare(left, right)
 			})
-			f := pairOwnersV3(t, true, contacts[0], contacts[2])
+			f := pairOwners(t, true, contacts[0], contacts[2])
 			lp, dp := f.dial, f.listen
 			if what == "wrong listener" {
 				dp = contacts[1]
@@ -44,8 +44,8 @@ func TestV3PinnedNewConstraints(t *testing.T) {
 				lp = contacts[1]
 			}
 			clash := what == "generation" || what == "lost stop"
-			ls, ds := fixtureRegistrationV3(t, f, lp, dp, clash, nil)
-			l, d := newContactV3(ls, f.listen, lp), newContactV3(ds, f.dial, dp)
+			ls, ds := fixtureRegistration(t, f, lp, dp, clash, nil)
+			l, d := newContact(ls, f.listen, lp), newContact(ds, f.dial, dp)
 			var approved time.Time
 			var drop atomic.Bool
 			var lost atomic.Int32
@@ -72,15 +72,15 @@ func TestV3PinnedNewConstraints(t *testing.T) {
 			if what == "listener refusal" {
 				l.check.prompt = deny
 			}
-			ctx := timedPairCtxV3(t)
-			matchNewV3(t, ctx, l, d)
+			ctx := timedPairCtx(t)
+			matchNew(t, ctx, l, d)
 			x, y := l.startNew(ctx), d.startNew(ctx)
-			left := newResultV3(t, ctx, x)
+			left := newResult(t, ctx, x)
 			if clash {
 				a.False(approved.IsZero())
 				a.GreaterOrEqual(time.Since(approved), 50*time.Millisecond)
 			}
-			right := newResultV3(t, ctx, y)
+			right := newResult(t, ctx, y)
 			a.Error(left.err)
 			a.Error(right.err)
 			a.Zero(left.chat)
@@ -109,7 +109,7 @@ func TestV3PinnedNewConstraints(t *testing.T) {
 			}
 			a.Equal(wantL, l.check.calls.Load())
 			a.Equal(wantD, d.check.calls.Load())
-			for _, s := range []*newSideV3{l, d} {
+			for _, s := range []*newSide{l, d} {
 				s.drained(t)
 				book := s.local.state(t)
 				a.Empty(book.Sessions)
@@ -129,18 +129,18 @@ func TestV3PinnedNewConstraints(t *testing.T) {
 	}
 }
 
-func TestV3PinnedNewPending(t *testing.T) {
+func TestPinnedNewPending(t *testing.T) {
 	for _, side := range []string{"listener", "dialer"} {
 		for _, loss := range []string{"order", "launch", "selection", "owner", "suspension"} {
 			t.Run(side+"/"+loss, func(t *testing.T) {
 				a := require.New(t)
-				f, ls, ds := registrationClockV3(t, nil)
-				l, d := newContactV3(ls, f.listen, f.dial), newContactV3(ds, f.dial, f.listen)
+				f, ls, ds := registrationClock(t, nil)
+				l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
 				s, other := l, d
 				if side == "dialer" {
 					s, other = d, l
 				}
-				ctx := timedPairCtxV3(t)
+				ctx := timedPairCtx(t)
 				order, cancelOrder := context.WithCancel(ctx)
 				defer cancelOrder()
 				launch, cancelLaunch := context.WithCancel(ctx)
@@ -181,17 +181,17 @@ func TestV3PinnedNewPending(t *testing.T) {
 						return err
 					}))
 				}
-				result := newResultV3(t, ctx, localResult)
+				result := newResult(t, ctx, localResult)
 				a.Error(result.err)
 				a.Zero(result.chat)
 				stopOther()
-				remoteEnd := newResultV3(t, ctx, remoteResult)
+				remoteEnd := newResult(t, ctx, remoteResult)
 				a.Error(remoteEnd.err)
 				a.Zero(remoteEnd.chat)
 				if s == d {
 					a.Zero(l.check.calls.Load())
 				}
-				for _, who := range []*newSideV3{s, other} {
+				for _, who := range []*newSide{s, other} {
 					book := who.local.state(t)
 					a.Empty(book.Sessions)
 					r := book.Peers[who.check.want.Candidate]

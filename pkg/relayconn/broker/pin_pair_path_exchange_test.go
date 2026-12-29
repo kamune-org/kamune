@@ -18,7 +18,7 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath"
 )
 
-func (s *registrationSideV3) takePair(t testing.TB, ctx context.Context) *pinLaunchV3 {
+func (s *registrationSide) takePair(t testing.TB, ctx context.Context) *pinLaunch {
 	t.Helper()
 	a := require.New(t)
 	o, h := s.owner, s.h
@@ -26,12 +26,12 @@ func (s *registrationSideV3) takePair(t testing.TB, ctx context.Context) *pinLau
 	launch, err := s.launchPair(ctx, h, o.role)
 	a.NoError(err)
 	a.NotNil(launch.pair)
-	a.True(launch.pair.matches(s.pinnedV3, h, launch.v))
-	a.False(statusV3(t, o, h).available)
+	a.True(launch.pair.matches(s.pinned, h, launch.v))
+	a.False(status(t, o, h).available)
 	_, err = s.launchPair(ctx, h, o.role)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = launch.invitation()
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
 	a.Nil(h.pair.path)
@@ -40,17 +40,17 @@ func (s *registrationSideV3) takePair(t testing.TB, ctx context.Context) *pinLau
 	return launch
 }
 
-type pairedStreamV3 struct {
-	v3Redacted
+type pairedStream struct {
+	redacted
 	stream peer.V3BrokerStream
 	err    error
 }
 
-func (a *pinLaunchV3) listenPair() <-chan pairedStreamV3 {
-	done := make(chan pairedStreamV3, 1)
+func (a *pinLaunch) listenPair() <-chan pairedStream {
+	done := make(chan pairedStream, 1)
 	go func() {
 		s, err := a.acceptPair()
-		done <- pairedStreamV3{stream: s, err: err}
+		done <- pairedStream{stream: s, err: err}
 	}()
 	return done
 }
@@ -58,7 +58,7 @@ func (a *pinLaunchV3) listenPair() <-chan pairedStreamV3 {
 // Test transport alone, with a data-free KCP window report in RFC008
 // DATA. The live driver has no such preface. The first actual stream
 // bytes in an integrated exchange must be the peer ClientHello.
-func openTransportPairV3(t testing.TB, a *pinLaunchV3) (peer.V3BrokerStream, *udppath.Path) {
+func openTransportPair(t testing.TB, a *pinLaunch) (peer.V3BrokerStream, *udppath.Path) {
 	t.Helper()
 	check := require.New(t)
 	defer a.done()
@@ -72,11 +72,11 @@ func openTransportPairV3(t testing.TB, a *pinLaunchV3) (peer.V3BrokerStream, *ud
 	check.NoError(err)
 	t.Cleanup(func() { _ = s.Close() })
 	_, err = h.open()
-	check.ErrorIs(err, errV3Association)
+	check.ErrorIs(err, errAssociation)
 	return s, h.path
 }
 
-func TestV3PinnedPairedPath(t *testing.T) {
+func TestPinnedPairedPath(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
 		reverse, dialFirst, loss bool
@@ -88,7 +88,7 @@ func TestV3PinnedPairedPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			f, _ := pairedFixtureV3(t, true, true)
+			f, _ := pairedFixture(t, true, true)
 			l, d := f.routes(t, tc.reverse)
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
@@ -101,15 +101,15 @@ func TestV3PinnedPairedPath(t *testing.T) {
 			last.start(t, ctx)
 			a.NoError(l.await(ctx, l.h, false))
 			a.NoError(d.await(ctx, d.h, false))
-			_, err := l.launchPair(ctx, d.h, v3Listen)
-			a.ErrorIs(err, errV3Association)
-			_, err = d.launchPair(ctx, l.h, v3Dial)
-			a.ErrorIs(err, errV3Association)
+			_, err := l.launchPair(ctx, d.h, roleListen)
+			a.ErrorIs(err, errAssociation)
+			_, err = d.launchPair(ctx, l.h, roleDial)
+			a.ErrorIs(err, errAssociation)
 			left, right := l.takePair(t, ctx), d.takePair(t, ctx)
 			_, err = left.dialPair()
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			_, err = right.acceptPair()
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			var mu sync.Mutex
 			var kicks, accepts, data int
 			var inits, hellos [][]byte
@@ -150,11 +150,11 @@ func TestV3PinnedPairedPath(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 			_, err = left.acceptPair()
-			a.ErrorIs(err, errV3Association)
-			stream, path := openTransportPairV3(t, right)
+			a.ErrorIs(err, errAssociation)
+			stream, path := openTransportPair(t, right)
 			a.True(right.pair.path.Captured(stream, l.channel.Observed))
 			_, err = right.dialPair()
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			end, _ := ctx.Deadline()
 			a.ErrorIs(stream.Probe(true, end), peer.ErrAssociation)
 			// The listener claim is already inserted. Signaling loss
@@ -177,7 +177,7 @@ func TestV3PinnedPairedPath(t *testing.T) {
 			a.True(left.pair.path.Captured(incoming.stream, d.channel.Observed))
 			a.False(right.pair.path.Captured(incoming.stream, d.channel.Observed))
 			a.ErrorIs(incoming.stream.Probe(false, end), peer.ErrAssociation)
-			for _, s := range []*registrationSideV3{l, d} {
+			for _, s := range []*registrationSide{l, d} {
 				a.Zero(s.owner.results.launches)
 				a.Empty(s.run.watches)
 				a.Empty(s.owner.results.waiting)

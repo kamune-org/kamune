@@ -51,7 +51,7 @@ func startV3Stream(t *testing.T) *v3Stream {
 		defer close(s.done)
 		key := relayleg.PublicAccess()
 		defer key.Close()
-		s.done <- runV3Daemon(ctx, input, observeV3Writes{output, s.writes}, relayconn.V3Client{Access: key})
+		s.done <- runV3Daemon(ctx, input, observeV3Writes{output, s.writes}, relayconn.Client{Access: key})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -203,7 +203,7 @@ func TestV3StdioRefusesMissingAccess(t *testing.T) {
 	a := require.New(t)
 	out, write := io.Pipe()
 	defer out.Close()
-	err := runV3Daemon(t.Context(), io.NopCloser(bytes.NewReader(nil)), write, relayconn.V3Client{})
+	err := runV3Daemon(t.Context(), io.NopCloser(bytes.NewReader(nil)), write, relayconn.Client{})
 	a.Error(err)
 }
 

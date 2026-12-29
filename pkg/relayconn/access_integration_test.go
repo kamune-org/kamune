@@ -17,7 +17,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-func TestV3RelayLocalAccess(t *testing.T) {
+func TestRelayLocalAccess(t *testing.T) {
 	a := require.New(t)
 	root := t.TempDir()
 	key, err := relayleg.GenerateAccessKey()
@@ -31,8 +31,8 @@ func TestV3RelayLocalAccess(t *testing.T) {
 	endpoint := "tcp://127.0.0.1:9999?dp=d1-" + strings.Repeat("a", 52)
 	fail := func(mode, route, file string) {
 		t.Helper()
-		c, err := LoadV3Relay(mode, route, file)
-		a.ErrorIs(err, ErrV3AccessConfig)
+		c, err := LoadRelay(mode, route, file)
+		a.ErrorIs(err, ErrAccessConfig)
 		a.NotContains(err.Error(), key)
 		a.Error(c.Check())
 	}
@@ -55,7 +55,7 @@ func TestV3RelayLocalAccess(t *testing.T) {
 	t.Setenv("KAMUNE_V3_RELAY_KEY_FILE", path)
 	for _, suffix := range []string{"", "\n", "\r\n"} {
 		write(key + suffix)
-		c, err := LocalV3Relay()
+		c, err := LocalRelay()
 		a.NoError(err)
 		a.NoError(c.Check())
 		a.Equal(endpoint, c.AccessEndpoint.String())
@@ -75,9 +75,9 @@ func TestV3RelayLocalAccess(t *testing.T) {
 	fail("private", endpoint, path)
 }
 
-func TestV3RelayReplacementRequiresFreshAccess(t *testing.T) {
+func TestRelayReplacementRequiresFreshAccess(t *testing.T) {
 	a := require.New(t)
-	o := v3User(t)
+	o := testUser(t)
 	r := newTestRelay(t, true)
 	c, target := r.endpoint(t, "tcp")
 	until := uint64(time.Now().Unix() + 60)
@@ -86,7 +86,7 @@ func TestV3RelayReplacementRequiresFreshAccess(t *testing.T) {
 	leg, _, err := c.Connect(issue, nil)
 	a.NoError(err)
 	defer leg.Close()
-	pin := v3User(t).Key.Identity()
+	pin := testUser(t).Key.Identity()
 	q, err := o.Relays().Replace(t.Context(), target, pin, until)
 	a.NoError(err)
 	x, err := o.Relays().Approve(q, pin)

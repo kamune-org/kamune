@@ -20,8 +20,8 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func (a *pinLaunchV3) finishPath() error {
-	if a.v.response.role == v3Listen {
+func (a *pinLaunch) finishPath() error {
+	if a.v.response.role == roleListen {
 		s, err := a.acceptPair()
 		if err == nil {
 			_ = s.Close()
@@ -35,13 +35,13 @@ func (a *pinLaunchV3) finishPath() error {
 	return err
 }
 
-func TestV3PinnedPairedWriter(t *testing.T) {
+func TestPinnedPairedWriter(t *testing.T) {
 	for _, side := range []string{"listener", "dialer"} {
 		for _, what := range []string{"deadline", "cancel", "disable", "owner", "revoke", "service", "channel", "mapping", "punch"} {
 			t.Run(side+"/"+what, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					f, l, d := registrationClockV3(t, nil)
+					f, l, d := registrationClock(t, nil)
 					s, other, local, remote := l, d, f.listen, f.dial
 					if side == "dialer" {
 						s, other, local, remote = d, l, f.dial, f.listen
@@ -52,7 +52,7 @@ func TestV3PinnedPairedWriter(t *testing.T) {
 					}
 					ctx, cancel := context.WithTimeout(t.Context(), dl)
 					defer cancel()
-					other.start(t, registrationCtxV3(t))
+					other.start(t, registrationCtx(t))
 					s.start(t, ctx)
 					synctest.Wait()
 					e := s.driver.endpoint
@@ -68,13 +68,13 @@ func TestV3PinnedPairedWriter(t *testing.T) {
 						return 1
 					})
 					// A separate launch context cannot replace the original.
-					launch := s.takePair(t, registrationCtxV3(t))
+					launch := s.takePair(t, registrationCtx(t))
 					result := make(chan error, 1)
 					go func() { result <- launch.finishPath() }()
 					synctest.Wait()
 					a.Empty(result)
-					a.ErrorIs(launch.finishPath(), errV3Association)
-					a.ErrorIs(s.owner.cancel(s.h), errV3Association)
+					a.ErrorIs(launch.finishPath(), errAssociation)
+					a.ErrorIs(s.owner.cancel(s.h), errAssociation)
 					switch what {
 					case "cancel":
 						cancel()
@@ -112,7 +112,7 @@ func TestV3PinnedPairedWriter(t *testing.T) {
 					}
 					s.released(t)
 					a.Zero(packets.Load())
-					a.True(statusV3(t, other.owner, other.h).available || what == "punch")
+					a.True(status(t, other.owner, other.h).available || what == "punch")
 					if side == "dialer" {
 						<-e.done
 					}
@@ -122,22 +122,22 @@ func TestV3PinnedPairedWriter(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairedEarlySuccessor(t *testing.T) {
+func TestPinnedPairedEarlySuccessor(t *testing.T) {
 	for _, what := range []string{"success", "write fault", "disable"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, _, d := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
+				f, _, d := registrationClock(t, nil)
+				ctx := registrationCtx(t)
 				server := f.l.service.local
 				local := netip.MustParseAddrPort("192.0.2.54:7590")
-				pc := &earlyReplyV3{PacketConn: socketV3(t, f.l.n, local)}
-				goal := pinTargetV3(t, server, engine.V3Listen)
+				pc := &earlyReply{PacketConn: testSocket(t, f.l.n, local)}
+				goal := pinTarget(t, server, engine.V3Listen)
 				goal.Automatic = true
-				driver := pinEndpointV3(t, pc, server, goal.Role)
-				p := pinOpenV3(t, driver, pinBeginV3(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
+				driver := pinEndpoint(t, pc, server, goal.Role)
+				p := pinOpen(t, driver, pinBegin(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
 				a.NoError(p.automate())
-				l := &registrationSideV3{pinnedV3: p, route: p.routeFor(t, f.listen, f.dial)}
+				l := &registrationSide{pinned: p, route: p.routeFor(t, f.listen, f.dial)}
 				l.start(t, ctx)
 				d.start(t, ctx)
 				synctest.Wait()
@@ -157,7 +157,7 @@ func TestV3PinnedPairedEarlySuccessor(t *testing.T) {
 				order, err := l.route.Order(ctx)
 				a.NoError(err)
 				result := make(chan error, 1)
-				var sent *v3Handle
+				var sent *registrationHandle
 				go func() {
 					var err error
 					sent, err = l.registerRoute(ctx, order)
@@ -173,14 +173,14 @@ func TestV3PinnedPairedEarlySuccessor(t *testing.T) {
 				}
 				o := l.owner
 				o.c.mu.Lock()
-				var hidden *v3Handle
+				var hidden *registrationHandle
 				for h := range o.results.waiting {
 					hidden = h
 				}
 				o.c.mu.Unlock()
 				a.NotNil(hidden)
-				_, err = l.launchPair(ctx, hidden, v3Listen)
-				a.ErrorIs(err, errV3Association)
+				_, err = l.launchPair(ctx, hidden, roleListen)
+				a.ErrorIs(err, errAssociation)
 				var fault error
 				if what == "write fault" {
 					fault = io.ErrClosedPipe
@@ -193,25 +193,25 @@ func TestV3PinnedPairedEarlySuccessor(t *testing.T) {
 				if what == "success" {
 					a.NoError(err)
 					a.Same(hidden, sent)
-					a.True(statusV3(t, o, sent).available)
+					a.True(status(t, o, sent).available)
 					a.NoError(o.cancel(sent))
 				} else {
-					a.ErrorIs(err, errV3Uncertain)
+					a.ErrorIs(err, errUncertain)
 					a.Nil(sent)
 				}
 				l.h = hidden
 				l.released(t)
-				a.ErrorIs(prev.finishPath(), errV3Association)
+				a.ErrorIs(prev.finishPath(), errAssociation)
 			})
 		})
 	}
 }
 
-func TestV3PinnedPairedLostAccept(t *testing.T) {
+func TestPinnedPairedLostAccept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, l, d := registrationClockV3(t, nil)
-		ctx := registrationCtxV3(t)
+		f, l, d := registrationClock(t, nil)
+		ctx := registrationCtx(t)
 		l.start(t, ctx)
 		d.start(t, ctx)
 		synctest.Wait()
@@ -219,7 +219,7 @@ func TestV3PinnedPairedLostAccept(t *testing.T) {
 		var original []byte
 		var changed atomic.Bool
 		f.l.n.SetFilter(func(from, to netip.AddrPort, raw []byte) int {
-			if from == clientAddrV3 && to == otherAddrV3 {
+			if from == clientAddr && to == otherAddr {
 				if raw[0] == 0 {
 					kicks.Add(1)
 				}
@@ -228,7 +228,7 @@ func TestV3PinnedPairedLostAccept(t *testing.T) {
 					return 0
 				}
 			}
-			if from == otherAddrV3 && to == clientAddrV3 && raw[0] == 3 {
+			if from == otherAddr && to == clientAddr && raw[0] == 3 {
 				if inits.Add(1) == 1 {
 					original = bytes.Clone(raw)
 				} else if !bytes.Equal(original, raw) {
@@ -252,8 +252,8 @@ func TestV3PinnedPairedLostAccept(t *testing.T) {
 		a.Equal(inits.Load(), acks.Load())
 		a.Greater(inits.Load(), int32(1))
 		a.False(changed.Load())
-		a.ErrorIs(left.finishPath(), errV3Association)
-		a.ErrorIs(right.finishPath(), errV3Association)
+		a.ErrorIs(left.finishPath(), errAssociation)
+		a.ErrorIs(right.finishPath(), errAssociation)
 		l.released(t)
 		d.released(t)
 		<-d.driver.endpoint.done
@@ -262,24 +262,24 @@ func TestV3PinnedPairedLostAccept(t *testing.T) {
 	})
 }
 
-func (f pairFixtureV3) freshDial(t testing.TB, addr string) *registrationSideV3 {
+func (f pairFixture) freshDial(t testing.TB, addr string) *registrationSide {
 	t.Helper()
 	p := f.l.openRoute(t, f.dial, engine.V3Dial, addr)
-	return &registrationSideV3{pinnedV3: p, route: p.routeFor(t, f.dial, f.listen)}
+	return &registrationSide{pinned: p, route: p.routeFor(t, f.dial, f.listen)}
 }
 
-func TestV3PinnedPairedSuccessor(t *testing.T) {
+func TestPinnedPairedSuccessor(t *testing.T) {
 	for _, addr := range []string{"192.0.2.1:2003", "198.51.100.90:2511"} {
 		for _, what := range []string{"accepted", "failure after delivery", "delayed predecessor", "canceled before match"} {
 			t.Run(addr+"/"+what, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					f, l, d := registrationClockV3(t, nil)
-					ctx := registrationCtxV3(t)
+					f, l, d := registrationClock(t, nil)
+					ctx := registrationCtx(t)
 					l.start(t, ctx)
 					synctest.Wait()
 					before := l.sentCount()
-					_, err := l.registerRoute(ctx, routeOrderV3(t, l.route))
+					_, err := l.registerRoute(ctx, routeOrder(t, l.route))
 					a.ErrorIs(err, udppath.ErrBrokerMatch)
 					a.Equal(before+1, l.sentCount(), "a suppressed seal spends its sequence")
 					a.Equal(1, f.l.service.counts().waiting)
@@ -289,12 +289,12 @@ func TestV3PinnedPairedSuccessor(t *testing.T) {
 					next := f.freshDial(t, addr)
 					var kicks atomic.Int32
 					f.l.n.SetFilter(func(from, to netip.AddrPort, raw []byte) int {
-						if from == clientAddrV3 && len(raw) == 1 && raw[0] == 0 {
+						if from == clientAddr && len(raw) == 1 && raw[0] == 0 {
 							kicks.Add(1)
 						}
 						return 1
 					})
-					var prior <-chan pairedStreamV3
+					var prior <-chan pairedStream
 					var expected int32
 					if what != "delayed predecessor" {
 						prior = prev.listenPair()
@@ -309,7 +309,7 @@ func TestV3PinnedPairedSuccessor(t *testing.T) {
 					a.NoError(l.await(ctx, l.h, true))
 					synctest.Wait()
 					if prior == nil {
-						a.ErrorIs(prev.finishPath(), errV3Association)
+						a.ErrorIs(prev.finishPath(), errAssociation)
 						a.Zero(kicks.Load())
 					} else {
 						a.Empty(prior, "mere registration must not retire prior admission")
@@ -328,7 +328,7 @@ func TestV3PinnedPairedSuccessor(t *testing.T) {
 					a.NoError(e.acquire(ctx, true, time.Time{}))
 					next.start(t, ctx)
 					synctest.Wait()
-					a.True(statusV3(t, l.owner, l.h).available)
+					a.True(status(t, l.owner, l.h).available)
 					if prior != nil {
 						select {
 						case first := <-prior:

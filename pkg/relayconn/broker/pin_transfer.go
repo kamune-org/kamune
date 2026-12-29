@@ -13,24 +13,24 @@ import (
 
 // Hold only public evidence and a reference to the original setup
 // state across the decision. Leave all keys with the setup owner.
-type pinReadyV3 struct {
+type pinReady struct {
 	channel engine.V3BrokerChannel
-	pending *v3Pending
+	pending *setupPending
 	until   time.Time
 }
 
-func (p *pinFlightV3) readyLocked(s *v3Setup) (pinReadyV3, error) {
+func (p *pinFlight) readyLocked(s *channelSetup) (pinReady, error) {
 	if err := p.checkLocked(s); err != nil {
-		return pinReadyV3{}, err
+		return pinReady{}, err
 	}
-	if !p.timer.ready || s.expect != v3Complete || s.pending.ready != nil ||
+	if !p.timer.ready || s.expect != complete || s.pending.ready != nil ||
 		len(s.flight) != 0 || s.timeZero != p.permit.First() {
-		return pinReadyV3{}, errV3Ready
+		return pinReady{}, errReady
 	}
-	return pinReadyV3{
+	return pinReady{
 		channel: engine.V3BrokerChannel{
 			V3BrokerAttempt: p.attempt, Channel: s.channel,
-			Observed: readAddressV3(s.pending.observed[:]),
+			Observed: readAddress(s.pending.observed[:]),
 			Identity: s.peer, First: s.timeZero,
 			Age: s.limits.age, Idle: s.limits.idle, Records: s.limits.records, Bytes: s.limits.bytes,
 		},
@@ -38,21 +38,23 @@ func (p *pinFlightV3) readyLocked(s *v3Setup) (pinReadyV3, error) {
 	}, nil
 }
 
-func (p *pinFlightV3) transfer(ready pinReadyV3, binding *v3ClientBinding) (v3Records, error) {
+func (p *pinFlight) transfer(
+	ready pinReady, binding *clientBinding,
+) (recordState, error) {
 	s := p.timer.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	still, err := p.readyLocked(s)
 	if err != nil {
-		return v3Records{}, err
+		return recordState{}, err
 	}
 	if still != ready {
-		return v3Records{}, errV3Trust
+		return recordState{}, errTrust
 	}
-	return transferRecordsV3(s, binding), nil
+	return transferRecords(s, binding), nil
 }
 
-func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
+func (p *pinFlight) adopt(caller context.Context) (*pinned, error) {
 	s := p.timer.attempt.state
 	s.mu.Lock()
 	ready, err := p.readyLocked(s)
@@ -86,8 +88,10 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 	policy := p.driver.policy
 	policy.broadcasts = maps.Clone(policy.broadcasts)
 	p.driver.mu.Unlock()
-	trust := &pinAuthorityV3{auth: auth, channel: ready.channel, policy: policy}
-	records, err := p.transfer(ready, &v3ClientBinding{service: id, authority: trust})
+	trust := &pinAuthority{auth: auth, channel: ready.channel, policy: policy}
+	records, err := p.transfer(ready, &clientBinding{
+		service: id, authority: trust,
+	})
 	if err != nil {
 		grant.Close()
 		return nil, err
@@ -102,12 +106,12 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 		records.close()
 		grant.Close()
 		if err == nil {
-			err = errV3Expired
+			err = errExpired
 		}
 		return nil, err
 	}
 	life, stop := context.WithCancel(context.Background())
-	o := &pinnedV3{
+	o := &pinned{
 		driver: p.driver, records: records, grant: grant, owner: owner,
 		channel: ready.channel, done: make(chan struct{}), life: life, stop: stop,
 	}
@@ -118,7 +122,7 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 		stop()
 		owner.close()
 		grant.Close()
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	d.active, d.busy = o, true
 	d.mu.Unlock()
@@ -126,53 +130,56 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 	return o, nil
 }
 
-type pinAuthorityV3 struct {
-	v3Redacted
+type pinAuthority struct {
+	redacted
 	auth    engine.V3BrokerAuthority
 	channel engine.V3BrokerChannel
-	policy  v3AddressPolicy
+	policy  addressPolicy
 }
 
-func (p *pinAuthorityV3) role() byte {
+func (p *pinAuthority) role() byte {
 	switch p.channel.Role {
 	case engine.V3Listen:
-		return v3Listen
+		return roleListen
 	case engine.V3Dial:
-		return v3Dial
+		return roleDial
 	default:
 		return 0
 	}
 }
 
-func (p *pinAuthorityV3) decide(o *v3ClientOwner) (time.Time, error) {
+func (p *pinAuthority) decide(o *clientOwner) (time.Time, error) {
 	c, expected := o.c, p.channel
 	if !c.client || o.role != p.role() || c.route.socket != expected.Socket ||
 		c.route.local != expected.Local || c.route.remote != expected.Remote ||
 		c.id != expected.Channel || c.start != expected.First ||
-		readAddressV3(c.observed[:]) != expected.Observed ||
-		c.limits != (v3Limits{age: expected.Age, idle: expected.Idle, records: expected.Records, bytes: expected.Bytes}) ||
+		readAddress(c.observed[:]) != expected.Observed ||
+		c.limits != (channelLimits{
+			age: expected.Age, idle: expected.Idle,
+			records: expected.Records, bytes: expected.Bytes,
+		}) ||
 		o.policy.broker != p.policy.broker || o.policy.private != p.policy.private ||
 		o.policy.broadcasts == nil || !maps.Equal(o.policy.broadcasts, p.policy.broadcasts) {
-		return time.Time{}, errV3Trust
+		return time.Time{}, errTrust
 	}
 	return p.auth.Decide(expected, o.service)
 }
 
-type pinnedV3 struct {
-	v3Redacted
-	driver  *pinDriverV3
-	records v3Records
+type pinned struct {
+	redacted
+	driver  *pinDriver
+	records recordState
 	grant   engine.V3BrokerGrant
 	channel engine.V3BrokerChannel
-	owner   *v3ClientOwner
+	owner   *clientOwner
 	life    context.Context
 	stop    context.CancelFunc
 	done    chan struct{}
 	// Install automatic processing once before the first request.
 	// Guard admission and startup with owner.c.mu. Add all jobs
 	// before releasing that lock. Retirement closes the owner first.
-	run            *pinRunV3
-	preparing      *pinRoutePrepV3
+	run            *pinRun
+	preparing      *pinRoutePrep
 	entering       bool
 	entryDone      chan struct{} // wake waiting successors on release
 	jobs           sync.WaitGroup
@@ -180,7 +187,7 @@ type pinnedV3 struct {
 	reader, writer sync.Mutex
 }
 
-func (o *pinnedV3) serviceID() ([32]byte, error) {
+func (o *pinned) serviceID() ([32]byte, error) {
 	c := o.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -190,7 +197,7 @@ func (o *pinnedV3) serviceID() ([32]byte, error) {
 	return o.owner.service, nil
 }
 
-func (o *pinnedV3) remaining() time.Duration {
+func (o *pinned) remaining() time.Duration {
 	c := o.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -204,7 +211,7 @@ func (o *pinnedV3) remaining() time.Duration {
 // Resample after every alarm. An old idle timer cannot retire a
 // channel with newer activity. Cancellation interrupts only broker
 // operations. Join them before releasing the listener reservation.
-func (o *pinnedV3) retire() {
+func (o *pinned) retire() {
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 wait:
@@ -236,53 +243,53 @@ wait:
 	close(o.done)
 }
 
-func (o *pinnedV3) close() {
+func (o *pinned) close() {
 	o.grant.Close()
 	<-o.done
 }
 
 // Independent of caller cancellation. Retiring the grant must
 // interrupt both the read and any wait for the shared writer.
-func (o *pinnedV3) interruptOnRetirement(cancel context.CancelFunc) func() bool {
+func (o *pinned) interruptOnRetirement(cancel context.CancelFunc) func() bool {
 	return context.AfterFunc(o.life, cancel)
 }
 
 // Only one in-flight broker reader per endpoint. The packet path is
 // still served by its independent queue and has separate deadlines.
-func (o *pinnedV3) read(ctx context.Context) (v3Event, error) {
+func (o *pinned) read(ctx context.Context) (channelEvent, error) {
 	if !o.reader.TryLock() {
-		return v3Event{}, errV3Flight
+		return channelEvent{}, errFlight
 	}
 	defer o.reader.Unlock()
 	if o.run != nil {
-		return v3Event{}, errV3Flight
+		return channelEvent{}, errFlight
 	}
 	return o.nextRecord(ctx)
 }
 
-func (o *pinnedV3) nextRecord(ctx context.Context) (v3Event, error) {
+func (o *pinned) nextRecord(ctx context.Context) (channelEvent, error) {
 	wait, cancel := context.WithCancel(ctx)
 	stop := o.interruptOnRetirement(cancel)
 	defer func() { stop(); cancel() }()
 	e := o.driver.endpoint
 	for {
 		if err := ctx.Err(); err != nil {
-			return v3Event{}, err
+			return channelEvent{}, err
 		}
 		if _, err := o.serviceID(); err != nil {
-			return v3Event{}, err
+			return channelEvent{}, err
 		}
 		packet, err := e.readBroker(wait)
 		if err != nil {
 			if ctx.Err() != nil {
-				return v3Event{}, ctx.Err()
+				return channelEvent{}, ctx.Err()
 			}
 			if o.life.Err() != nil {
-				return v3Event{}, errV3Closed
+				return channelEvent{}, errClosed
 			}
-			return v3Event{}, err
+			return channelEvent{}, err
 		}
-		if packet.data[5] != v3Record {
+		if packet.data[5] != kindRecord {
 			continue
 		}
 		route := e.route
@@ -294,7 +301,9 @@ func (o *pinnedV3) nextRecord(ctx context.Context) (v3Event, error) {
 // A reply may arrive before WriteTo returns. Serialize checking the
 // publication barrier and consuming a record under the same lock as
 // creating its handle. Wait without holding the channel lock.
-func (p *pinnedV3) accept(ctx context.Context, route v3Route, wire []byte) (v3Event, error) {
+func (p *pinned) accept(
+	ctx context.Context, route wireRoute, wire []byte,
+) (channelEvent, error) {
 	c := p.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -307,7 +316,7 @@ func (p *pinnedV3) accept(ctx context.Context, route v3Route, wire []byte) (v3Ev
 		}
 		c.mu.Lock()
 		if err := ctx.Err(); err != nil {
-			return v3Event{}, err
+			return channelEvent{}, err
 		}
 	}
 	return p.owner.receiveLocked(route, wire)

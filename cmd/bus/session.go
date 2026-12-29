@@ -17,7 +17,7 @@ type v3Session struct {
 }
 
 func newV3Service(
-	ctx context.Context, relay relayconn.V3Client,
+	ctx context.Context, relay relayconn.Client,
 ) (*v3Session, error) {
 	c, err := client.NewV3(ctx, client.Bus, relay, v3Keys())
 	if err != nil {

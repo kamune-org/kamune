@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-func driveObservedFlightV3(
-	ctx context.Context, e *v3Endpoint, x *v3SetupTimer, wire [][]byte,
+func driveObservedFlight(
+	ctx context.Context, e *socketEndpoint, x *setupTimer, wire [][]byte,
 	confirm func() error, observe func(time.Time, error) error,
 ) error {
 	for {
@@ -20,9 +20,9 @@ func driveObservedFlightV3(
 				return err
 			}
 			for _, raw := range wire {
-				if x.gated && len(raw) >= v3Header && raw[5] == v3Confirm {
+				if x.gated && len(raw) >= headerSize && raw[5] == kindConfirm {
 					if confirm == nil {
-						return errV3Trust
+						return errTrust
 					}
 					if err = confirm(); err != nil {
 						return err

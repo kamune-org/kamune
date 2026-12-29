@@ -9,28 +9,28 @@ import (
 // Step once around the bounded set, sending at most one packet.
 // Rotation after every visit keeps new work behind existing owners.
 // A zero wake time means to continue immediately after this handoff.
-func (o *v3ClientOwner) step() (v3Handoff, time.Time, error) {
+func (o *clientOwner) step() (recordHandoff, time.Time, error) {
 	return o.stepWrite(nil)
 }
 
-func (o *v3ClientOwner) stepWrite(
-	w *v3BrokerWriter,
-) (v3Handoff, time.Time, error) {
+func (o *clientOwner) stepWrite(
+	w *brokerWriter,
+) (recordHandoff, time.Time, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return o.stepLocked(w)
 }
 
-func (o *v3ClientOwner) stepLocked(
-	w *v3BrokerWriter,
-) (v3Handoff, time.Time, error) {
+func (o *clientOwner) stepLocked(
+	w *brokerWriter,
+) (recordHandoff, time.Time, error) {
 	c := o.c
 	if err := o.check(); err != nil {
-		return v3Handoff{}, time.Time{}, err
+		return recordHandoff{}, time.Time{}, err
 	}
 	if err := o.canWrite(w); err != nil {
-		return v3Handoff{}, time.Time{}, err
+		return recordHandoff{}, time.Time{}, err
 	}
 	now := c.clock.Now()
 	o.expire(now)
@@ -44,12 +44,12 @@ func (o *v3ClientOwner) stepLocked(
 	earlier(c.start.Add(time.Duration(c.limits.age) * time.Second))
 	earlier(c.active.Add(time.Duration(c.limits.idle) * time.Second))
 	if e := o.receipts.Front(); e != nil {
-		earlier(e.Value.(*v3Receipt).end)
+		earlier(e.Value.(*deliveryReceipt).end)
 	}
 	for range o.active.Len() {
 		e := o.active.Front()
 		o.active.MoveToBack(e)
-		t := e.Value.(*v3Task)
+		t := e.Value.(*task)
 		if o.lostRoute(t, now) {
 			continue
 		}
@@ -57,7 +57,7 @@ func (o *v3ClientOwner) stepLocked(
 		r := m.reg
 		op, err := m.due(now, &o.ids)
 		if err != nil {
-			o.finish(t, now, errV3Uncertain, true)
+			o.finish(t, now, errUncertain, true)
 			continue
 		}
 		if op.kind == 0 {
@@ -68,7 +68,7 @@ func (o *v3ClientOwner) stepLocked(
 			continue
 		}
 		if t.handle.pair != nil && c.exchangeCapacity(op.kind) != nil {
-			o.finish(t, now, errV3Uncertain, true)
+			o.finish(t, now, errUncertain, true)
 			continue
 		}
 		var lost bool
@@ -83,37 +83,37 @@ func (o *v3ClientOwner) stepLocked(
 		if lost {
 			// A canceled task was either settled or queued for its
 			// exact withdrawal. Neither may be finished a second time.
-			return v3Handoff{}, time.Time{}, nil
+			return recordHandoff{}, time.Time{}, nil
 		}
 		if err != nil && c.keys != nil {
 			if w != nil && w.check(c.clock.Now()) != nil {
 				// A writer timeout did not change the pending operation.
-				return v3Handoff{}, time.Time{}, err
+				return recordHandoff{}, time.Time{}, err
 			}
 			// The lease can expire during sealing. Its original
 			// match window survives if no local cancellation won.
-			if !errors.Is(err, errV3Lease) || m.closing || r.wait.IsZero() {
-				o.finish(t, c.clock.Now(), errV3Uncertain, true)
+			if !errors.Is(err, errLease) || m.closing || r.wait.IsZero() {
+				o.finish(t, c.clock.Now(), errUncertain, true)
 			}
-			return v3Handoff{}, time.Time{}, nil
+			return recordHandoff{}, time.Time{}, nil
 		}
 		return packet, time.Time{}, err
 	}
-	return v3Handoff{}, next, nil
+	return recordHandoff{}, next, nil
 }
 
 // The private driver treats a completed handoff as transmission.
 // A lost datagram never resets the first-send origin. Live socket
 // write scheduling and service trust remain separate gates.
-func (o *v3ClientOwner) run(ctx context.Context, out chan<- v3Handoff) error {
-	if out == nil || cap(out) > v3HandleLimit {
-		return errV3Limit
+func (o *clientOwner) run(ctx context.Context, out chan<- recordHandoff) error {
+	if out == nil || cap(out) > handleLimit {
+		return errLimit
 	}
 	c := o.c
 	c.mu.Lock()
 	if o.running || o.check() != nil {
 		c.mu.Unlock()
-		return errV3Closed
+		return errClosed
 	}
 	o.running = true
 	c.mu.Unlock()

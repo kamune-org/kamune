@@ -17,24 +17,24 @@ import (
 // A real preflight on each independent fixed-contact store. Exercise
 // only the cancellation barrier together. The fixture cannot select
 // two different contacts from the same store.
-func TestV3PinnedRestoreWatchers(t *testing.T) {
+func TestPinnedRestoreWatchers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		ctx := registrationCtxV3(t)
-		var items []pinRestoreItemV3
+		ctx := registrationCtx(t)
+		var items []pinRestoreItem
 		for i := range 2 {
-			f, ls, _ := registrationClockV3(t, nil)
-			l := newContactV3(ls, f.listen, f.dial)
-			s := standingStartV3(t, ctx, l, l.check.verify)
+			f, ls, _ := registrationClock(t, nil)
+			l := newContact(ls, f.listen, f.dial)
+			s := standingStart(t, ctx, l, l.check.verify)
 			synctest.Wait()
 			loss, err := l.signalLoss()
 			a.NoError(err)
 			<-l.done
-			it, err := loss.request.item(restoreBatchV3(ctx), s, i)
+			it, err := loss.request.item(restoreBatch(ctx), s, i)
 			a.NoError(err)
 			items = append(items, it)
 		}
-		setup, finish := watchRestoresV3(ctx, items)
+		setup, finish := watchRestores(ctx, items)
 		defer finish()
 		slices.Reverse(items)
 		items[0].prior.stop()
@@ -49,15 +49,15 @@ func TestV3PinnedRestoreWatchers(t *testing.T) {
 	})
 }
 
-func TestV3PinnedRestoreWait(t *testing.T) {
+func TestPinnedRestoreWait(t *testing.T) {
 	for _, phase := range []string{"setup", "ready", "writer"} {
 		for _, what := range []string{"stop", "caller", "deadline", "batch", "disabled", "service", "owner", "socket"} {
 			t.Run(phase+"/"+what, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					f, ls, _ := registrationClockV3(t, nil)
-					l := newContactV3(ls, f.listen, f.dial)
-					ctx := registrationCtxV3(t)
+					f, ls, _ := registrationClock(t, nil)
+					l := newContact(ls, f.listen, f.dial)
+					ctx := registrationCtx(t)
 					limit := time.Minute
 					if what == "deadline" {
 						limit = 250 * time.Millisecond
@@ -69,15 +69,15 @@ func TestV3PinnedRestoreWait(t *testing.T) {
 					defer stop()
 					batch, cancel := context.WithCancel(ctx)
 					defer cancel()
-					s := standingStartV3(t, caller, l, l.check.verify)
+					s := standingStart(t, caller, l, l.check.verify)
 					synctest.Wait()
 					loss, err := l.signalLoss()
 					a.NoError(err)
 					<-l.done
 					f.resetBroker(t)
-					count := watchRestoreV3(f, l, phase == "setup")
-					var fresh *pinnedV3
-					var results []pinRestoredV3
+					count := watchRestore(f, l, phase == "setup")
+					var fresh *pinned
+					var results []pinRestored
 					done := make(chan error, 1)
 					go func() {
 						p, r, err := loss.restore(batch, s)
@@ -152,7 +152,7 @@ func TestV3PinnedRestoreWait(t *testing.T) {
 					a.Nil(l.driver.starting)
 					a.Nil(l.driver.active)
 					a.False(l.driver.busy)
-					a.EqualValues(1, standingCreatesV3(l.pinnedV3))
+					a.EqualValues(1, standingCreates(l.pinned))
 					a.Zero(count.register.Load())
 					a.Zero(f.l.service.counts().waiting)
 					a.Zero(l.check.calls.Load())

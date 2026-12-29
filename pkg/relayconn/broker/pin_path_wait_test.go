@@ -16,22 +16,22 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath"
 )
 
-func (l invitingV3) replaceGrant(t testing.TB, port engine.V3Brokers, role engine.V3BrokerRole) {
+func (l inviting) replaceGrant(t testing.TB, port engine.V3Brokers, role engine.V3BrokerRole) {
 	t.Helper()
 	a := require.New(t)
-	service := otherDeploymentV3(t)
+	service := otherDeployment(t)
 	alt := netip.MustParseAddrPort("198.51.100.2:3001")
-	serveAsV3(t, socketV3(t, l.n, alt), service.Broker())
-	goal := pinTargetV3(t, alt, role)
+	serveAs(t, testSocket(t, l.n, alt), service.Broker())
+	goal := pinTarget(t, alt, role)
 	question, err := port.Replace(t.Context(), goal, service.Identity())
 	a.NoError(err)
 	setup, err := port.Approve(question, service.Identity())
 	a.NoError(err)
-	pc := socketV3(t, l.n, netip.MustParseAddrPort("192.0.2.98:4512"))
-	pinOpenV3(t, pinEndpointV3(t, pc, alt, role), setup)
+	pc := testSocket(t, l.n, netip.MustParseAddrPort("192.0.2.98:4512"))
+	pinOpen(t, pinEndpoint(t, pc, alt, role), setup)
 }
 
-func (q pinMatchSetV3) dispatch(ctx context.Context, paths *pinPathsV3, dial bool) error {
+func (q pinMatchSet) dispatch(ctx context.Context, paths *pinPaths, dial bool) error {
 	if dial {
 		s, err := q.d.dialPath(ctx, q.dh)
 		if err == nil {
@@ -44,15 +44,15 @@ func (q pinMatchSetV3) dispatch(ctx context.Context, paths *pinPathsV3, dial boo
 	return err
 }
 
-func TestV3PinnedPathWriterWait(t *testing.T) {
+func TestPinnedPathWriterWait(t *testing.T) {
 	for _, side := range []string{"listen", "dial"} {
 		for _, how := range []string{"cancel", "replace", "channel", "expiry", "caller deadline", "mapping"} {
 			t.Run(side+"/"+how, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					l := runningListenerV3(t)
+					l := runningListener(t)
 					paths := l.paths(t)
-					q := l.matchInvitation(t, t.Context(), otherAddrV3)
+					q := l.matchInvitation(t, t.Context(), otherAddr)
 					synctest.Wait()
 					dial := side == "dial"
 					p, h, b := q.l, q.lh, l.local.Brokers
@@ -87,8 +87,8 @@ func TestV3PinnedPathWriterWait(t *testing.T) {
 					o.c.mu.Unlock()
 					a.Equal(1, taken)
 					a.Zero(waiting)
-					a.ErrorIs(o.cancel(h), errV3Association)
-					a.ErrorIs(q.dispatch(ctx, paths, dial), errV3Association)
+					a.ErrorIs(o.cancel(h), errAssociation)
+					a.ErrorIs(q.dispatch(ctx, paths, dial), errAssociation)
 					switch how {
 					case "cancel":
 						cancel()
@@ -133,15 +133,15 @@ func TestV3PinnedPathWriterWait(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPathRejectedDestination(t *testing.T) {
+func TestPinnedPathRejectedDestination(t *testing.T) {
 	for _, side := range []string{"listen", "dial"} {
 		for _, what := range []string{"role", "channel", "self", "self destination", "broker", "private", "port", "use", "instance", "constraints"} {
 			t.Run(side+"/"+what, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := require.New(t)
-					l := runningListenerV3(t)
+					l := runningListener(t)
 					paths := l.paths(t)
-					q := l.matchInvitation(t, t.Context(), otherAddrV3)
+					q := l.matchInvitation(t, t.Context(), otherAddr)
 					synctest.Wait()
 					dial := side == "dial"
 					p, h := q.l, q.lh
@@ -157,19 +157,19 @@ func TestV3PinnedPathRejectedDestination(t *testing.T) {
 					case "channel":
 						v.channel[0] ^= 1
 					case "self":
-						v.response.self = serverAddrV3
+						v.response.self = serverAddr
 					case "self destination":
 						v.response.peer = v.response.self
 					case "broker":
-						v.response.peer = serverAddrV3
+						v.response.peer = serverAddr
 					case "private":
 						v.response.peer = netip.MustParseAddrPort("100.64.0.1:32")
 					case "port":
 						v.response.peer = netip.AddrPortFrom(v.response.peer.Addr(), 0)
 					case "use":
-						v.use = v3Reuse
+						v.use = useReusable
 					case "instance":
-						v.response.instance = v3Instance{}
+						v.response.instance = instanceID{}
 					case "constraints":
 						v.delivery.inviter.present = !v.delivery.inviter.present
 					}
@@ -195,14 +195,14 @@ func TestV3PinnedPathRejectedDestination(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPathAdmissionLoss(t *testing.T) {
+func TestPinnedPathAdmissionLoss(t *testing.T) {
 	for _, what := range []string{"caller", "abandon", "grant", "channel", "all init", "all accept"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l := runningListenerV3(t)
+				l := runningListener(t)
 				paths := l.paths(t)
-				q := l.matchInvitation(t, t.Context(), otherAddrV3)
+				q := l.matchInvitation(t, t.Context(), otherAddr)
 				synctest.Wait()
 				var kicks, hellos, inits, accepts atomic.Int32
 				l.n.SetFilter(func(_, _ netip.AddrPort, b []byte) int {
@@ -263,26 +263,26 @@ func TestV3PinnedPathAdmissionLoss(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPathHandoff(t *testing.T) {
+func TestPinnedPathHandoff(t *testing.T) {
 	for _, what := range []string{"caller", "channel", "replacement", "deadline", "socket"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l := runningListenerV3(t)
+				l := runningListener(t)
 				paths := l.paths(t)
-				q := l.matchInvitation(t, t.Context(), otherAddrV3)
+				q := l.matchInvitation(t, t.Context(), otherAddr)
 				slot, err := paths.admit(t.Context(), q.l, q.lh)
 				a.NoError(err)
 				defer slot.Retire()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				attempt, err := q.d.launch(ctx, q.dh, v3Dial)
+				attempt, err := q.d.launch(ctx, q.dh, roleDial)
 				a.NoError(err)
 				defer attempt.done()
 				handoff, err := attempt.establish(ctx)
 				a.NoError(err)
 				_, err = attempt.establish(ctx)
-				a.ErrorIs(err, errV3Association)
+				a.ErrorIs(err, errAssociation)
 				copyOf := handoff
 				switch what {
 				case "caller":
@@ -301,7 +301,7 @@ func TestV3PinnedPathHandoff(t *testing.T) {
 				a.Zero(stream)
 				a.Nil(handoff.socket.pending.Load())
 				_, err = copyOf.open()
-				a.ErrorIs(err, errV3Association)
+				a.ErrorIs(err, errAssociation)
 				<-q.d.driver.endpoint.done
 				_, err = l.serviceID()
 				a.NoError(err)
@@ -310,10 +310,10 @@ func TestV3PinnedPathHandoff(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPathSharedIP(t *testing.T) {
+func TestPinnedPathSharedIP(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := runningListenerV3(t)
+		l := runningListener(t)
 		paths := l.paths(t)
 		var kicks, cookies atomic.Int32
 		l.n.SetFilter(func(_, _ netip.AddrPort, b []byte) int {
@@ -325,12 +325,12 @@ func TestV3PinnedPathSharedIP(t *testing.T) {
 			}
 			return 1
 		})
-		var set [5]pinMatchSetV3
+		var set [5]pinMatchSet
 		var slots [4]udppath.BrokerSlot
 		for i := range set {
-			m := l.matchInvitation(t, t.Context(), netip.AddrPortFrom(otherAddrV3.Addr(), uint16(2200+i)))
+			m := l.matchInvitation(t, t.Context(), netip.AddrPortFrom(otherAddr.Addr(), uint16(2200+i)))
 			set[i] = m
-			slot, err := paths.admit(t.Context(), l.pinnedV3, m.lh)
+			slot, err := paths.admit(t.Context(), l.pinned, m.lh)
 			if i == 4 {
 				a.ErrorIs(err, udppath.ErrBrokerFull)
 				break
@@ -353,7 +353,7 @@ func TestV3PinnedPathSharedIP(t *testing.T) {
 		a.Error(set[4].dispatch(t.Context(), paths, false))
 		a.EqualValues(4, kicks.Load())
 		q := set[3]
-		attempt, err := q.d.launch(t.Context(), q.dh, v3Dial)
+		attempt, err := q.d.launch(t.Context(), q.dh, roleDial)
 		a.NoError(err)
 		defer attempt.done()
 		ready, err := attempt.establish(t.Context())
@@ -368,36 +368,36 @@ func TestV3PinnedPathSharedIP(t *testing.T) {
 
 // A taken result waiting for dispatch still occupies its original
 // slot. No extra queue is available behind a busy writer.
-func TestV3PinnedLaunchBound(t *testing.T) {
+func TestPinnedLaunchBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := runningListenerV3(t)
-		q := l.matchInvitation(t, t.Context(), otherAddrV3)
+		l := runningListener(t)
+		q := l.matchInvitation(t, t.Context(), otherAddr)
 		func() {
-			attempt, err := q.l.launch(t.Context(), q.lh, v3Listen)
+			attempt, err := q.l.launch(t.Context(), q.lh, roleListen)
 			a.NoError(err)
 			defer attempt.done()
-			for i := 1; i < v3HandleLimit; i++ {
+			for i := 1; i < handleLimit; i++ {
 				l.offer(t, time.Minute)
 			}
 			extra, err := l.invite(t.Context(), uint64(time.Now().Unix()+120))
-			a.ErrorIs(err, errV3Limit)
+			a.ErrorIs(err, errLimit)
 			a.Nil(extra)
-			a.EqualValues(v3HandleLimit, l.owner.ids.create)
-			a.Len(l.owner.live, v3HandleLimit-1)
+			a.EqualValues(handleLimit, l.owner.ids.create)
+			a.Len(l.owner.live, handleLimit-1)
 		}()
 		// The client's launch slot has been returned. The broker
 		// independently retains the committed result for delivery.
 		denied, err := l.invite(t.Context(), uint64(time.Now().Unix()+120))
 		a.NoError(err)
 		synctest.Wait()
-		a.ErrorIs(<-denied.settled, errV3Denied)
-		a.EqualValues(v3Quota, statusV3(t, l.owner, denied).end.reason)
+		a.ErrorIs(<-denied.settled, errDenied)
+		a.EqualValues(rateQuota, status(t, l.owner, denied).end.reason)
 		a.Equal(1, l.service.counts().matches)
-		time.Sleep(v3MatchWait + 2*time.Second)
+		time.Sleep(matchWait + 2*time.Second)
 		synctest.Wait()
 		a.Zero(l.service.counts().matches)
 		l.offer(t, time.Minute)
-		a.Len(l.owner.live, v3HandleLimit)
+		a.Len(l.owner.live, handleLimit)
 	})
 }

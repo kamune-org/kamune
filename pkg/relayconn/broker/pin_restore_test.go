@@ -14,22 +14,22 @@ import (
 // One report per requested control, in caller order. A published
 // listener keeps its own caller and results even if a sibling fails
 // or the batch is canceled. No service callback restores listeners.
-type pinRestoredV3 struct {
-	v3Redacted
-	listener *pinStandingV3
+type pinRestored struct {
+	redacted
+	listener *pinStanding
 	err      error
 }
 
-func (r pinLossV3) restore(
-	ctx context.Context, selected ...*pinStandingV3,
-) (*pinnedV3, []pinRestoredV3, error) {
+func (r pinLoss) restore(
+	ctx context.Context, selected ...*pinStanding,
+) (*pinned, []pinRestored, error) {
 	q := r.request
 	if q == nil || !q.used.CompareAndSwap(false, true) {
-		return nil, nil, errV3Association
+		return nil, nil, errAssociation
 	}
 	defer q.resolve()
-	if len(selected) == 0 || len(selected) > v3HandleLimit {
-		return nil, nil, errV3Association
+	if len(selected) == 0 || len(selected) > handleLimit {
+		return nil, nil, errAssociation
 	}
 	select {
 	case <-ctx.Done():
@@ -39,9 +39,9 @@ func (r pinLossV3) restore(
 	if err := q.current(); err != nil {
 		return nil, nil, err
 	}
-	reports := make([]pinRestoredV3, len(selected))
-	items := make([]pinRestoreItemV3, 0, len(selected))
-	batch := restoreBatchV3(ctx)
+	reports := make([]pinRestored, len(selected))
+	items := make([]pinRestoreItem, 0, len(selected))
+	batch := restoreBatch(ctx)
 	for idx, s := range selected {
 		item, err := q.item(batch, s, idx)
 		if err != nil {
@@ -51,9 +51,9 @@ func (r pinLossV3) restore(
 		items = append(items, item)
 	}
 	if len(items) == 0 {
-		return nil, reports, restoreErrorsV3(reports)
+		return nil, reports, restoreErrors(reports)
 	}
-	setup, finish := watchRestoresV3(ctx, items)
+	setup, finish := watchRestores(ctx, items)
 	defer finish()
 	p, err := q.reopen(setup, items)
 	if err != nil {
@@ -61,15 +61,15 @@ func (r pinLossV3) restore(
 			it := &items[i]
 			reports[it.index].err = errors.Join(err, it.check())
 		}
-		return nil, reports, restoreErrorsV3(reports)
+		return nil, reports, restoreErrors(reports)
 	}
 	// Stagger from the same Ready, without charging the last listener
 	// the sum of all preceding delays. First orders remain serialized.
 	now := time.Now()
 	for i := range items {
-		items[i].at = now.Add(retryDelayV3(0, 20))
+		items[i].at = now.Add(retryDelay(0, 20))
 	}
-	slices.SortFunc(items, func(a, b pinRestoreItemV3) int { return a.at.Compare(b.at) })
+	slices.SortFunc(items, func(a, b pinRestoreItem) int { return a.at.Compare(b.at) })
 	keep := false
 	for i := range items {
 		it := &items[i]
@@ -82,12 +82,12 @@ func (r pinLossV3) restore(
 	}
 	if !keep {
 		p.close()
-		return nil, reports, restoreErrorsV3(reports)
+		return nil, reports, restoreErrors(reports)
 	}
 	return p, reports, nil
 }
 
-func restoreErrorsV3(reports []pinRestoredV3) error {
+func restoreErrors(reports []pinRestored) error {
 	causes := make([]error, len(reports))
 	for i := range reports {
 		causes[i] = reports[i].err
@@ -98,8 +98,8 @@ func restoreErrorsV3(reports []pinRestoredV3) error {
 // Stop setup when the last original selection goes away. No subscriber
 // extends a caller's deadline or cancels a different listener. Join all
 // waiters before returning. The new grant owns its own lifetime.
-func watchRestoresV3(
-	ctx context.Context, items []pinRestoreItemV3,
+func watchRestores(
+	ctx context.Context, items []pinRestoreItem,
 ) (context.Context, func()) {
 	setup, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -125,15 +125,15 @@ func watchRestoresV3(
 
 // Only a fresh automatic proof under the saved deployment snapshot.
 // A failed claim or an intervening setup must also dispose the ticket.
-func (q *pinLostChannelV3) reopen(
-	ctx context.Context, items []pinRestoreItemV3,
-) (*pinnedV3, error) {
+func (q *pinLostChannel) reopen(
+	ctx context.Context, items []pinRestoreItem,
+) (*pinned, error) {
 	ticket, err := q.restart.Begin(ctx, q.old.grant)
 	if err != nil {
 		return nil, err
 	}
 	defer ticket.Cancel()
-	if !slices.ContainsFunc(items, func(i pinRestoreItemV3) bool { return i.check() == nil }) {
+	if !slices.ContainsFunc(items, func(i pinRestoreItem) bool { return i.check() == nil }) {
 		return nil, context.Canceled
 	}
 	d := q.old.driver
@@ -155,14 +155,14 @@ func (q *pinLostChannelV3) reopen(
 	return p, nil
 }
 
-func (i *pinRestoreItemV3) start(p *pinnedV3) (*pinStandingV3, error) {
+func (i *pinRestoreItem) start(p *pinned) (*pinStanding, error) {
 	timer := time.NewTimer(time.Until(i.at))
 	defer timer.Stop()
 	select {
 	case <-i.transfer.canceled:
 		return nil, i.transfer.check(time.Now())
 	case <-p.owner.ended:
-		return nil, errV3Closed
+		return nil, errClosed
 	case <-i.lost:
 	case <-timer.C:
 	}

@@ -9,9 +9,9 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-type V3TestService = Service
+type TestService = Service
 
-func V3TestNewService(
+func TestNewService(
 	hub *relayhub.Hub, access relayleg.ServiceAccess, signer peercred.RelaySigner,
 	pending int, rate admit.Rate,
 ) (*Service, error) {

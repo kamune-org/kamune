@@ -13,41 +13,41 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-var ErrV3AccessConfig = errors.New("invalid local relay access settings")
+var ErrAccessConfig = errors.New("invalid local relay access settings")
 
-// LocalV3Relay is for the application owner, before starting any client.
+// LocalRelay is for the application owner, before starting any client.
 // No secret, route or access mode is selected by a protocol message.
 // The caller must close Access after all the client's workers stop.
-func LocalV3Relay() (V3Client, error) {
-	return LoadV3Relay(os.Getenv("KAMUNE_V3_RELAY_ACCESS"),
+func LocalRelay() (Client, error) {
+	return LoadRelay(os.Getenv("KAMUNE_V3_RELAY_ACCESS"),
 		os.Getenv("KAMUNE_V3_RELAY_ENDPOINT"),
 		os.Getenv("KAMUNE_V3_RELAY_KEY_FILE"))
 }
 
-// LoadV3Relay reads a separately provisioned key once. Never expose the
+// LoadRelay reads a separately provisioned key once. Never expose the
 // path, its contents or a partial configuration in a diagnostic.
-func LoadV3Relay(mode, endpoint, path string) (V3Client, error) {
-	var zero V3Client
+func LoadRelay(mode, endpoint, path string) (Client, error) {
+	var zero Client
 	if mode == "public" && endpoint == "" && path == "" {
-		return PublicV3Relay(), nil
+		return PublicRelay(), nil
 	}
 	if mode != "private" || path == "" {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
 	scope, err := serviceaddr.ParseShared(endpoint)
 	if err != nil || scope.Transport() == serviceaddr.UDP {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
 	f, err := engine.V3OpenSecret(path)
 	if err != nil {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
 	// 57 ASCII bytes plus an optional line ending and an overflow byte.
 	var raw [60]byte
 	defer clear(raw[:])
 	n, err := io.ReadFull(f, raw[:])
 	if f.Close() != nil || !errors.Is(err, io.ErrUnexpectedEOF) {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
 	key := bytes.TrimSuffix(raw[:n], []byte("\r\n"))
 	if len(key) == n {
@@ -55,16 +55,16 @@ func LoadV3Relay(mode, endpoint, path string) (V3Client, error) {
 	}
 	if len(key) != 57 || bytes.Contains([]byte(endpoint), key) ||
 		bytes.Contains([]byte(path), key) {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
 	access, err := relayleg.PrivateAccess(string(key))
 	if err != nil {
-		return zero, ErrV3AccessConfig
+		return zero, ErrAccessConfig
 	}
-	return V3Client{Access: access, AccessEndpoint: scope}, nil
+	return Client{Access: access, AccessEndpoint: scope}, nil
 }
 
-// PublicV3Relay explicitly selects relays without an access key.
-func PublicV3Relay() V3Client {
-	return V3Client{Access: relayleg.PublicAccess()}
+// PublicRelay explicitly selects relays without an access key.
+func PublicRelay() Client {
+	return Client{Access: relayleg.PublicAccess()}
 }

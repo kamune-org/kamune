@@ -13,18 +13,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func testAccessV3(t testing.TB) (v3Access, string) {
+func testAccess(t testing.TB) (accessPolicy, string) {
 	t.Helper()
 	a := require.New(t)
-	text, err := generateV3AccessKey()
+	text, err := generateAccessKey()
 	a.NoError(err)
-	access, err := privateV3(text)
+	access, err := privateAccess(text)
 	a.NoError(err)
 	t.Cleanup(access.discard)
 	return access, text
 }
 
-func checkRedactedV3(t testing.TB, value any) {
+func checkRedacted(t testing.TB, value any) {
 	t.Helper()
 	a := require.New(t)
 	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%x", "%q"} {
@@ -36,10 +36,10 @@ func checkRedactedV3(t testing.TB, value any) {
 	a.JSONEq(`"[redacted]"`, string(raw))
 }
 
-func TestV3Access(t *testing.T) {
+func TestAccess(t *testing.T) {
 	a := require.New(t)
-	acc, text := testAccessV3(t)
-	again, err := generateV3AccessKey()
+	acc, text := testAccess(t)
+	again, err := generateAccessKey()
 	a.NoError(err)
 	a.NotEqual(text, again)
 	a.Len(text, 57)
@@ -51,8 +51,8 @@ func TestV3Access(t *testing.T) {
 	a.Len(raw, 32)
 	a.NotEqual(make([]byte, 32), raw)
 	a.Equal(raw, acc.state.key[:])
-	checkRedactedV3(t, acc)
-	checkRedactedV3(t, acc.state)
+	checkRedacted(t, acc)
+	checkRedacted(t, acc.state)
 	// A final character carries only one bit. The 15 alternatives with
 	// the same high bit decode to the same bytes in permissive parsers.
 	invalid := []string{
@@ -69,33 +69,33 @@ func TestV3Access(t *testing.T) {
 		invalid = append(invalid, text[:56]+string(alphabet[end+i]))
 	}
 	for _, bad := range invalid {
-		got, err := privateV3(bad)
-		a.ErrorIs(err, errV3Access)
+		got, err := privateAccess(bad)
+		a.ErrorIs(err, errAccess)
 		a.Zero(got)
 		a.NotContains(err.Error(), body)
 	}
 	alias := acc
 	alias.discard()
 	a.Zero(acc.state.key)
-	for _, policy := range []v3Access{
-		{}, acc, {state: &v3AccessState{mode: v3Private}},
-		{state: &v3AccessState{mode: v3Public, key: [32]byte{1}}},
-		{state: &v3AccessState{mode: 3}},
+	for _, policy := range []accessPolicy{
+		{}, acc, {state: &accessState{mode: privateMode}},
+		{state: &accessState{mode: publicMode, key: [32]byte{1}}},
+		{state: &accessState{mode: 3}},
 	} {
-		p, c, err := beginV3(policy)
-		a.ErrorIs(err, errV3Access)
+		p, c, err := begin(policy)
+		a.ErrorIs(err, errAccess)
 		a.Nil(c)
 		a.Zero(p)
 	}
 }
 
-func FuzzV3Access(f *testing.F) {
+func FuzzAccess(f *testing.F) {
 	f.Add("")
-	f.Add("psk2-" + v3Base32.EncodeToString(bytes.Repeat([]byte{9}, 32)))
+	f.Add("psk2-" + accessEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
 	f.Add("psk2-" + strings.Repeat("a", 52))
 	f.Add("psk1-" + strings.Repeat("q", 52))
 	f.Fuzz(func(t *testing.T, text string) {
-		p, err := privateV3(text)
+		p, err := privateAccess(text)
 		if err != nil {
 			if p.state != nil {
 				t.Fatal("failed parse returned an access handle")
@@ -104,7 +104,7 @@ func FuzzV3Access(f *testing.F) {
 		}
 		defer p.discard()
 		if p.state.mode != 2 || p.state.key == ([32]byte{}) ||
-			"psk2-"+v3Base32.EncodeToString(p.state.key[:]) != text {
+			"psk2-"+accessEncoding.EncodeToString(p.state.key[:]) != text {
 			t.Fatal("noncanonical access")
 		}
 	})

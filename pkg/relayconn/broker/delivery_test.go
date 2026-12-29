@@ -9,35 +9,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func deliveryPairV3(t testing.TB, r *v3Registry, clock *clockV3) (registryPeerV3, registryPeerV3) {
+func deliveryPair(t testing.TB, r *registry, clock *testClock) (registryPeer, registryPeer) {
 	t.Helper()
-	return joinRegistryV3(t, r, clock, clientAddrV3), joinRegistryV3(t, r, clock, otherAddrV3)
+	return joinRegistry(t, r, clock, clientAddr), joinRegistry(t, r, clock, otherAddr)
 }
 
-func matchPairV3(t testing.TB, l, d registryPeerV3, id byte) v3Replies {
+func matchPair(t testing.TB, l, d registryPeer, id byte) serviceReplies {
 	t.Helper()
-	reg := registerV3(uint64(id), v3Listen, v3Reuse)
+	reg := testRegister(uint64(id), roleListen, useReusable)
 	reg.rid.value[0] = id
 	l.r.discard(l.submit(t, reg).sender)
-	reg.role = v3Dial
+	reg.role = roleDial
 	return d.submit(t, reg)
 }
 
-func TestV3DeliveryBackoff(t *testing.T) {
+func TestDeliveryBackoff(t *testing.T) {
 	a := require.New(t)
-	cfg := registryCapsV3()
+	cfg := registryCaps()
 	cfg.jitter = 0
-	r, now := registryV3(t, cfg)
-	l, d := deliveryPairV3(t, r, now)
-	first := matchPairV3(t, l, d, 1)
+	r, now := testRegistry(t, cfg)
+	l, d := deliveryPair(t, r, now)
+	first := matchPair(t, l, d, 1)
 	start := now.Now()
 	a.Len(r.retries, 2)
 	// The listener got its first copy and ACKed. Lose the dialer's
 	// initial notification and then every dialer ACK.
-	left := l.read(t, first.waiting, v3Reuse)
-	a.Zero(l.submit(t, ackV3(left)))
+	left := l.read(t, first.waiting, useReusable)
+	a.Zero(l.submit(t, testAck(left)))
 	a.Len(r.retries, 1)
-	var batch [v3SweepBatch]v3Reply
+	var batch [sweepBatch]serviceReply
 	var wires [][]byte
 	for i, delay := range []time.Duration{
 		250 * time.Millisecond, 500 * time.Millisecond, time.Second,
@@ -55,7 +55,7 @@ func TestV3DeliveryBackoff(t *testing.T) {
 		a.Equal(1, n)
 		if i == 0 {
 			_, err = r.seal(first.sender)
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 		}
 		retry := batch[0]
 		a.Same(d.service.ch, retry.channel)
@@ -66,9 +66,9 @@ func TestV3DeliveryBackoff(t *testing.T) {
 			a.NotEqual(old, packet.wire)
 		}
 		wires = append(wires, packet.wire)
-		openedV3(t, d.client, packet.wire, operationBytesV3(t, first.sender.result.body, v3Reuse))
+		opened(t, d.client, packet.wire, operationBytes(t, first.sender.result.body, useReusable))
 		a.EqualValues(i+1, d.service.ch.tx.records)
-		if i == v3MaxRetries-1 {
+		if i == maxRetries-1 {
 			a.Zero(due)
 		} else {
 			a.True(due.After(at))
@@ -79,45 +79,45 @@ func TestV3DeliveryBackoff(t *testing.T) {
 	a.Len(r.matches, 1)
 	// Explicit lookup stays available within W. It does not arm
 	// another sequence of spontaneous deliveries.
-	dial := registerV3(1, v3Dial, v3Reuse)
+	dial := testRegister(1, roleDial, useReusable)
 	dial.rid.value[0] = 1
-	a.Equal(first.sender.result.body, d.single(t, dial, v3Reuse))
+	a.Equal(first.sender.result.body, d.single(t, dial, useReusable))
 	a.Empty(r.retries)
-	now.move(v3MatchWait - now.Now().Sub(start))
-	a.EqualValues(v3Unknown, d.single(t, dial, v3Reuse).reason)
+	now.move(matchWait - now.Now().Sub(start))
+	a.EqualValues(unknown, d.single(t, dial, useReusable).reason)
 	a.NoError(r.sweep())
 	a.Empty(r.matches)
 }
 
-func TestV3DeliveryJitter(t *testing.T) {
+func TestDeliveryJitter(t *testing.T) {
 	a := require.New(t)
 	for range 1000 {
 		var total time.Duration
-		for i := range uint8(v3MaxRetries) {
-			base := retryDelayV3(i, 0)
-			d := retryDelayV3(i, 20)
+		for i := range uint8(maxRetries) {
+			base := retryDelay(i, 0)
+			d := retryDelay(i, 20)
 			a.GreaterOrEqual(d, base)
 			a.LessOrEqual(d, base+base/5)
 			total += d
 		}
 		a.LessOrEqual(total, 28500*time.Millisecond)
 	}
-	cfg := registryCapsV3()
+	cfg := registryCaps()
 	cfg.jitter = 21
-	_, err := newRegistryV3(timeV3(), cfg)
-	a.ErrorIs(err, errV3Limit)
+	_, err := newRegistry(newTestClock(), cfg)
+	a.ErrorIs(err, errLimit)
 }
 
-func TestV3DeliveryDelayedAndAcknowledged(t *testing.T) {
+func TestDeliveryDelayedAndAcknowledged(t *testing.T) {
 	a := require.New(t)
-	cfg := registryCapsV3()
+	cfg := registryCaps()
 	cfg.jitter = 0
-	r, now := registryV3(t, cfg)
-	l, d := deliveryPairV3(t, r, now)
-	first := matchPairV3(t, l, d, 1)
+	r, now := testRegistry(t, cfg)
+	l, d := deliveryPair(t, r, now)
+	first := matchPair(t, l, d, 1)
 	start := now.Now()
 	now.move(20 * time.Second)
-	var batch [v3SweepBatch]v3Reply
+	var batch [sweepBatch]serviceReply
 	n, due, err := r.due(&batch)
 	a.NoError(err)
 	a.Equal(2, n)
@@ -130,51 +130,51 @@ func TestV3DeliveryDelayedAndAcknowledged(t *testing.T) {
 	}
 	// One side ACKs a delayed copy after a retry was queued.
 	// Repeating the ACK or losing this queued retry changes no peer.
-	ack := ackV3(first.waiting.result.body)
+	ack := testAck(first.waiting.result.body)
 	bad := ack
 	bad.ref = first.sender.result.body.ref
 	_, err = l.request(t, bad)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	a.Len(r.retries, 2)
 	a.Zero(l.submit(t, ack))
 	a.Zero(l.submit(t, ack))
 	a.Len(r.retries, 1)
 	_, err = r.seal(batch[0])
-	a.ErrorIs(err, errV3Association)
-	a.Equal(first.sender.result.body, d.read(t, batch[1], v3Reuse))
-	now.move(v3MatchWait - now.Now().Sub(start) - 1)
+	a.ErrorIs(err, errAssociation)
+	a.Equal(first.sender.result.body, d.read(t, batch[1], useReusable))
+	now.move(matchWait - now.Now().Sub(start) - 1)
 	n, due, err = r.due(&batch)
 	a.NoError(err)
 	a.Equal(1, n)
 	a.Zero(due)
 	now.move(1)
 	_, err = r.seal(batch[0])
-	a.ErrorIs(err, errV3Expired)
+	a.ErrorIs(err, errExpired)
 	a.Empty(r.retries)
 	a.NoError(r.sweep())
 	a.Empty(r.matches)
 }
 
-func TestV3DeliveryQuietService(t *testing.T) {
+func TestDeliveryQuietService(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		cfg := registryCapsV3()
+		cfg := registryCaps()
 		cfg.lease.interval = 20 * time.Second
-		now := &clockV3{source: time.Now}
-		r, err := newRegistryV3(now, cfg)
+		now := &testClock{source: time.Now}
+		r, err := newRegistry(now, cfg)
 		a.NoError(err)
-		l, d := deliveryPairV3(t, r, now)
-		first := matchPairV3(t, l, d, 1)
+		l, d := deliveryPair(t, r, now)
+		first := matchPair(t, l, d, 1)
 		r.discard(first.sender)
 		r.discard(first.waiting)
-		spare := registerV3(2, v3Listen, v3Reuse)
+		spare := testRegister(2, roleListen, useReusable)
 		r.discard(l.submit(t, spare).sender)
 		a.Equal(3, r.entries.Len())
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
 		// No reader. A full downstream queue must never block cleanup.
-		go func() { done <- r.run(ctx, make(chan v3Reply)) }()
+		go func() { done <- r.run(ctx, make(chan serviceReply)) }()
 		synctest.Wait()
 		after := func(elapsed time.Duration, check func()) {
 			time.Sleep(elapsed)
@@ -205,28 +205,28 @@ func TestV3DeliveryQuietService(t *testing.T) {
 	})
 }
 
-func TestV3DeliveryWakeAndBacklog(t *testing.T) {
+func TestDeliveryWakeAndBacklog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		cfg := registryCapsV3()
+		cfg := registryCaps()
 		cfg.jitter = 0
 		cfg.channelQueue = 256
-		now := &clockV3{source: time.Now}
-		r, err := newRegistryV3(now, cfg)
+		now := &testClock{source: time.Now}
+		r, err := newRegistry(now, cfg)
 		a.NoError(err)
-		l, d := deliveryPairV3(t, r, now)
+		l, d := deliveryPair(t, r, now)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
-		out := make(chan v3Reply, 256)
-		a.ErrorIs(r.run(ctx, nil), errV3Limit)
+		out := make(chan serviceReply, 256)
+		a.ErrorIs(r.run(ctx, nil), errLimit)
 		go func() { done <- r.run(ctx, out) }()
 		synctest.Wait()
-		a.ErrorIs(r.run(ctx, out), errV3Closed)
+		a.ErrorIs(r.run(ctx, out), errClosed)
 		time.Sleep(100 * time.Millisecond)
 		const count = 100
 		for i := 1; i <= count; i++ {
-			first := matchPairV3(t, l, d, byte(i))
+			first := matchPair(t, l, d, byte(i))
 			r.discard(first.sender)
 			r.discard(first.waiting)
 		}
@@ -236,7 +236,7 @@ func TestV3DeliveryWakeAndBacklog(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		a.Len(out, 2*count)
-		seen := make(map[v3Ref]bool)
+		seen := make(map[registrationRef]bool)
 		for range 2 * count {
 			retry := <-out
 			ref := retry.result.body.ref
@@ -256,25 +256,25 @@ func TestV3DeliveryWakeAndBacklog(t *testing.T) {
 		a.Nil(l.service.ch.keys)
 		a.Nil(d.service.ch.keys)
 		_, err = r.seal(<-out)
-		a.ErrorIs(err, errV3Association)
-		a.ErrorIs(r.run(t.Context(), out), errV3Closed)
+		a.ErrorIs(err, errAssociation)
+		a.ErrorIs(r.run(t.Context(), out), errClosed)
 	})
 }
 
-func TestV3DeliveryDriverFailure(t *testing.T) {
+func TestDeliveryDriverFailure(t *testing.T) {
 	a := require.New(t)
-	cfg := registryCapsV3()
+	cfg := registryCaps()
 	cfg.outbound = 4
-	r, now := registryV3(t, cfg)
-	l, d := deliveryPairV3(t, r, now)
-	first := matchPairV3(t, l, d, 1)
-	a.ErrorIs(r.run(t.Context(), make(chan v3Reply, 5)), errV3Limit)
+	r, now := testRegistry(t, cfg)
+	l, d := deliveryPair(t, r, now)
+	first := matchPair(t, l, d, 1)
+	a.ErrorIs(r.run(t.Context(), make(chan serviceReply, 5)), errLimit)
 	a.Len(r.retries, 2)
 	a.Equal(2, r.outbound.Len())
 	// The independent owner must invalidate both scheduled work and
 	// outstanding handoffs on an irrecoverable clock failure.
 	now.move(-time.Nanosecond)
-	a.ErrorIs(r.run(t.Context(), make(chan v3Reply, 1)), errV3Clock)
+	a.ErrorIs(r.run(t.Context(), make(chan serviceReply, 1)), errClock)
 	a.Empty(r.byID)
 	a.Empty(r.matches)
 	a.Empty(r.retries)
@@ -282,7 +282,7 @@ func TestV3DeliveryDriverFailure(t *testing.T) {
 	a.Nil(l.service.ch.keys)
 	a.Nil(d.service.ch.keys)
 	_, err := r.seal(first.waiting)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 	_, err = r.seal(first.sender)
-	a.ErrorIs(err, errV3Association)
+	a.ErrorIs(err, errAssociation)
 }

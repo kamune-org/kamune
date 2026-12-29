@@ -12,26 +12,26 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func diskPairOwnerV3(t *testing.T, path string, pass []byte) chatLocalV3 {
+func diskPairOwner(t *testing.T, path string, pass []byte) chatLocal {
 	t.Helper()
 	a := require.New(t)
 	store, err := engine.V3TestReopen(path, pass)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(store.Close()) })
-	return pairingOwnerV3(t, store)
+	return pairingOwner(t, store)
 }
 
-func TestV3PinnedPairSealed(t *testing.T) {
+func TestPinnedPairSealed(t *testing.T) {
 	for _, what := range []string{"live", "pair only", "one sided", "uncommitted"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
 			path := filepath.Join(t.TempDir(), "client")
 			pass := []byte("test")
 			a.NoError(engine.V3TestCreate(path, pass))
-			disk := diskPairOwnerV3(t, path, pass)
-			memory := pairingOwnerV3(t, newChatStoreV3(t))
-			f := pairOwnersV3(t, what == "live", disk, memory)
-			c := f.connect(t, otherAddrV3)
+			disk := diskPairOwner(t, path, pass)
+			memory := pairingOwner(t, newChatStore(t))
+			f := pairOwners(t, what == "live", disk, memory)
+			c := f.connect(t, otherAddr)
 			local, remote := c.lo, c.hi
 			if local.local.id != disk.id {
 				local, remote = remote, local
@@ -60,7 +60,7 @@ func TestV3PinnedPairSealed(t *testing.T) {
 			before := disk.state(t)
 			a.NoError(disk.peers.Close())
 			a.NoError(disk.store.Close())
-			next := diskPairOwnerV3(t, path, pass)
+			next := diskPairOwner(t, path, pass)
 			a.True(next.id == disk.id && next.pin(t) == memory.id)
 			a.Error(local.CommitPair(local.step))
 			after := next.state(t)
@@ -84,15 +84,15 @@ func TestV3PinnedPairSealed(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRouteReopen(t *testing.T) {
+func TestPinnedRouteReopen(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "client")
 	pass := []byte("test")
 	a.NoError(engine.V3TestCreate(path, pass))
-	disk := diskPairOwnerV3(t, path, pass)
-	other := pairingOwnerV3(t, newChatStoreV3(t))
-	f := pairOwnersV3(t, true, disk, other)
-	c := f.connect(t, otherAddrV3)
+	disk := diskPairOwner(t, path, pass)
+	other := pairingOwner(t, newChatStore(t))
+	f := pairOwners(t, true, disk, other)
+	c := f.connect(t, otherAddr)
 	c.selectPair(t, true)
 	c.authorize(t)
 	c.confirm(t)
@@ -104,15 +104,15 @@ func TestV3PinnedRouteReopen(t *testing.T) {
 	r := p.routeFor(t, disk, other)
 	prior := p.deriveRoute(t, r)
 	defer clear(prior.RID[:])
-	order := routeOrderV3(t, r)
+	order := routeOrder(t, r)
 	p.noRouteTraffic(t)
 	p.close()
 	a.NoError(disk.peers.Close())
 	a.NoError(disk.store.Close())
-	next := diskPairOwnerV3(t, path, pass)
+	next := diskPairOwner(t, path, pass)
 	a.True(next.id == disk.id && next.pin(t) == other.id)
 	q := f.l.openRoute(t, next, engine.V3Listen, "192.0.2.80:7411")
-	_, err := r.Order(timedPairCtxV3(t))
+	_, err := r.Order(timedPairCtx(t))
 	a.ErrorIs(err, engine.ErrV3Grant)
 	_, err = q.prepareRoute(order)
 	a.ErrorIs(err, engine.ErrV3Grant)

@@ -15,80 +15,80 @@ import (
 )
 
 const (
-	v3SetupBudget      = 10 * time.Second
-	v3MaxSends         = 3
-	v3Paused      byte = 0xfe // local only, verified and waiting for trust
-	v3Complete    byte = 0xff
+	setupBudget      = 10 * time.Second
+	maxSends         = 3
+	paused      byte = 0xfe // local only, verified and waiting for trust
+	complete    byte = 0xff
 )
 
 var (
-	errV3Retries   = errors.New("broker flight exhausted")
-	errV3Candidate = errors.New("broker verification required")
+	errRetries   = errors.New("broker flight exhausted")
+	errCandidate = errors.New("broker verification required")
 )
 
 // One local socket generation and one remote IPv4 endpoint. The
 // observed (possibly NAT-mapped) address is separately bound in B.
-type v3Route struct {
+type wireRoute struct {
 	local, remote netip.AddrPort
 	socket        uint64
 }
 
-type v3Reservation struct {
+type setupReservation struct {
 	clock  clock.Clock
-	route  v3Route
-	limits v3Limits
+	route  wireRoute
+	limits channelLimits
 	budget time.Duration
 }
 
 // A private attempt either uses a static fixture or stops immediately
 // after proof verification for the separate test-only pin owner.
-type v3Approval struct {
-	v3Redacted
+type setupApproval struct {
+	redacted
 	pin         attest.PublicIdentity
-	route       v3Route
+	route       wireRoute
 	constraint  [32]byte
 	constrained bool
 	pause       bool
 }
 
-func (a v3Approval) check(route v3Route, id attest.PublicIdentity) error {
+func (a setupApproval) check(route wireRoute, id attest.PublicIdentity) error {
 	if a.pause || a.route != route {
-		return errV3Trust
+		return errTrust
 	}
 	if a.constrained {
 		fp, err := id.DeploymentFingerprint()
 		if err != nil || fp != a.constraint {
-			return errV3Trust
+			return errTrust
 		}
 	}
 	if a.pin == (attest.PublicIdentity{}) {
-		return errV3Candidate
+		return errCandidate
 	}
 	if a.pin != id {
-		return errV3Trust
+		return errTrust
 	}
 	return nil
 }
 
-type v3Attempt struct {
-	v3Redacted
-	state *v3Setup
+type setupAttempt struct {
+	redacted
+	state *channelSetup
 }
 
-type v3Setup struct {
-	v3Redacted
-	v3Reservation
+type channelSetup struct {
+	redacted
+	setupReservation
 	start, last, timeZero time.Time
 	clientKey             hpke.PrivateKey
-	cookies               *v3Cookies
+	cookies               *cookieKeys
 	signer                peercred.BrokerSigner
-	pending               *v3Pending
+	pending               *setupPending
 	peer                  attest.PublicIdentity
 	client                []byte
 	flight                [][]byte
-	approval              v3Approval
-	in                    v3Assembly
-	id, channel           v3ID
+	approval              setupApproval
+	in                    assembly
+	id, channel           wireID
 	mu                    sync.Mutex
 	expect                byte
 	sends                 int
@@ -96,94 +96,94 @@ type v3Setup struct {
 
 // The private service reserves attempt and channel IDs, work, cached
 // bytes and duplicate history. Single-attempt tests provide one slot.
-func (r v3Reservation) reserve() (*v3Setup, error) {
-	if r.clock == nil || r.budget <= 0 || r.budget > v3SetupBudget {
-		return nil, errV3Clock
+func (r setupReservation) reserve() (*channelSetup, error) {
+	if r.clock == nil || r.budget <= 0 || r.budget > setupBudget {
+		return nil, errClock
 	}
-	if _, err := addressV3(r.route.local); err != nil {
+	if _, err := address(r.route.local); err != nil {
 		return nil, err
 	}
-	if _, err := addressV3(r.route.remote); err != nil {
+	if _, err := address(r.route.remote); err != nil {
 		return nil, err
 	}
 	if r.route.socket == 0 {
-		return nil, errV3Source
+		return nil, errSource
 	}
-	limits, err := r.limits.clamp(capsV3())
+	limits, err := r.limits.clamp(testLimits())
 	if err != nil {
 		return nil, err
 	}
 	r.limits = limits
 	now := r.clock.Now()
 	if now.IsZero() {
-		return nil, errV3Clock
+		return nil, errClock
 	}
-	return &v3Setup{v3Reservation: r, start: now, last: now}, nil
+	return &channelSetup{setupReservation: r, start: now, last: now}, nil
 }
 
-func beginV3(
-	r v3Reservation, approval v3Approval,
-) (v3Attempt, [][]byte, error) {
+func begin(
+	r setupReservation, approval setupApproval,
+) (setupAttempt, [][]byte, error) {
 	s, err := r.reserve()
 	if err != nil {
-		return v3Attempt{}, nil, err
+		return setupAttempt{}, nil, err
 	}
 	if approval.route != r.route ||
-		approval.pause && approval != (v3Approval{route: r.route, pause: true}) {
-		return v3Attempt{}, nil, errV3Trust
+		approval.pause && approval != (setupApproval{route: r.route, pause: true}) {
+		return setupAttempt{}, nil, errTrust
 	}
-	s.id, err = randomIDV3()
+	s.id, err = randomID()
 	if err != nil {
-		return v3Attempt{}, nil, err
+		return setupAttempt{}, nil, err
 	}
-	s.client, s.clientKey, err = offerV3(s.id)
+	s.client, s.clientKey, err = offer(s.id)
 	if err != nil {
-		return v3Attempt{}, nil, err
+		return setupAttempt{}, nil, err
 	}
 	s.approval = approval
-	p := probeV3(s.id, commitmentV3(s.client))
-	s.in = v3Assembly{source: r.route.remote, id: s.id, kind: v3Server,
-		challenge: v3Challenge{p: p}}
-	s.setFlight(v3Cookie, [][]byte{p[:]})
+	p := encodeProbe(s.id, commitment(s.client))
+	s.in = assembly{source: r.route.remote, id: s.id, kind: kindServer,
+		challenge: setupChallenge{p: p}}
+	s.setFlight(kindCookie, [][]byte{p[:]})
 	out, err := s.send()
 	if err != nil {
-		return v3Attempt{}, nil, err
+		return setupAttempt{}, nil, err
 	}
-	return v3Attempt{state: s}, out, nil
+	return setupAttempt{state: s}, out, nil
 }
 
 // Reserve one expected attempt for a source. No message buffer is
 // allocated until its first fragment passes the cookie check. The
 // service must not allocate slots simply on receipt of a Probe.
-func awaitV3(
-	r v3Reservation, id, channel v3ID, cookies *v3Cookies,
+func await(
+	r setupReservation, id, channel wireID, cookies *cookieKeys,
 	signer peercred.BrokerSigner,
-) (v3Attempt, error) {
-	if id == (v3ID{}) || channel == (v3ID{}) || cookies == nil {
-		return v3Attempt{}, errV3Flight
+) (setupAttempt, error) {
+	if id == (wireID{}) || channel == (wireID{}) || cookies == nil {
+		return setupAttempt{}, errFlight
 	}
 	s, err := r.reserve()
 	if err != nil {
-		return v3Attempt{}, err
+		return setupAttempt{}, err
 	}
 	s.id, s.channel = id, channel
 	s.cookies, s.signer = cookies, signer
-	s.in = v3Assembly{source: r.route.remote, id: id, kind: v3Client}
-	s.expect = v3Client
-	return v3Attempt{state: s}, nil
+	s.in = assembly{source: r.route.remote, id: id, kind: kindClient}
+	s.expect = kindClient
+	return setupAttempt{state: s}, nil
 }
 
-func (s *v3Setup) discard() {
+func (s *channelSetup) discard() {
 	s.pending.discard()
 	s.pending, s.clientKey, s.client = nil, nil, nil
 	s.cookies, s.signer = nil, peercred.BrokerSigner{}
-	s.in, s.approval = v3Assembly{}, v3Approval{}
+	s.in, s.approval = assembly{}, setupApproval{}
 	s.peer = attest.PublicIdentity{}
 	s.flight = nil
 	s.expect = 0
 }
 
-func (a v3Attempt) close() {
+func (a setupAttempt) close() {
 	if s := a.state; s != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -191,35 +191,35 @@ func (a v3Attempt) close() {
 	}
 }
 
-func (s *v3Setup) check() error {
+func (s *channelSetup) check() error {
 	if s.expect == 0 {
-		return errV3Closed
+		return errClosed
 	}
 	now := s.clock.Now()
 	if now.Before(s.last) || now.Sub(s.start) >= s.budget ||
 		!s.timeZero.IsZero() && !s.limits.live(s.timeZero, s.timeZero, now) {
 		s.discard()
-		return errV3Expired
+		return errExpired
 	}
 	s.last = now
 	return nil
 }
 
-func (s *v3Setup) setFlight(next byte, wire [][]byte) {
+func (s *channelSetup) setFlight(next byte, wire [][]byte) {
 	s.expect, s.flight, s.sends = next, wire, 0
 }
 
 // Handoff is transmission for the test driver. Each retry returns
 // detached copies of the original whole flight within the same budget.
-func (s *v3Setup) send() ([][]byte, error) {
+func (s *channelSetup) send() ([][]byte, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
 	if len(s.flight) == 0 {
-		return nil, errV3Flight
+		return nil, errFlight
 	}
-	if s.sends >= v3MaxSends {
-		return nil, errV3Retries
+	if s.sends >= maxSends {
+		return nil, errRetries
 	}
 	raw := make([][]byte, len(s.flight))
 	for i, f := range s.flight {
@@ -230,29 +230,29 @@ func (s *v3Setup) send() ([][]byte, error) {
 	}
 	// A resumed client keeps the permit's original Confirm time.
 	if s.sends == 0 && s.timeZero.IsZero() &&
-		(s.expect == v3Ready || s.expect == v3Complete) {
+		(s.expect == kindReady || s.expect == complete) {
 		s.timeZero = s.last
 	}
 	s.sends++
 	return raw, nil
 }
 
-func (a v3Attempt) retry() ([][]byte, error) {
+func (a setupAttempt) retry() ([][]byte, error) {
 	s := a.state
 	if s == nil {
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.approval.pause && s.expect == v3Ready {
+	if s.approval.pause && s.expect == kindReady {
 		// Only the bound timer driver can authorize a Confirm retry.
-		return nil, errV3Flight
+		return nil, errFlight
 	}
 	return s.send()
 }
 
-type v3Result struct {
-	v3Redacted
+type setupResult struct {
+	redacted
 	candidate attest.PublicIdentity
 	wire      [][]byte
 }
@@ -260,84 +260,84 @@ type v3Result struct {
 // feed never dispatches a credential, operation or service identifier.
 // The only transitions out of setup are discovery without keys and a
 // provisional state awaiting a separate atomic trust and admission gate.
-func (a v3Attempt) feed(
-	route v3Route, raw []byte,
-) (v3Result, error) {
+func (a setupAttempt) feed(
+	route wireRoute, raw []byte,
+) (setupResult, error) {
 	s := a.state
 	if s == nil {
-		return v3Result{}, errV3Closed
+		return setupResult{}, errClosed
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
-		return v3Result{}, err
+		return setupResult{}, err
 	}
 	if route != s.route {
-		return v3Result{}, errV3Source
+		return setupResult{}, errSource
 	}
-	if s.expect == v3Paused {
-		return v3Result{}, errV3Flight
+	if s.expect == paused {
+		return setupResult{}, errFlight
 	}
-	p, err := parseV3(raw)
+	p, err := parse(raw)
 	if err != nil {
-		return v3Result{}, err
+		return setupResult{}, err
 	}
 	if p.id != s.id {
-		return v3Result{}, errV3Flight
+		return setupResult{}, errFlight
 	}
-	if s.expect == v3Complete {
-		if p.kind == v3Confirm && len(s.flight) != 0 &&
+	if s.expect == complete {
+		if p.kind == kindConfirm && len(s.flight) != 0 &&
 			hmac.Equal(p.raw, s.pending.f[:]) {
 			wire, err := s.send()
-			return v3Result{wire: wire}, err
+			return setupResult{wire: wire}, err
 		}
-		return v3Result{}, errV3Flight
+		return setupResult{}, errFlight
 	}
 	if p.kind != s.expect {
-		return v3Result{}, errV3Flight
+		return setupResult{}, errFlight
 	}
-	if p.kind == v3Client || p.kind == v3Server {
+	if p.kind == kindClient || p.kind == kindServer {
 		done, err := s.in.add(route.remote, p, s.cookies)
 		if !done {
 			if s.in.kind == 0 {
 				s.discard()
 			}
-			return v3Result{}, err
+			return setupResult{}, err
 		}
 		if err := s.check(); err != nil {
-			return v3Result{}, err
+			return setupResult{}, err
 		}
 	}
 	err = s.advance(p)
 	if err != nil {
-		var out v3Result
-		if errors.Is(err, errV3Candidate) {
+		var out setupResult
+		if errors.Is(err, errCandidate) {
 			if timing := s.check(); timing != nil {
-				return v3Result{}, timing
+				return setupResult{}, timing
 			}
 			out.candidate = s.peer
 		}
 		s.discard()
 		return out, err
 	}
-	if s.expect == v3Paused || s.expect == v3Complete && len(s.flight) == 0 {
-		return v3Result{}, s.check()
+	if s.expect == paused || s.expect == complete && len(s.flight) == 0 {
+		return setupResult{}, s.check()
 	}
 	wire, err := s.send()
-	return v3Result{wire: wire}, err
+	return setupResult{wire: wire}, err
 }
 
-func (s *v3Setup) advance(p v3Packet) error {
+func (s *channelSetup) advance(p wirePacket) error {
 	switch p.kind {
-	case v3Cookie:
+	case kindCookie:
 		h := &s.in.challenge
-		h.b = [v3CookieLen]byte(p.raw)
-		wire, err := h.fragments(v3Client, s.client)
+		h.b = [cookieLen]byte(p.raw)
+		wire, err := h.fragments(kindClient, s.client)
 		if err != nil {
 			return err
 		}
-		s.setFlight(v3Server, wire)
-	case v3Client:
+		s.setFlight(kindServer, wire)
+	case kindClient:
 		h := s.in.challenge
 		server, pending, err := s.in.answer(s.signer)
 		s.cookies, s.signer = nil, peercred.BrokerSigner{}
@@ -345,12 +345,12 @@ func (s *v3Setup) advance(p v3Packet) error {
 			return err
 		}
 		s.pending = pending
-		wire, err := h.fragments(v3Server, server)
+		wire, err := h.fragments(kindServer, server)
 		if err != nil {
 			return err
 		}
-		s.setFlight(v3Confirm, wire)
-	case v3Server:
+		s.setFlight(kindConfirm, wire)
+	case kindServer:
 		id, pending, err := s.in.verify(s.client, s.clientKey)
 		s.client, s.clientKey = nil, nil
 		if err != nil {
@@ -358,28 +358,28 @@ func (s *v3Setup) advance(p v3Packet) error {
 		}
 		s.pending, s.peer = pending, id
 		if s.approval.pause {
-			s.setFlight(v3Paused, nil)
+			s.setFlight(paused, nil)
 			return nil
 		}
 		if err := s.approval.check(s.route, id); err != nil {
 			return err
 		}
-		s.setFlight(v3Ready, [][]byte{pending.f[:]})
-	case v3Confirm:
+		s.setFlight(kindReady, [][]byte{pending.f[:]})
+	case kindConfirm:
 		wire, err := s.pending.seal(p.raw, s.channel, s.limits)
 		if err != nil {
 			return err
 		}
-		s.setFlight(v3Complete, [][]byte{wire})
-	case v3Ready:
+		s.setFlight(complete, [][]byte{wire})
+	case kindReady:
 		channel, limits, err := s.pending.open(p, s.limits)
 		if err != nil {
 			return err
 		}
 		s.channel, s.limits = channel, limits
-		s.setFlight(v3Complete, nil)
+		s.setFlight(complete, nil)
 	default:
-		return errV3Flight
+		return errFlight
 	}
 	return nil
 }

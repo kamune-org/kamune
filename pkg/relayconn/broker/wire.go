@@ -10,88 +10,88 @@ import (
 )
 
 // RFC011 §6. A socket reader must test the length of the complete
-// datagram. Reading into a buffer of v3MaxPacket bytes could truncate
+// datagram. Reading into a buffer of maxPacket bytes could truncate
 // oversized packets into otherwise valid inputs.
 const (
-	v3Probe byte = iota + 1
-	v3Cookie
-	v3Client
-	v3Server
-	v3Confirm
-	v3Ready
-	v3Record
+	kindProbe byte = iota + 1
+	kindCookie
+	kindClient
+	kindServer
+	kindConfirm
+	kindReady
+	kindRecord
 )
 
 const (
-	v3Version      = 3
-	v3Role         = 2
-	v3MaxPacket    = 1232
-	v3Header       = 22
-	v3ProbeLen     = 87
-	v3CookieLen    = 60
-	v3ConfirmLen   = 86
-	v3ReadyLen     = 86
-	v3RecordHeader = 30
-	v3RecordCost   = 46
+	wireVersion    = 3
+	brokerRole     = 2
+	maxPacket      = 1232
+	headerSize     = 22
+	probeLen       = 87
+	cookieLen      = 60
+	confirmLen     = 86
+	readyLen       = 86
+	recordHeader   = 30
+	recordOverhead = 46
 
-	v3Split      = 1024
-	v3COffset    = 128
-	v3SOffset    = 26
-	v3CLen       = 1265
-	v3SLen       = 6592
-	v3KeyAt      = 49
-	v3IdentityAt = 1169
-	v3ProofAt    = 3155
-	v3FinishedAt = 6528
+	split        = 1024
+	clientOffset = 128
+	serverOffset = 26
+	clientLen    = 1265
+	serverLen    = 6592
+	keyAt        = 49
+	identityAt   = 1169
+	proofAt      = 3155
+	finishedAt   = 6528
 )
 
 var (
-	errV3Wire       = errors.New("invalid broker packet")
-	errV3Version    = errors.New("unsupported broker version")
-	errV3Key        = errors.New("broker key generation failed")
-	errV3Source     = errors.New("invalid broker source")
-	errV3Flight     = errors.New("unexpected broker flight")
-	errV3Conflict   = errors.New("conflicting broker fragments")
-	errV3Commitment = errors.New("broker hello commitment mismatch")
-	errV3Cookie     = errors.New("invalid broker cookie")
-	errV3Clock      = errors.New("invalid broker clock")
-	errV3Expired    = errors.New("broker setup expired")
-	errV3Closed     = errors.New("broker setup closed")
+	errWire       = errors.New("invalid broker packet")
+	errVersion    = errors.New("unsupported broker version")
+	errKey        = errors.New("broker key generation failed")
+	errSource     = errors.New("invalid broker source")
+	errFlight     = errors.New("unexpected broker flight")
+	errConflict   = errors.New("conflicting broker fragments")
+	errCommitment = errors.New("broker hello commitment mismatch")
+	errCookie     = errors.New("invalid broker cookie")
+	errClock      = errors.New("invalid broker clock")
+	errExpired    = errors.New("broker setup expired")
+	errClosed     = errors.New("broker setup closed")
 )
 
-type v3Redacted struct{}
+type redacted struct{}
 
-func (v3Redacted) Format(s fmt.State, _ rune) {
+func (redacted) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("[redacted]"))
 }
 
-func (v3Redacted) MarshalText() ([]byte, error) {
+func (redacted) MarshalText() ([]byte, error) {
 	return []byte("[redacted]"), nil
 }
 
-func (v3Redacted) LogValue() slog.Value {
+func (redacted) LogValue() slog.Value {
 	return slog.StringValue("[redacted]")
 }
 
-type v3ID [16]byte
+type wireID [16]byte
 
-func randomIDV3() (v3ID, error) {
-	var id v3ID
-	if _, err := rand.Read(id[:]); err != nil || id == (v3ID{}) {
-		return v3ID{}, errV3Key
+func randomID() (wireID, error) {
+	var id wireID
+	if _, err := rand.Read(id[:]); err != nil || id == (wireID{}) {
+		return wireID{}, errKey
 	}
 	return id, nil
 }
 
-func putHeaderV3(raw []byte, kind byte, id v3ID) {
+func putHeader(raw []byte, kind byte, id wireID) {
 	copy(raw, "KBRK")
-	raw[4], raw[5] = v3Version, kind
-	copy(raw[6:v3Header], id[:])
+	raw[4], raw[5] = wireVersion, kind
+	copy(raw[6:headerSize], id[:])
 }
 
-func addressV3(a netip.AddrPort) ([6]byte, error) {
+func address(a netip.AddrPort) ([6]byte, error) {
 	if !a.Addr().Is4() || a.Port() == 0 {
-		return [6]byte{}, errV3Source
+		return [6]byte{}, errSource
 	}
 	ip := a.Addr().As4()
 	var raw [6]byte
@@ -100,103 +100,103 @@ func addressV3(a netip.AddrPort) ([6]byte, error) {
 	return raw, nil
 }
 
-func readAddressV3(raw []byte) netip.AddrPort {
+func readAddress(raw []byte) netip.AddrPort {
 	return netip.AddrPortFrom(netip.AddrFrom4([4]byte(raw)),
 		binary.BigEndian.Uint16(raw[4:6]))
 }
 
 // raw is borrowed only for the duration of dispatch.
-type v3Packet struct {
-	v3Redacted
+type wirePacket struct {
+	redacted
 	raw  []byte
-	id   v3ID
+	id   wireID
 	kind byte
 }
 
-func parseV3(raw []byte) (v3Packet, error) {
-	if len(raw) < v3Header || len(raw) > v3MaxPacket ||
+func parse(raw []byte) (wirePacket, error) {
+	if len(raw) < headerSize || len(raw) > maxPacket ||
 		string(raw[:4]) != "KBRK" {
-		return v3Packet{}, errV3Wire
+		return wirePacket{}, errWire
 	}
-	if raw[4] != v3Version {
-		return v3Packet{}, errV3Version
+	if raw[4] != wireVersion {
+		return wirePacket{}, errVersion
 	}
-	p := v3Packet{raw: raw, id: v3ID(raw[6:v3Header]), kind: raw[5]}
-	if p.id == (v3ID{}) {
-		return v3Packet{}, errV3Wire
+	p := wirePacket{raw: raw, id: wireID(raw[6:headerSize]), kind: raw[5]}
+	if p.id == (wireID{}) {
+		return wirePacket{}, errWire
 	}
 	var valid bool
 	switch p.kind {
-	case v3Probe:
-		valid = len(raw) == v3ProbeLen && raw[v3Header] == v3Role
-	case v3Cookie:
-		valid = len(raw) == v3CookieLen &&
-			readAddressV3(raw[v3Header:]).Port() != 0
-	case v3Client:
-		valid = validPieceV3(raw, v3COffset, v3CLen) &&
-			readAddressV3(raw[v3Header:]).Port() != 0
-	case v3Server:
-		valid = validPieceV3(raw, v3SOffset, v3SLen)
-	case v3Confirm:
-		valid = len(raw) == v3ConfirmLen
-	case v3Ready:
-		valid = len(raw) == v3ReadyLen && v3ID(raw[v3Header:]) != (v3ID{})
-	case v3Record:
-		valid = len(raw) > v3RecordCost &&
-			binary.BigEndian.Uint64(raw[v3Header:]) != 0
+	case kindProbe:
+		valid = len(raw) == probeLen && raw[headerSize] == brokerRole
+	case kindCookie:
+		valid = len(raw) == cookieLen &&
+			readAddress(raw[headerSize:]).Port() != 0
+	case kindClient:
+		valid = validPiece(raw, clientOffset, clientLen) &&
+			readAddress(raw[headerSize:]).Port() != 0
+	case kindServer:
+		valid = validPiece(raw, serverOffset, serverLen)
+	case kindConfirm:
+		valid = len(raw) == confirmLen
+	case kindReady:
+		valid = len(raw) == readyLen && wireID(raw[headerSize:]) != (wireID{})
+	case kindRecord:
+		valid = len(raw) > recordOverhead &&
+			binary.BigEndian.Uint64(raw[headerSize:]) != 0
 	}
 	if !valid {
-		return v3Packet{}, errV3Wire
+		return wirePacket{}, errWire
 	}
 	return p, nil
 }
 
-func validPieceV3(raw []byte, offset, total int) bool {
+func validPiece(raw []byte, offset, total int) bool {
 	if len(raw) < offset {
 		return false
 	}
 	h := raw[offset-4 : offset]
-	n := (total + v3Split - 1) / v3Split
+	n := (total + split - 1) / split
 	i := int(h[0])
 	return i < n && int(h[1]) == n &&
 		int(binary.BigEndian.Uint16(h[2:])) == total &&
-		len(raw) == offset+min(v3Split, total-i*v3Split)
+		len(raw) == offset+min(split, total-i*split)
 }
 
 // Exactly one Probe and challenge bind every fragment and checkpoint.
-type v3Challenge struct {
-	v3Redacted
-	p [v3ProbeLen]byte
-	b [v3CookieLen]byte
+type setupChallenge struct {
+	redacted
+	p [probeLen]byte
+	b [cookieLen]byte
 }
 
-func (c *v3Challenge) id() v3ID {
-	return v3ID(c.p[6:v3Header])
+func (c *setupChallenge) id() wireID {
+	return wireID(c.p[6:headerSize])
 }
 
-func (c *v3Challenge) fragments(kind byte, hello []byte) ([][]byte, error) {
-	offset, total := v3SOffset, v3SLen
+func (c *setupChallenge) fragments(kind byte, hello []byte) ([][]byte, error) {
+	offset, total := serverOffset, serverLen
 	switch kind {
-	case v3Client:
-		offset, total = v3COffset, v3CLen
-	case v3Server:
+	case kindClient:
+		offset, total = clientOffset, clientLen
+	case kindServer:
 	default:
-		return nil, errV3Flight
+		return nil, errFlight
 	}
 	id := c.id()
-	if len(hello) != total || hello[0] != v3Role ||
-		v3ID(hello[1:17]) != id || id == (v3ID{}) ||
-		v3ID(c.b[6:v3Header]) != id {
-		return nil, errV3Wire
+	if len(hello) != total || hello[0] != brokerRole ||
+		wireID(hello[1:17]) != id || id == (wireID{}) ||
+		wireID(c.b[6:headerSize]) != id {
+		return nil, errWire
 	}
-	out := make([][]byte, (total+v3Split-1)/v3Split)
+	out := make([][]byte, (total+split-1)/split)
 	for i := range out {
-		body := hello[i*v3Split : min((i+1)*v3Split, total)]
+		body := hello[i*split : min((i+1)*split, total)]
 		raw := make([]byte, offset+len(body))
-		putHeaderV3(raw, kind, id)
-		if kind == v3Client {
-			copy(raw[v3Header:v3CookieLen], c.b[v3Header:])
-			copy(raw[v3CookieLen:offset-4], c.p[v3Header+1:])
+		putHeader(raw, kind, id)
+		if kind == kindClient {
+			copy(raw[headerSize:cookieLen], c.b[headerSize:])
+			copy(raw[cookieLen:offset-4], c.p[headerSize+1:])
 		}
 		raw[offset-4], raw[offset-3] = byte(i), byte(len(out))
 		binary.BigEndian.PutUint16(raw[offset-2:], uint16(total))

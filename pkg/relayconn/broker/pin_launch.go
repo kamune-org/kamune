@@ -19,18 +19,21 @@ import (
 // Consume under the same lock as cancellation, including the original
 // result slot in the count through dispatch. An admitted failure spends
 // a dedicated dial endpoint. A foreign handle cannot spend it.
-type pinLaunchV3 struct {
-	v3Redacted
-	p          *pinnedV3
-	pair       *pinRoutePathV3
-	h          *v3Handle
+type pinLaunch struct {
+	redacted
+	p          *pinned
+	pair       *pinRoutePath
+	h          *registrationHandle
 	ctx        context.Context
-	v          v3LocalMatch
+	v          localMatch
 	started    atomic.Bool
 	dispatched chan struct{} // standing listener only
 }
 
-func (p *pinnedV3) launchFor(ctx context.Context, h *v3Handle, side byte, order invitation.Attempt) (*pinLaunchV3, error) {
+func (p *pinned) launchFor(
+	ctx context.Context, h *registrationHandle, side byte,
+	order invitation.Attempt,
+) (*pinLaunch, error) {
 	o := p.owner
 	discard := false
 	o.c.mu.Lock()
@@ -42,22 +45,22 @@ func (p *pinnedV3) launchFor(ctx context.Context, h *v3Handle, side byte, order 
 	}()
 	if p.run == nil || p.run.p != p || o.role != side || !o.tracks(h) ||
 		!h.report.published || h.pair != nil || h.peerOrder != order || o.draining {
-		return nil, errV3Association
+		return nil, errAssociation
 	}
 	if v, ok := o.results.waiting[h]; !ok || v.pair != nil {
-		return nil, errV3Association
+		return nil, errAssociation
 	}
 	v, err := o.takeLocked(ctx, h)
 	if err != nil {
-		discard = side == v3Dial
+		discard = side == roleDial
 		return nil, err
 	}
 	o.results.launches++
 	p.jobs.Add(1)
-	return &pinLaunchV3{p: p, h: h, ctx: ctx, v: v}, nil
+	return &pinLaunch{p: p, h: h, ctx: ctx, v: v}, nil
 }
 
-func (a *pinLaunchV3) done() {
+func (a *pinLaunch) done() {
 	o := a.p.owner
 	o.c.mu.Lock()
 	o.results.launches--
@@ -71,21 +74,22 @@ func (a *pinLaunchV3) done() {
 	}
 }
 
-func (a *pinLaunchV3) invitation() (peer.V3BrokerMatch, error) {
+func (a *pinLaunch) invitation() (peer.V3BrokerMatch, error) {
 	v := a.v
 	m := v.response
 	i := v.delivery.inviter
-	if a.h.pair != nil || v.pair != nil || v.use != v3Once || m.instance == (v3Instance{}) || m.expiry == 0 {
-		return peer.V3BrokerMatch{}, errV3Association
+	if a.h.pair != nil || v.pair != nil || v.use != useOnce ||
+		m.instance == (instanceID{}) || m.expiry == 0 {
+		return peer.V3BrokerMatch{}, errAssociation
 	}
 	var role peer.V3BrokerRole
 	switch {
-	case m.role == v3Listen && i == (v3Inviter{}):
+	case m.role == roleListen && i == (inviter{}):
 		role = peer.V3BrokerListen
-	case m.role == v3Dial && i.consistent():
+	case m.role == roleDial && i.consistent():
 		role = peer.V3BrokerDial
 	default:
-		return peer.V3BrokerMatch{}, errV3Association
+		return peer.V3BrokerMatch{}, errAssociation
 	}
 	return peer.V3BrokerMatch{
 		Attempt: a.h.peerOrder, Create: m.create, Channel: v.channel, Reference: m.ref.value,
@@ -97,20 +101,20 @@ func (a *pinLaunchV3) invitation() (peer.V3BrokerMatch, error) {
 // An independent decision after every writer wait and immediately
 // before handoff. The invitation cutoff applied to acceptance only.
 // Snapshot a conservative channel cutoff for pending admission.
-func (a *pinLaunchV3) check() (time.Time, error) {
+func (a *pinLaunch) check() (time.Time, error) {
 	return a.checkLaunch(true)
 }
 
 // After RFC008 reports pure exhaustion, check every other live bound.
 // This observation never authorizes a packet or extends path setup.
-func (a *pinLaunchV3) checkLaunch(punch bool) (time.Time, error) {
+func (a *pinLaunch) checkLaunch(punch bool) (time.Time, error) {
 	p := a.p
 	d, o := p.driver, p.owner
 	d.mu.Lock()
 	active := d.active == p && !d.stopped
 	d.mu.Unlock()
 	if !active {
-		return time.Time{}, errV3Closed
+		return time.Time{}, errClosed
 	}
 	c := o.c
 	c.mu.Lock()
@@ -120,7 +124,7 @@ func (a *pinLaunchV3) checkLaunch(punch bool) (time.Time, error) {
 	}
 	if p.channel.Role != d.role || !o.matches(a.h, a.v) ||
 		o.route != d.endpoint.route || !o.tracks(a.h) || a.h.report.canceled {
-		return time.Time{}, errV3Association
+		return time.Time{}, errAssociation
 	}
 	if err := a.ctx.Err(); err != nil {
 		return time.Time{}, err
@@ -144,7 +148,7 @@ func (a *pinLaunchV3) checkLaunch(punch bool) (time.Time, error) {
 	}
 	if a.pair != nil {
 		if o.draining || a.h.pair == nil || a.v.pair != a.h.pair {
-			return time.Time{}, errV3Association
+			return time.Time{}, errAssociation
 		}
 		if err := a.pair.check(now); err != nil {
 			return time.Time{}, err
@@ -152,12 +156,12 @@ func (a *pinLaunchV3) checkLaunch(punch bool) (time.Time, error) {
 		limit(a.pair.watch.Deadline())
 	}
 	if a.v.delivery.accepted.IsZero() || now.Before(a.v.delivery.accepted) || !now.Before(end) {
-		return time.Time{}, errV3Expired
+		return time.Time{}, errExpired
 	}
 	return end, nil
 }
 
-func (l *pinPathsV3) owns(p *pinnedV3) bool {
+func (l *pinPaths) owns(p *pinned) bool {
 	if l == nil || p == nil || p.driver != l.driver || p.driver.role != engine.V3Listen || l.life.Err() != nil {
 		return false
 	}
@@ -166,11 +170,13 @@ func (l *pinPathsV3) owns(p *pinnedV3) bool {
 	return l.driver.paths == l && l.driver.active == p && !l.driver.stopped
 }
 
-func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3BrokerMatch, start time.Time) (udppath.BrokerSlot, error) {
+func (l *pinPaths) kick(
+	ctx context.Context, a *pinLaunch, m peer.V3BrokerMatch, start time.Time,
+) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	p := a.p
 	if a.pair != nil || a.h.pair != nil || !l.owns(p) || m.Attempt != a.h.peerOrder {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	return l.kickWith(ctx, a, start, func(end time.Time, canceled <-chan struct{}) (udppath.BrokerSlot, error) {
 		life := udppath.BrokerLifetime{
@@ -180,12 +186,13 @@ func (l *pinPathsV3) kick(ctx context.Context, a *pinLaunchV3, m peer.V3BrokerMa
 	})
 }
 
-func (l *pinPathsV3) kickWith(
-	ctx context.Context, a *pinLaunchV3, start time.Time, install peer.V3BrokerInstall,
+func (l *pinPaths) kickWith(
+	ctx context.Context, a *pinLaunch, start time.Time,
+	install peer.V3BrokerInstall,
 ) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	if !l.owns(a.p) || !a.started.CompareAndSwap(false, true) {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	end, err := a.check()
 	if err != nil {
@@ -243,19 +250,19 @@ func (l *pinPathsV3) kickWith(
 // Only the dedicated dial queue needs a launch check after waiting for
 // the shared writer. Detach the check before the legitimate data path
 // starts. Nothing in the established socket keeps an owner alive.
-type pinDialSocketV3 struct {
-	v3PacketConn
-	pending atomic.Pointer[pinLaunchV3]
+type pinDialSocket struct {
+	packetConn
+	pending atomic.Pointer[pinLaunch]
 }
 
-func (s *pinDialSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
+func (s *pinDialSocket) WriteTo(raw []byte, to net.Addr) (int, error) {
 	a := s.pending.Load()
 	if a == nil {
-		return s.v3PacketConn.WriteTo(raw, to)
+		return s.packetConn.WriteTo(raw, to)
 	}
-	dst, ok := udpAddressV3(to)
+	dst, ok := udpAddress(to)
 	if !ok || dst != a.v.response.peer {
-		return 0, errV3Destination
+		return 0, errDestination
 	}
 	e := s.endpoint
 	if err := e.acquire(a.ctx, true, time.Time{}); err != nil {
@@ -268,17 +275,20 @@ func (s *pinDialSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
 	return e.write(raw, to)
 }
 
-type pinHandoffV3 struct {
-	v3Redacted
-	socket *pinDialSocketV3
+type pinHandoff struct {
+	redacted
+	socket *pinDialSocket
 	path   *udppath.Path
 	dial   peer.V3BrokerDialer
 }
 
-func (a *pinLaunchV3) dialTo(ctx context.Context, m peer.V3BrokerMatch) (pinHandoffV3, error) {
-	var zero pinHandoffV3
-	if a.pair != nil || a.h.pair != nil || a.v.response.role != v3Dial || m.Attempt != a.h.peerOrder {
-		return zero, errV3Association
+func (a *pinLaunch) dialTo(
+	ctx context.Context, m peer.V3BrokerMatch,
+) (pinHandoff, error) {
+	var zero pinHandoff
+	if a.pair != nil || a.h.pair != nil || a.v.response.role != roleDial ||
+		m.Attempt != a.h.peerOrder {
+		return zero, errAssociation
 	}
 	dial, err := m.Dialer(a.v.response.peer)
 	if err != nil {
@@ -287,10 +297,12 @@ func (a *pinLaunchV3) dialTo(ctx context.Context, m peer.V3BrokerMatch) (pinHand
 	return a.dialWith(ctx, dial)
 }
 
-func (a *pinLaunchV3) dialWith(ctx context.Context, dial peer.V3BrokerDialer) (pinHandoffV3, error) {
-	var zero pinHandoffV3
+func (a *pinLaunch) dialWith(
+	ctx context.Context, dial peer.V3BrokerDialer,
+) (pinHandoff, error) {
+	var zero pinHandoff
 	if !a.started.CompareAndSwap(false, true) {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	e := a.p.driver.endpoint
 	target := a.v.response.peer
@@ -299,7 +311,7 @@ func (a *pinLaunchV3) dialWith(ctx context.Context, dial peer.V3BrokerDialer) (p
 	}
 	wait, _, release := a.dispatchWait(ctx)
 	defer release()
-	pc := &pinDialSocketV3{v3PacketConn: v3PacketConn{e}}
+	pc := &pinDialSocket{packetConn: packetConn{e}}
 	pc.pending.Store(a)
 	d := a.v.delivery
 	path, err := udppath.DialBroker(wait, pc, target, d.accepted, d.discovery)
@@ -312,17 +324,17 @@ func (a *pinLaunchV3) dialWith(ctx context.Context, dial peer.V3BrokerDialer) (p
 	if err != nil {
 		return zero, err
 	}
-	return pinHandoffV3{socket: pc, path: path, dial: dial}, nil
+	return pinHandoff{socket: pc, path: path, dial: dial}, nil
 }
 
-func (h pinHandoffV3) open() (peer.V3BrokerStream, error) {
+func (h pinHandoff) open() (peer.V3BrokerStream, error) {
 	var zero peer.V3BrokerStream
 	if h.socket == nil || h.path == nil {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	a := h.socket.pending.Swap(nil)
 	if a == nil {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	if _, err := a.check(); err != nil {
 		// No published path or other consumer. Interrupt any pending

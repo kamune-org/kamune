@@ -21,24 +21,24 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type restoreCountV3 struct {
+type restoreCount struct {
 	probe, register, other atomic.Int32
 }
 
-func watchRestoreV3(f pairFixtureV3, l *newSideV3, block bool) *restoreCountV3 {
-	n := &restoreCountV3{}
+func watchRestore(f pairFixture, l *newSide, block bool) *restoreCount {
+	n := &restoreCount{}
 	f.l.n.SetFilter(func(from, to netip.AddrPort, b []byte) int {
-		if from == l.channel.Local && to == serverAddrV3 {
+		if from == l.channel.Local && to == serverAddr {
 			switch {
-			case len(b) > 5 && b[5] == v3Probe:
+			case len(b) > 5 && b[5] == kindProbe:
 				n.probe.Add(1)
-			case len(b) == 105 && b[5] == v3Record:
+			case len(b) == 105 && b[5] == kindRecord:
 				n.register.Add(1)
 			default:
 				n.other.Add(1)
 			}
 		}
-		if block && to == l.channel.Local && from == serverAddrV3 {
+		if block && to == l.channel.Local && from == serverAddr {
 			return 0
 		}
 		return 1
@@ -46,21 +46,21 @@ func watchRestoreV3(f pairFixtureV3, l *newSideV3, block bool) *restoreCountV3 {
 	return n
 }
 
-func TestV3PinnedRestorePolicy(t *testing.T) {
+func TestPinnedRestorePolicy(t *testing.T) {
 	for _, what := range []string{"disable", "stop", "caller", "batch", "owner", "deadline", "pair", "service", "policy", "socket", "setup", "failed setup", "dial", "already retired", "foreign", "empty", "many", "full", "wrong proof"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, ls, d := registrationClockV3(t, nil)
-				l := newContactV3(ls, f.listen, f.dial)
-				ctx := registrationCtxV3(t)
+				f, ls, d := registrationClock(t, nil)
+				l := newContact(ls, f.listen, f.dial)
+				ctx := registrationCtx(t)
 				caller, stop := context.WithTimeout(ctx, time.Second)
 				defer stop()
-				s := standingStartV3(t, caller, l, l.check.verify)
+				s := standingStart(t, caller, l, l.check.verify)
 				synctest.Wait()
 				if what == "dial" {
 					_, err := d.signalLoss()
-					a.ErrorIs(err, errV3Association)
+					a.ErrorIs(err, errAssociation)
 					d.noRouteTraffic(t)
 					a.Equal(1, f.l.service.counts().waiting)
 					return
@@ -74,8 +74,8 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 				loss, err := l.signalLoss()
 				a.NoError(err)
 				<-l.done
-				a.ErrorIs(endStandingV3(t, s), errV3Uncertain)
-				selected := []*pinStandingV3{s}
+				a.ErrorIs(endStanding(t, s), errUncertain)
+				selected := []*pinStanding{s}
 				batch, cancel := context.WithCancel(ctx)
 				defer cancel()
 				var want error
@@ -108,41 +108,41 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 					want = engine.ErrV3ServiceTrust
 				case "policy":
 					l.driver.policy.private = !l.driver.policy.private
-					want = errV3Trust
+					want = errTrust
 				case "socket":
 					a.NoError(l.driver.paths.close(ctx))
-					want = errV3Closed
+					want = errClosed
 				case "setup", "failed setup":
-					goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
+					goal := pinTarget(t, serverAddr, engine.V3Listen)
 					goal.Automatic = true
-					pending := pinBeginV3(t, l.local.store.Brokers, goal, attest.PublicIdentity{})
+					pending := pinBegin(t, l.local.store.Brokers, goal, attest.PublicIdentity{})
 					if what == "setup" {
-						pinOpenV3(t, l.driver, pending).close()
+						pinOpen(t, l.driver, pending).close()
 					} else {
 						pending.Cancel()
 						_, _, err = l.driver.connect(ctx, pending)
 						a.Error(err)
 					}
-					want = errV3Closed
+					want = errClosed
 				case "foreign":
-					selected = []*pinStandingV3{{control: &pinStandingControlV3{}}}
-					want = errV3Association
+					selected = []*pinStanding{{control: &pinStandingControl{}}}
+					want = errAssociation
 				case "empty":
 					selected = nil
-					want = errV3Association
+					want = errAssociation
 				case "many":
-					selected = make([]*pinStandingV3, v3HandleLimit+1)
-					want = errV3Association
+					selected = make([]*pinStanding, handleLimit+1)
+					want = errAssociation
 				case "full":
-					for range v3HandleLimit {
+					for range handleLimit {
 						s.total <- struct{}{}
 					}
-					want = errV3Limit
+					want = errLimit
 				case "wrong proof":
 					f.l.service.shutdown()
-					f.l.service = serveAsV3(t, socketV3(t, f.l.n, serverAddrV3), otherDeploymentV3(t).Broker())
+					f.l.service = serveAs(t, testSocket(t, f.l.n, serverAddr), otherDeployment(t).Broker())
 				}
-				count := watchRestoreV3(f, l, false)
+				count := watchRestore(f, l, false)
 				p, results, err := loss.restore(batch, selected...)
 				a.Error(err)
 				if want != nil {
@@ -155,11 +155,11 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 					a.Error(r.err)
 				}
 				_, _, err = loss.restore(ctx, s)
-				a.ErrorIs(err, errV3Association)
+				a.ErrorIs(err, errAssociation)
 				synctest.Wait()
 				a.Zero(count.register.Load())
 				if what == "full" {
-					for range v3HandleLimit {
+					for range handleLimit {
 						<-s.total
 					}
 				}
@@ -174,8 +174,8 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 				a.False(l.driver.busy)
 				a.Zero(l.check.calls.Load())
 				a.Empty(s.total)
-				a.ErrorIs(<-s.published.settled, errV3Uncertain)
-				for _, value := range []any{loss, loss.request, s.origin, s.control, pinRestoredV3{listener: s}} {
+				a.ErrorIs(<-s.published.settled, errUncertain)
+				for _, value := range []any{loss, loss.request, s.origin, s.control, pinRestored{listener: s}} {
 					a.Equal("[redacted]", fmt.Sprintf("%#v", value))
 					a.Equal("[redacted]", slog.AnyValue(value).Resolve().String())
 					raw, encErr := json.Marshal(value)
@@ -187,19 +187,19 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRestoreDuringSetup(t *testing.T) {
+func TestPinnedRestoreDuringSetup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, ls, _ := registrationClockV3(t, nil)
-		l := newContactV3(ls, f.listen, f.dial)
-		ctx := registrationCtxV3(t)
-		s := standingStartV3(t, ctx, l, l.check.verify)
+		f, ls, _ := registrationClock(t, nil)
+		l := newContact(ls, f.listen, f.dial)
+		ctx := registrationCtx(t)
+		s := standingStart(t, ctx, l, l.check.verify)
 		synctest.Wait()
 		loss, err := l.signalLoss()
 		a.NoError(err)
 		<-l.done
 		f.resetBroker(t)
-		count := watchRestoreV3(f, l, true)
+		count := watchRestore(f, l, true)
 		done := make(chan error, 1)
 		go func() {
 			_, _, err := loss.restore(ctx, s)
@@ -212,8 +212,8 @@ func TestV3PinnedRestoreDuringSetup(t *testing.T) {
 		d.mu.Lock()
 		d.policy.private = !d.policy.private
 		d.mu.Unlock()
-		now := watchRestoreV3(f, l, false)
-		a.ErrorIs(<-done, errV3Trust)
+		now := watchRestore(f, l, false)
+		a.ErrorIs(<-done, errTrust)
 		synctest.Wait()
 		a.Positive(now.probe.Load())
 		a.Zero(now.register.Load())

@@ -9,27 +9,27 @@ import (
 
 // One indexed node per recipient, removed immediately on ACK or loss
 // of ownership. The result and its original deadline live on the slot.
-type v3RetryHeap []*v3Slot
+type retryHeap []*registrationSlot
 
-func (q *v3RetryHeap) Len() int { return len(*q) }
+func (q *retryHeap) Len() int { return len(*q) }
 
-func (q *v3RetryHeap) Less(i, j int) bool {
+func (q *retryHeap) Less(i, j int) bool {
 	return (*q)[i].notice.due.Before((*q)[j].notice.due)
 }
 
-func (q *v3RetryHeap) Swap(i, j int) {
+func (q *retryHeap) Swap(i, j int) {
 	slots := *q
 	slots[i], slots[j] = slots[j], slots[i]
 	slots[i].notice.index, slots[j].notice.index = i, j
 }
 
-func (q *v3RetryHeap) Push(value any) {
-	s := value.(*v3Slot)
+func (q *retryHeap) Push(value any) {
+	s := value.(*registrationSlot)
 	s.notice.index = len(*q)
 	*q = append(*q, s)
 }
 
-func (q *v3RetryHeap) Pop() any {
+func (q *retryHeap) Pop() any {
 	i := len(*q) - 1
 	s := (*q)[i]
 	(*q)[i] = nil
@@ -39,23 +39,23 @@ func (q *v3RetryHeap) Pop() any {
 	return s
 }
 
-const v3MaxRetries = 7
+const maxRetries = 7
 
 // Local scheduling jitter only. No key or identifier uses this source.
 // Seven nominal waits total 23.75 seconds. Delays consume the original W.
-func retryDelayV3(attempt, jitter uint8) time.Duration {
+func retryDelay(attempt, jitter uint8) time.Duration {
 	base := 250 * time.Millisecond << min(attempt, 5)
 	extra := base * time.Duration(jitter) / 100
 	return base + rand.N(extra+1)
 }
 
-func (r *v3Registry) schedule(s *v3Slot, now time.Time) {
+func (r *registry) schedule(s *registrationSlot, now time.Time) {
 	n := s.notice
-	if n.acked || n.attempts >= v3MaxRetries {
+	if n.acked || n.attempts >= maxRetries {
 		return
 	}
-	due := now.Add(retryDelayV3(n.attempts, r.limits.jitter))
-	if !due.Before(n.result.committed.Add(v3MatchWait)) {
+	due := now.Add(retryDelay(n.attempts, r.limits.jitter))
+	if !due.Before(n.result.committed.Add(matchWait)) {
 		return
 	}
 	n.due = due
@@ -68,7 +68,7 @@ func (r *v3Registry) schedule(s *v3Slot, now time.Time) {
 	}
 }
 
-func (r *v3Registry) stopDelivery(s *v3Slot) {
+func (r *registry) stopDelivery(s *registrationSlot) {
 	n := s.notice
 	r.release(n.pending)
 	if n.index >= 0 {
@@ -79,26 +79,26 @@ func (r *v3Registry) stopDelivery(s *v3Slot) {
 // Pop before checking liveness. Retirement may remove other recipients
 // from the same heap. Schedule from actual processing time, never the
 // previous due time, even when a whole interval was missed.
-func (r *v3Registry) retry(s *v3Slot) (v3Reply, error) {
+func (r *registry) retry(s *registrationSlot) (serviceReply, error) {
 	c := s.owner.journal.channel
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := r.clock.Now()
 	if err := r.history.sweep(now); err != nil {
-		return v3Reply{}, err
+		return serviceReply{}, err
 	}
 	if !r.current(s.owner, now) || r.check(s, now) != nil {
-		return v3Reply{}, nil
+		return serviceReply{}, nil
 	}
 	s.notice.attempts++
 	r.schedule(s, now)
-	out := v3Reply{channel: c, result: s.notice.result}
+	out := serviceReply{channel: c, result: s.notice.result}
 	return r.enqueue(out, now, true), nil
 }
 
 // Leave any larger due backlog at the front for the next batch.
-func (r *v3Registry) due(
-	dst *[v3SweepBatch]v3Reply,
+func (r *registry) due(
+	dst *[sweepBatch]serviceReply,
 ) (int, time.Time, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -107,11 +107,11 @@ func (r *v3Registry) due(
 		return 0, time.Time{}, err
 	}
 	count := 0
-	for range v3SweepBatch {
+	for range sweepBatch {
 		if len(r.retries) == 0 || now.Before(r.retries[0].notice.due) {
 			break
 		}
-		s := heap.Pop(&r.retries).(*v3Slot)
+		s := heap.Pop(&r.retries).(*registrationSlot)
 		reply, err := r.retry(s)
 		if err != nil {
 			return 0, time.Time{}, err
@@ -127,23 +127,23 @@ func (r *v3Registry) due(
 	return count, r.retries[0].notice.due, nil
 }
 
-func (r *v3Registry) sweepBatches() int {
+func (r *registry) sweepBatches() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	total := max(1, r.channels.Len(), r.entries.Len(),
 		r.history.recent.Len(), r.outbound.Len())
-	return (total + v3SweepBatch - 1) / v3SweepBatch
+	return (total + sweepBatch - 1) / sweepBatch
 }
 
 // The driver owns service lifetime. On cancellation invalidate all
 // queued work, release reservations and erase keys. Never close a
 // caller-owned output channel or a peer socket.
-func (r *v3Registry) shutdown() {
+func (r *registry) shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed, r.running = true, false
 	for r.channels.Len() != 0 {
-		a := r.channels.Front().Value.(*v3Account)
+		a := r.channels.Front().Value.(*account)
 		c := a.journal.channel
 		c.mu.Lock()
 		r.drop(a)
@@ -154,21 +154,21 @@ func (r *v3Registry) shutdown() {
 // One independent owner. Its channels use the same time source as
 // the timer (time.Now, including inside synctest). Physical I/O and
 // enrollment remain outside the private service.
-func (r *v3Registry) run(ctx context.Context, out chan<- v3Reply) error {
+func (r *registry) run(ctx context.Context, out chan<- serviceReply) error {
 	if out == nil || cap(out) > r.limits.outbound {
-		return errV3Limit
+		return errLimit
 	}
 	r.mu.Lock()
 	if r.running || r.closed {
 		r.mu.Unlock()
-		return errV3Closed
+		return errClosed
 	}
 	r.running = true
 	r.mu.Unlock()
 	defer r.shutdown()
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
-	var batch [v3SweepBatch]v3Reply
+	var batch [sweepBatch]serviceReply
 	var sweepAt time.Time
 	remaining := 0
 	for {
@@ -196,7 +196,7 @@ func (r *v3Registry) run(ctx context.Context, out chan<- v3Reply) error {
 			default:
 				r.discard(batch[i])
 			}
-			batch[i] = v3Reply{}
+			batch[i] = serviceReply{}
 		}
 		if remaining > 0 {
 			continue

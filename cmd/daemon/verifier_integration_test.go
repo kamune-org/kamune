@@ -48,7 +48,7 @@ type v3App struct {
 	stop    func()
 }
 
-func newV3App(t *testing.T, relay relayconn.V3Client) *v3App {
+func newV3App(t *testing.T, relay relayconn.Client) *v3App {
 	t.Helper()
 	a := require.New(t)
 	out := new(bytes.Buffer)
@@ -74,7 +74,7 @@ func (v *v3App) command(t *testing.T, cmd CMD, params any, evt Evt, reply any) {
 	v.read(t, evt, "test", reply)
 }
 
-func openV3App(t *testing.T, path string, relay relayconn.V3Client) *v3App {
+func openV3App(t *testing.T, path string, relay relayconn.Client) *v3App {
 	t.Helper()
 	v := newV3App(t, relay)
 	var ready client.V3Ready
@@ -222,7 +222,7 @@ func TestV3DaemonDirectApproval(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	client := relayconn.PublicV3Relay()
+	client := relayconn.PublicRelay()
 	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
 	x, y := directV3(t, ctx, dial, listen)
 	id := dial.ask(t, ctx, listen, "initiator", false)
@@ -257,7 +257,7 @@ func TestV3DaemonRefusalAndReopen(t *testing.T) {
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "v3")
 	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
-	client := relayconn.PublicV3Relay()
+	client := relayconn.PublicRelay()
 	dial, listen := openV3App(t, path, client), openV3App(t, "", client)
 	x, y := directV3(t, ctx, dial, listen)
 	first := dial.ask(t, ctx, listen, "initiator", false)
@@ -286,7 +286,7 @@ func TestV3DaemonCanceledComparison(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	client := relayconn.PublicV3Relay()
+	client := relayconn.PublicRelay()
 	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
 	first, stop := context.WithCancel(ctx)
 	x, y := directV3(t, first, dial, listen)
@@ -324,7 +324,7 @@ func TestV3DaemonRelayInvitation(t *testing.T) {
 	addr, err := serviceaddr.Parse("ws"+strings.TrimPrefix(srv.URL, "http"), serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
 	target := engine.V3RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
-	client := relayconn.V3Client{Access: access}
+	client := relayconn.Client{Access: access}
 	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
 	listen = listen.contact(t, peerpin.Contact{7})
 	dial = dial.contact(t, peerpin.Contact{8})
@@ -347,7 +347,7 @@ func TestV3DaemonTwoContacts(t *testing.T) {
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "contacts")
 	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
-	client := relayconn.PublicV3Relay()
+	client := relayconn.PublicRelay()
 	local := openV3App(t, path, client)
 	_, err := local.ForContact(peerpin.Contact{})
 	a.ErrorIs(err, peerpin.ErrChanged)
@@ -393,7 +393,7 @@ func TestV3DaemonTwoContacts(t *testing.T) {
 
 func TestV3DaemonStorageSwitch(t *testing.T) {
 	a := require.New(t)
-	v := newV3App(t, relayconn.PublicV3Relay())
+	v := newV3App(t, relayconn.PublicRelay())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "db")
 	legacy := filepath.Join(dir, "legacy")
@@ -446,7 +446,7 @@ func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
 	defer cancel()
 	path := filepath.Join(t.TempDir(), "db")
 	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
-	relay := relayconn.PublicV3Relay()
+	relay := relayconn.PublicRelay()
 	local, old, next := openV3App(t, path, relay), openV3App(t, "", relay), openV3App(t, "", relay)
 	v := local.contact(t, peerpin.Contact{3})
 	x, y := directV3(t, ctx, v, old)
@@ -526,13 +526,13 @@ func TestV3DaemonRotate(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "db")
 	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
-	v := openV3App(t, path, relayconn.PublicV3Relay())
+	v := openV3App(t, path, relayconn.PublicRelay())
 	info, err := v.profile.Ready()
 	a.NoError(err)
 	// Fill the store through the actual TCP chat and daemon event path.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	remote := openV3App(t, "", relayconn.PublicV3Relay())
+	remote := openV3App(t, "", relayconn.PublicRelay())
 	x, y := directV3(t, ctx, v, remote)
 	v.answer(t, v.ask(t, ctx, remote, "initiator", false), true, "")
 	remote.answer(t, remote.ask(t, ctx, v, "responder", false), true, "")
@@ -582,7 +582,7 @@ func TestV3DaemonRotate(t *testing.T) {
 	v.command(t, CmdChangePassphrase, params, EvtResponse, &changed)
 	a.Equal(client.V3Rotation{Changed: true, Keychain: "removed"}, changed)
 	v.stop()
-	v = newV3App(t, relayconn.PublicV3Relay())
+	v = newV3App(t, relayconn.PublicRelay())
 	var q v3SelectionData
 	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: path}, EvtResponse, &q)
 	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: q.ID, Passphrase: testPassphrase}, EvtError, &failure)
@@ -598,7 +598,7 @@ func TestV3DaemonRotate(t *testing.T) {
 
 func TestV3EnglishFingerprints(t *testing.T) {
 	a := require.New(t)
-	v := newV3App(t, relayconn.PublicV3Relay())
+	v := newV3App(t, relayconn.PublicRelay())
 	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
 		v.service.emitQuestion(q)
 		var event v3PeerQuestion

@@ -22,11 +22,11 @@ type relayPeers struct {
 	V3BrokerPeers
 	services engine.V3Relays
 	pool     *admission
-	client   relayconn.V3Client
+	client   relayconn.Client
 }
 
 func openRelayPeers(
-	ctx context.Context, store engine.V3Owner, client relayconn.V3Client,
+	ctx context.Context, store engine.V3Owner, client relayconn.Client,
 ) (*relayPeers, error) {
 	b, err := V3OpenPairingBrokerPeers(ctx, store)
 	if err != nil {
@@ -44,7 +44,7 @@ func (b *relayPeers) close() error {
 // A Message contains exactly one peer frame, without a stream prefix.
 // Read deadlines before delivery consume no part of a peer frame.
 type relayCarrier struct {
-	*relayconn.V3Conn
+	*relayconn.Conn
 	origin engine.V3RelayOrigin
 }
 

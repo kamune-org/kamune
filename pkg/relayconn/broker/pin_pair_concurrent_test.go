@@ -12,11 +12,11 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3PinnedPairCrossing(t *testing.T) {
+func TestPinnedPairCrossing(t *testing.T) {
 	for _, first := range []string{"request", "proposal"} {
 		t.Run(first, func(t *testing.T) {
 			a := require.New(t)
-			c := pairingFixtureV3(t, first == "proposal").connect(t, otherAddrV3)
+			c := pairingFixture(t, first == "proposal").connect(t, otherAddr)
 			lo, hi := c.lo, c.hi
 			lo.step = lo.ask(t)
 			request := hi.ask(t)
@@ -31,7 +31,7 @@ func TestV3PinnedPairCrossing(t *testing.T) {
 			if first == "proposal" {
 				hi.message(t, lo)
 			}
-			for _, s := range []*pairingSideV3{lo, hi} {
+			for _, s := range []*pairingSide{lo, hi} {
 				same, err := s.AskToPair()
 				a.NoError(err)
 				a.True(same.SameAttempt(s.step))
@@ -47,12 +47,12 @@ func TestV3PinnedPairCrossing(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairBusy(t *testing.T) {
+func TestPinnedPairBusy(t *testing.T) {
 	for _, first := range []string{"busy", "proposal"} {
 		t.Run(first, func(t *testing.T) {
 			a := require.New(t)
-			f := pairingFixtureV3(t, first == "busy")
-			x := f.connect(t, otherAddrV3)
+			f := pairingFixture(t, first == "busy")
+			x := f.connect(t, otherAddr)
 			before := f.listen.state(t)
 			a.Len(before.Sessions, 1)
 			y := f.connect(t, netip.MustParseAddrPort("192.0.2.40:5151"))
@@ -112,11 +112,11 @@ func TestV3PinnedPairBusy(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairCrossedWithdrawal(t *testing.T) {
+func TestPinnedPairCrossedWithdrawal(t *testing.T) {
 	for _, first := range []string{"written", "pending"} {
 		t.Run(first, func(t *testing.T) {
 			a := require.New(t)
-			c := pairingFixtureV3(t, first == "written").connect(t, otherAddrV3)
+			c := pairingFixture(t, first == "written").connect(t, otherAddr)
 			lo, hi := c.lo, c.hi
 			request := hi.ask(t)
 			a.NoError(hi.SendPair(request))
@@ -147,10 +147,10 @@ func TestV3PinnedPairCrossedWithdrawal(t *testing.T) {
 	}
 }
 
-func TestV3PinnedPairFreshAttempt(t *testing.T) {
+func TestPinnedPairFreshAttempt(t *testing.T) {
 	a := require.New(t)
-	f := pairingFixtureV3(t, false)
-	x := f.connect(t, otherAddrV3)
+	f := pairingFixture(t, false)
+	x := f.connect(t, otherAddr)
 	y := f.connect(t, netip.MustParseAddrPort("192.0.2.40:5151"))
 	pending := y.hi.ask(t)
 	a.NoError(y.hi.SendPair(pending))
@@ -162,7 +162,7 @@ func TestV3PinnedPairFreshAttempt(t *testing.T) {
 	a.Equal(peer.V3PairCanceled, x.lo.transfer(t, canceled, x.hi).Result())
 	_, err = y.lo.Next()
 	a.ErrorIs(err, peer.ErrPairStale)
-	for _, side := range []*pairingSideV3{x.lo, x.hi, y.lo, y.hi} {
+	for _, side := range []*pairingSide{x.lo, x.hi, y.lo, y.hi} {
 		_, err := side.AskToPair()
 		a.ErrorIs(err, peer.ErrPairStale)
 	}

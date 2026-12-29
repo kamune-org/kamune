@@ -18,23 +18,23 @@ import (
 
 // Drop only the first match's INIT datagrams. Both broker handshakes,
 // both matches, all COOKIEs and the next peer path use kernel UDP.
-type freshSocketV3 struct {
+type freshSocket struct {
 	net.PacketConn
 	drop             bool
 	closed           atomic.Bool
 	inits            int
-	attempt, channel v3ID
+	attempt, channel wireID
 	cid              [4]byte
 }
 
-func (s *freshSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
-	dst, _ := udpAddressV3(to)
-	if dst == serverAddrV3 {
-		if env, err := parseV3(raw); err == nil {
+func (s *freshSocket) WriteTo(raw []byte, to net.Addr) (int, error) {
+	dst, _ := udpAddress(to)
+	if dst == serverAddr {
+		if env, err := parse(raw); err == nil {
 			switch env.kind {
-			case v3Probe:
+			case kindProbe:
 				s.attempt = env.id
-			case v3Record:
+			case kindRecord:
 				s.channel = env.id
 			}
 		}
@@ -48,39 +48,39 @@ func (s *freshSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
 	return s.PacketConn.WriteTo(raw, to)
 }
 
-func (s *freshSocketV3) Close() error {
+func (s *freshSocket) Close() error {
 	err := s.PacketConn.Close()
 	s.closed.Store(true)
 	return err
 }
 
-func TestV3PinnedFreshDialNative(t *testing.T) {
+func TestPinnedFreshDialNative(t *testing.T) {
 	a := require.New(t)
-	_, prior := pairedFixtureV3(t, false, false)
+	_, prior := pairedFixture(t, false, false)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	loseChatV3(t, ctx, prior)
+	loseChat(t, ctx, prior)
 	low, high := prior.lo.local, prior.hi.local
 	next := netip.MustParseAddrPort("192.0.2.2:2901")
-	pcs := nativePeerSocketsV3(t, next)
-	service := serveV3(t, pcs[serverAddrV3])
-	l := newChannelV3(t, pcs[clientAddrV3], low, engine.V3Listen).pairedContact(t, low, high)
-	s := standingStartV3(t, ctx, l, l.check.verify)
-	standingLeaseV3(t, ctx, l, 1)
+	pcs := nativePeerSockets(t, next)
+	service := serve(t, pcs[serverAddr])
+	l := newChannel(t, pcs[clientAddr], low, engine.V3Listen).pairedContact(t, low, high)
+	s := standingStart(t, ctx, l, l.check.verify)
+	standingLease(t, ctx, l, 1)
 	wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 	a.NoError(err)
-	target := pinTargetV3(t, serverAddrV3, engine.V3Dial)
+	target := pinTarget(t, serverAddr, engine.V3Dial)
 	target.Automatic = true
 	choice, err := high.peers.SelectBrokerDial(ctx, low.id, target)
 	a.NoError(err)
 	defer choice.Close()
-	policy, err := (v3AddressConfig{}).bind(serverAddrV3, nil)
+	policy, err := (addressConfig{}).bind(serverAddr, nil)
 	a.NoError(err)
-	pcs1 := &freshSocketV3{PacketConn: pcs[otherAddrV3], drop: true}
-	pcs2 := &freshSocketV3{PacketConn: pcs[next]}
+	pcs1 := &freshSocket{PacketConn: pcs[otherAddr], drop: true}
+	pcs2 := &freshSocket{PacketConn: pcs[next]}
 	attempts := 0
 	var first time.Time
-	d := pinFreshDialV3{policy: policy, socket: func(context.Context) (net.PacketConn, error) {
+	d := pinFreshDial{policy: policy, socket: func(context.Context) (net.PacketConn, error) {
 		attempts++
 		switch attempts {
 		case 1:
@@ -91,9 +91,9 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 			a.GreaterOrEqual(time.Since(first), 2*time.Second)
 			return pcs2, nil
 		}
-		return nil, errV3Flight
+		return nil, errFlight
 	}}
-	verify := &chatCheckV3{want: peer.V3BrokerComparison{
+	verify := &chatCheck{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
 		Local:   high.id, Candidate: low.id, Role: peer.V3BrokerDial, Pinned: true,
 	}}
@@ -116,18 +116,18 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok)
-	y := standingResultV3(t, ctx, s)
+	y := standingResult(t, ctx, s)
 	if y.err != nil && !y.transport {
-		y = standingResultV3(t, ctx, s)
+		y = standingResult(t, ctx, s)
 	}
 	a.NoError(y.err)
 	a.Equal(int32(1), verify.calls.Load())
 	a.Equal(int32(1), l.check.calls.Load())
-	standingLeaseV3(t, ctx, l, 3)
+	standingLease(t, ctx, l, 3)
 	s.stop()
-	a.ErrorIs(endStandingV3(t, s), context.Canceled)
+	a.ErrorIs(endStanding(t, s), context.Canceled)
 	a.NoError(l.driver.paths.close(ctx))
 	service.shutdown()
 	choice.Close()
-	newTrafficV3(t, ctx, x, y.chat)
+	newTraffic(t, ctx, x, y.chat)
 }

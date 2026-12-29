@@ -16,21 +16,21 @@ import (
 func TestV3ProductionBoundary(t *testing.T) {
 	a := require.New(t)
 	for _, app := range []uint8{client.Bus, client.Terminal, client.Daemon} {
-		c, err := client.NewV3(t.Context(), app, relayconn.V3Client{}, client.V3Keychain{})
+		c, err := client.NewV3(t.Context(), app, relayconn.Client{}, client.V3Keychain{})
 		a.Error(err)
 		a.Nil(c)
 	}
 	for _, typ := range []reflect.Type{
 		reflect.TypeFor[*client.V3Client](),
 		reflect.TypeFor[*client.V3Profile](),
-		reflect.TypeFor[*broker.V3Client](),
+		reflect.TypeFor[*broker.Client](),
 	} {
 		for _, method := range []string{"V3TestBrokerSocket", "V3TestDropDirect",
-			"V3TestSocket", "Prompts", "ForContact", "Next"} {
+			"TestSocket", "Prompts", "ForContact", "Next"} {
 			_, found := typ.MethodByName(method)
 			a.False(found, "%s exposes %s", typ, method)
 		}
 	}
-	_, found := reflect.TypeFor[broker.V3Client]().FieldByName("Socket")
+	_, found := reflect.TypeFor[broker.Client]().FieldByName("Socket")
 	a.False(found)
 }

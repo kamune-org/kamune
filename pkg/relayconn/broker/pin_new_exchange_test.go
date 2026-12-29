@@ -19,39 +19,39 @@ import (
 
 // The service driver retains no peer owner. Supply the peer again
 // when spending the exact result of an explicitly selected route.
-type newSideV3 struct {
-	*registrationSideV3
-	local chatLocalV3
-	check *chatCheckV3
+type newSide struct {
+	*registrationSide
+	local chatLocal
+	check *chatCheck
 }
 
-func newContactV3(s *registrationSideV3, local, other chatLocalV3) *newSideV3 {
-	return &newSideV3{
-		registrationSideV3: s, local: local,
-		check: &chatCheckV3{want: peer.V3BrokerComparison{
+func newContact(s *registrationSide, local, other chatLocal) *newSide {
+	return &newSide{
+		registrationSide: s, local: local,
+		check: &chatCheck{want: peer.V3BrokerComparison{
 			Contact: [16]byte{1},
-			Local:   local.id, Candidate: other.id, Role: pinSideV3(s.owner.role), Pinned: true,
+			Local:   local.id, Candidate: other.id, Role: pinSide(s.owner.role), Pinned: true,
 		}},
 	}
 }
 
-func (p *pinnedV3) pairedContact(t testing.TB, local, other chatLocalV3) *newSideV3 {
+func (p *pinned) pairedContact(t testing.TB, local, other chatLocal) *newSide {
 	t.Helper()
-	s := &registrationSideV3{pinnedV3: p, route: p.routeFor(t, local, other)}
-	return newContactV3(s, local, other)
+	s := &registrationSide{pinned: p, route: p.routeFor(t, local, other)}
+	return newContact(s, local, other)
 }
 
-func (f pairFixtureV3) newContacts(t testing.TB, reverse bool) (*newSideV3, *newSideV3) {
+func (f pairFixture) newContacts(t testing.TB, reverse bool) (*newSide, *newSide) {
 	t.Helper()
 	l, d := f.routes(t, reverse)
 	left, right := f.listen, f.dial
 	if reverse {
 		left, right = right, left
 	}
-	return newContactV3(l, left, right), newContactV3(d, right, left)
+	return newContact(l, left, right), newContact(d, right, left)
 }
 
-func matchNewV3(t testing.TB, ctx context.Context, first, last *newSideV3) {
+func matchNew(t testing.TB, ctx context.Context, first, last *newSide) {
 	t.Helper()
 	a := require.New(t)
 	first.start(t, ctx)
@@ -61,17 +61,17 @@ func matchNewV3(t testing.TB, ctx context.Context, first, last *newSideV3) {
 	a.NoError(last.await(ctx, last.h, false))
 }
 
-func (s *newSideV3) startNew(ctx context.Context) <-chan chatResultV3 {
-	done := make(chan chatResultV3, 1)
+func (s *newSide) startNew(ctx context.Context) <-chan chatResult {
+	done := make(chan chatResult, 1)
 	h := s.h
 	go func() {
 		chat, err := s.pairedNew(ctx, h, s.local.peers, s.check.verify)
-		done <- chatResultV3{chat: chat, err: err}
+		done <- chatResult{chat: chat, err: err}
 	}()
 	return done
 }
 
-func newResultV3(t testing.TB, ctx context.Context, done <-chan chatResultV3) chatResultV3 {
+func newResult(t testing.TB, ctx context.Context, done <-chan chatResult) chatResult {
 	t.Helper()
 	select {
 	case r := <-done:
@@ -79,11 +79,11 @@ func newResultV3(t testing.TB, ctx context.Context, done <-chan chatResultV3) ch
 		return r
 	case <-ctx.Done():
 		t.Fatal("paired New did not return")
-		return chatResultV3{}
+		return chatResult{}
 	}
 }
 
-func (s *newSideV3) drained(t testing.TB) {
+func (s *newSide) drained(t testing.TB) {
 	t.Helper()
 	a := require.New(t)
 	o := s.owner
@@ -96,7 +96,7 @@ func (s *newSideV3) drained(t testing.TB) {
 	a.Nil(s.h.pair.handle)
 }
 
-func (s *newSideV3) attached(t testing.TB, before *peerstate.Ledger) *peerstate.Entry {
+func (s *newSide) attached(t testing.TB, before *peerstate.Ledger) *peerstate.Entry {
 	t.Helper()
 	a := require.New(t)
 	s.drained(t)
@@ -129,7 +129,7 @@ func (s *newSideV3) attached(t testing.TB, before *peerstate.Ledger) *peerstate.
 	return fresh
 }
 
-func newTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
+func newTraffic(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	a.True(left.SameSession(right))
@@ -159,7 +159,7 @@ func newTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerCh
 	}
 }
 
-func TestV3PinnedNewExchange(t *testing.T) {
+func TestPinnedNewExchange(t *testing.T) {
 	for _, tc := range []struct {
 		name                     string
 		reverse, dialFirst, loss bool
@@ -171,7 +171,7 @@ func TestV3PinnedNewExchange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			f, prior := pairedFixtureV3(t, true, false)
+			f, prior := pairedFixture(t, true, false)
 			l, d := f.newContacts(t, tc.reverse)
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
@@ -180,11 +180,11 @@ func TestV3PinnedNewExchange(t *testing.T) {
 			var kicks, data, accepts, acks, notices atomic.Int32
 			f.l.n.SetFilter(func(from, to netip.AddrPort, b []byte) int {
 				switch {
-				case from == l.channel.Local && to == f.l.service.local && len(b) == v3RecordCost+v3Prefix+32:
+				case from == l.channel.Local && to == f.l.service.local && len(b) == recordOverhead+operationPrefix+32:
 					if acks.Add(1) == 1 && tc.loss {
 						return 0
 					}
-				case from == f.l.service.local && to == l.channel.Local && len(b) == v3RecordCost+v3Prefix+45:
+				case from == f.l.service.local && to == l.channel.Local && len(b) == recordOverhead+operationPrefix+45:
 					notices.Add(1)
 				case from == l.channel.Local && to == d.channel.Local && len(b) == 1 && b[0] == 0:
 					kicks.Add(1)
@@ -201,14 +201,14 @@ func TestV3PinnedNewExchange(t *testing.T) {
 			if tc.dialFirst {
 				first, last = d, l
 			}
-			matchNewV3(t, order, first, last)
+			matchNew(t, order, first, last)
 			leftBefore, rightBefore := l.local.state(t), d.local.state(t)
 			a.Zero(kicks.Load())
 			a.Zero(data.Load())
 			_, err := d.pairedNew(ctx, l.h, d.local.peers, d.check.verify)
-			a.ErrorIs(err, errV3Association)
+			a.ErrorIs(err, errAssociation)
 			x, y := l.startNew(ctx), d.startNew(ctx)
-			left, right := newResultV3(t, ctx, x), newResultV3(t, ctx, y)
+			left, right := newResult(t, ctx, x), newResult(t, ctx, y)
 			a.NoError(left.err)
 			a.NoError(right.err)
 			a.True(left.chat.SameSession(right.chat))
@@ -223,15 +223,15 @@ func TestV3PinnedNewExchange(t *testing.T) {
 			}
 			a.Equal(int32(1), kicks.Load())
 			a.Positive(data.Load())
-			for _, s := range []*newSideV3{l, d} {
+			for _, s := range []*newSide{l, d} {
 				_, err := s.pairedNew(ctx, s.h, s.local.peers, s.check.verify)
-				a.ErrorIs(err, errV3Association)
+				a.ErrorIs(err, errAssociation)
 				s.route.Close()
 				s.close()
 			}
 			stop()
-			newTrafficV3(t, ctx, left.chat, right.chat)
-			newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+			newTraffic(t, ctx, left.chat, right.chat)
+			newTraffic(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 			for _, c := range []peer.V3BrokerChat{left.chat, right.chat} {
 				action, err := c.AskToPair()
 				a.NoError(err)
@@ -248,40 +248,40 @@ func TestV3PinnedNewExchange(t *testing.T) {
 // Two protected Register operations through bilateral attachment on
 // the in-memory packet network. Both service channels and the synthetic
 // confirmed pair already exist. No user think time or disk I/O.
-func BenchmarkV3PinnedNew(b *testing.B) {
-	b.Run("parallel", func(b *testing.B) { benchmarkNewV3(b, false) })
-	b.Run("admitted", func(b *testing.B) { benchmarkNewV3(b, true) })
+func BenchmarkPinnedNew(b *testing.B) {
+	b.Run("parallel", func(b *testing.B) { benchmarkNew(b, false) })
+	b.Run("admitted", func(b *testing.B) { benchmarkNew(b, true) })
 }
 
 // Each sample builds two new endpoints and a service. Run their
 // fixture cleanups in reverse order per iteration so a long benchmark
 // doesn't retain every closed endpoint and its buffers until the end.
-type newSampleV3 struct {
+type newSample struct {
 	*testing.B
 	cleanups []func()
 }
 
-func (s *newSampleV3) Cleanup(fn func()) {
+func (s *newSample) Cleanup(fn func()) {
 	s.cleanups = append(s.cleanups, fn)
 }
 
-func (s *newSampleV3) finish() {
+func (s *newSample) finish() {
 	for _, fn := range s.cleanups {
 		defer fn()
 	}
 	s.cleanups = nil
 }
 
-func benchmarkNewV3(b *testing.B, admitted bool) {
-	t := &newSampleV3{B: b}
+func benchmarkNew(b *testing.B, admitted bool) {
+	t := &newSample{B: b}
 	b.Cleanup(t.finish)
 	b.ReportAllocs()
 	var hellos, packets, largest int
 	for b.Loop() {
 		b.StopTimer()
 		a := require.New(b)
-		f, ls, ds := registrationClockV3(t, nil)
-		l, d := newContactV3(ls, f.listen, f.dial), newContactV3(ds, f.dial, f.listen)
+		f, ls, ds := registrationClock(t, nil)
+		l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
 		ctx, cancel := context.WithTimeout(b.Context(), 10*time.Second)
 		t.Cleanup(cancel)
 		// The second case only controls ordering in the harness. No
@@ -306,7 +306,7 @@ func benchmarkNewV3(b *testing.B, admitted bool) {
 			return 1
 		})
 		b.StartTimer()
-		matchNewV3(t, ctx, l, d)
+		matchNew(t, ctx, l, d)
 		t.Cleanup(func() { a.NoError(l.driver.paths.close(context.WithoutCancel(ctx))) })
 		x := l.startNew(ctx)
 		if admitted {
@@ -317,7 +317,7 @@ func benchmarkNewV3(b *testing.B, admitted bool) {
 			}
 		}
 		y := d.startNew(ctx)
-		left, right := newResultV3(t, ctx, x), newResultV3(t, ctx, y)
+		left, right := newResult(t, ctx, x), newResult(t, ctx, y)
 		b.StopTimer()
 		f.l.n.SetFilter(nil)
 		mu.Lock()

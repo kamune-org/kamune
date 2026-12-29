@@ -13,7 +13,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 )
 
-func deploymentV3(t testing.TB) peercred.Deployment {
+func deployment(t testing.TB) peercred.Deployment {
 	t.Helper()
 	var seeds [64]byte
 	for i := range seeds {
@@ -25,39 +25,39 @@ func deploymentV3(t testing.TB) peercred.Deployment {
 	return d
 }
 
-func TestV3Hellos(t *testing.T) {
-	d := deploymentV3(t)
-	priv, text := testAccessV3(t)
+func TestHellos(t *testing.T) {
+	d := deployment(t)
+	priv, text := testAccess(t)
 	for _, tc := range []struct {
 		name   string
-		access v3Access
+		access accessPolicy
 		mode   byte
 	}{
-		{"public", publicV3(), 1},
+		{"public", publicAccess(), 1},
 		{"private", priv, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			client := publicV3()
+			client := publicAccess()
 			if tc.mode == 2 {
 				var err error
-				client, err = privateV3(text)
+				client, err = privateAccess(text)
 				a.NoError(err)
 			}
-			attempt, c, err := beginV3(client)
+			attempt, c, err := begin(client)
 			a.NoError(err)
 			defer attempt.discard()
 			a.Len(c, 1286)
 			a.Equal([]byte{'K', 'R', 3, 3, 1, tc.mode}, c[:6])
 			a.Equal(tc.mode == 1, bytes.Equal(make([]byte, 32), c[1254:]))
 			a.Equal(tc.mode == 1, len(attempt.pending.mix) == 0)
-			retry, c2, err := beginV3(client)
+			retry, c2, err := begin(client)
 			a.NoError(err)
 			defer retry.discard()
 			a.NotEqual(c[6:38], c2[6:38])
 			a.NotEqual(c[38:1254], c2[38:1254])
 			client.discard()
-			first, s, err := answerV3(tc.access, d.Relay(), c)
+			first, s, err := answer(tc.access, d.Relay(), c)
 			a.NoError(err)
 			defer first.discard()
 			a.Len(s, 6581)
@@ -72,7 +72,7 @@ func TestV3Hellos(t *testing.T) {
 			}
 			// An identical valid hello prompts a fresh exchange, never
 			// registration or reuse of the previous traffic material.
-			second, s2, err := answerV3(tc.access, d.Relay(), c)
+			second, s2, err := answer(tc.access, d.Relay(), c)
 			a.NoError(err)
 			defer second.discard()
 			a.NotEqual(s[6:38], s2[6:38])
@@ -98,10 +98,10 @@ func TestV3Hellos(t *testing.T) {
 			a.Equal(first.server.keys, candidate.client.keys)
 			a.NotSame(first.server.keys, candidate.client.keys)
 			for _, v := range []any{retry, retry.pending, candidate, first, first.server, first.server.keys, first.server.keys.s2c} {
-				checkRedactedV3(t, v)
+				checkRedacted(t, v)
 			}
 			_, err = attempt.finish(s2)
-			a.ErrorIs(err, errV3Consumed)
+			a.ErrorIs(err, errConsumed)
 			alias := candidate
 			keys := alias.client.keys
 			candidate.discard()
@@ -116,39 +116,39 @@ func TestV3Hellos(t *testing.T) {
 	}
 }
 
-func refuseV3(t *testing.T, access v3Access, signer peercred.RelaySigner, c []byte, want error) {
+func refuse(t *testing.T, access accessPolicy, signer peercred.RelaySigner, c []byte, want error) {
 	t.Helper()
 	a := require.New(t)
-	waiting, s, err := answerV3(access, signer, c)
+	waiting, s, err := answer(access, signer, c)
 	a.ErrorIs(err, want)
 	a.Nil(s)
 	a.Zero(waiting)
 }
 
-func TestV3ClientHelloRejection(t *testing.T) {
+func TestClientHelloRejection(t *testing.T) {
 	a := require.New(t)
-	d := deploymentV3(t)
-	priv, _ := testAccessV3(t)
-	wrong, _ := testAccessV3(t)
-	pub := publicV3()
-	for _, access := range []v3Access{priv, pub} {
-		attempt, c, err := beginV3(access)
+	d := deployment(t)
+	priv, _ := testAccess(t)
+	wrong, _ := testAccess(t)
+	pub := publicAccess()
+	for _, access := range []accessPolicy{priv, pub} {
+		attempt, c, err := begin(access)
 		a.NoError(err)
 		attempt.discard()
-		reject := func(raw []byte, want error) { refuseV3(t, access, d.Relay(), raw, want) }
-		refuseV3(t, v3Access{}, d.Relay(), c, errV3Access)
-		refuseV3(t, access, peercred.RelaySigner{}, c, errV3Identity)
+		reject := func(raw []byte, want error) { refuse(t, access, d.Relay(), raw, want) }
+		refuse(t, accessPolicy{}, d.Relay(), c, errAccess)
+		refuse(t, access, peercred.RelaySigner{}, c, errIdentity)
 		for _, size := range []int{0, 4, 5, 37, 1253, 1254, 1285} {
-			reject(c[:size], errV3Header)
+			reject(c[:size], errHeader)
 		}
-		reject(append(bytes.Clone(c), 0), errV3Header)
-		reject(append([]byte{'K', 'R', 3, 3, 1, 1}, c[5:]...), errV3Header)
+		reject(append(bytes.Clone(c), 0), errHeader)
+		reject(append([]byte{'K', 'R', 3, 3, 1, 1}, c[5:]...), errHeader)
 		for _, tc := range []struct {
 			index int
 			want  error
 		}{
-			{0, errV3Header}, {1, errV3Header}, {2, errV3Version}, {3, errV3Header},
-			{4, errV3Header}, {5, errV3Mode}, {1254, errV3Binder}, {1285, errV3Binder},
+			{0, errHeader}, {1, errHeader}, {2, errVersion}, {3, errHeader},
+			{4, errHeader}, {5, errMode}, {1254, errBinder}, {1285, errBinder},
 		} {
 			raw := bytes.Clone(c)
 			raw[tc.index] ^= 1
@@ -158,67 +158,67 @@ func TestV3ClientHelloRejection(t *testing.T) {
 			for _, i := range []int{6, 37, 38, 1221, 1253} {
 				raw := bytes.Clone(c)
 				raw[i] ^= 1
-				reject(raw, errV3Binder)
+				reject(raw, errBinder)
 			}
-			refuseV3(t, wrong, d.Relay(), c, errV3Binder)
-			refuseV3(t, pub, d.Relay(), c, errV3Mode)
+			refuse(t, wrong, d.Relay(), c, errBinder)
+			refuse(t, pub, d.Relay(), c, errMode)
 		} else {
-			refuseV3(t, priv, d.Relay(), c, errV3Mode)
+			refuse(t, priv, d.Relay(), c, errMode)
 		}
 		for _, badKey := range []func([]byte){
 			func(b []byte) { b[38], b[39] = 255, 255 },
 			func(b []byte) { clear(b[1222:1254]) },
 		} {
-			raw := [v3ClientSize]byte(c)
+			raw := [clientSize]byte(c)
 			badKey(raw[:])
 			raw[1254] ^= 1
-			reject(raw[:], errV3Binder)
+			reject(raw[:], errBinder)
 			clear(raw[1254:])
 			mix, err := access.bind(&raw, true)
 			a.NoError(err)
 			clear(mix)
-			reject(raw[:], errV3Exchange)
+			reject(raw[:], errExchange)
 		}
 	}
 	d.Close()
-	ca, c, err := beginV3(pub)
+	ca, c, err := begin(pub)
 	a.NoError(err)
 	ca.discard()
-	refuseV3(t, pub, d.Relay(), c, errV3Proof)
+	refuse(t, pub, d.Relay(), c, errProof)
 }
 
 // Complete a synthetic response with its own valid Finished so each
 // signature or identity test reaches the intended check in isolation.
-func refinishV3(t testing.TB, h *v3Hello, s []byte) {
+func refinish(t testing.TB, h *helloState, s []byte) {
 	t.Helper()
 	a := require.New(t)
 	enc, err := hpke.NewRecipient(s[38:1158], h.key, hpke.HKDFSHA512(),
 		hpke.ExportOnly(), domain.RelayKEXInfo.Prefix())
 	a.NoError(err)
-	hs, err := extractV3(enc, h.mix)
+	hs, err := extract(enc, h.mix)
 	a.NoError(err)
 	defer clear(hs)
-	f, err := finishedV3(hs, transcriptV3(h.wire[:], s[:6517]))
+	f, err := computeFinished(hs, transcript(h.wire[:], s[:6517]))
 	a.NoError(err)
 	copy(s[6517:], f)
 }
 
-func TestV3ServerHelloRejection(t *testing.T) {
+func TestServerHelloRejection(t *testing.T) {
 	a := require.New(t)
-	d := deploymentV3(t)
-	priv, _ := testAccessV3(t)
-	for _, access := range []v3Access{publicV3(), priv} {
-		original, c, err := beginV3(access)
+	d := deployment(t)
+	priv, _ := testAccess(t)
+	for _, access := range []accessPolicy{publicAccess(), priv} {
+		original, c, err := begin(access)
 		a.NoError(err)
 		defer original.discard()
-		waiting, s, err := answerV3(access, d.Relay(), c)
+		waiting, s, err := answer(access, d.Relay(), c)
 		a.NoError(err)
 		waiting.discard()
 		h := original.pending
 		reject := func(raw []byte, want error) {
 			t.Helper()
 			// Test-only reconstruction of the same frozen client attempt.
-			p := v3Attempt{pending: &v3Hello{wire: h.wire, key: h.key, mix: bytes.Clone(h.mix)}}
+			p := clientAttempt{pending: &helloState{wire: h.wire, key: h.key, mix: bytes.Clone(h.mix)}}
 			alias := p
 			out, err := p.finish(raw)
 			a.ErrorIs(err, want)
@@ -226,42 +226,42 @@ func TestV3ServerHelloRejection(t *testing.T) {
 			a.Nil(alias.pending.key)
 			a.Nil(alias.pending.mix)
 			_, err = alias.finish(s)
-			a.ErrorIs(err, errV3Consumed)
+			a.ErrorIs(err, errConsumed)
 		}
 		for _, n := range []int{0, 5, 38, 1158, 3143, 3144, 3208, 6517, 6580} {
-			reject(s[:n], errV3Header)
+			reject(s[:n], errHeader)
 		}
-		reject(append(bytes.Clone(s), 0), errV3Header)
-		reject(append([]byte{'K', 'R', 3, 4, 1, 1}, s[5:]...), errV3Header)
+		reject(append(bytes.Clone(s), 0), errHeader)
+		reject(append([]byte{'K', 'R', 3, 4, 1, 1}, s[5:]...), errHeader)
 		for _, tc := range []struct {
 			idx  int
 			want error
 		}{
-			{0, errV3Header}, {1, errV3Header}, {2, errV3Version}, {3, errV3Header},
-			{4, errV3Header}, {5, errV3Mode}, {6, errV3Proof}, {37, errV3Proof},
-			{38, errV3Proof}, {1157, errV3Proof}, {1158, errV3Identity}, {1159, errV3Identity},
-			{3143, errV3Proof}, {3144, errV3Proof}, {3207, errV3Proof},
-			{3208, errV3Proof}, {6516, errV3Proof}, {6517, errV3Finished}, {6580, errV3Finished},
+			{0, errHeader}, {1, errHeader}, {2, errVersion}, {3, errHeader},
+			{4, errHeader}, {5, errMode}, {6, errProof}, {37, errProof},
+			{38, errProof}, {1157, errProof}, {1158, errIdentity}, {1159, errIdentity},
+			{3143, errProof}, {3144, errProof}, {3207, errProof},
+			{3208, errProof}, {6516, errProof}, {6517, errFinished}, {6580, errFinished},
 		} {
 			raw := bytes.Clone(s)
 			raw[tc.idx] ^= 1
 			if tc.idx >= 1158 && tc.idx < 6517 {
-				refinishV3(t, h, raw)
+				refinish(t, h, raw)
 			}
 			reject(raw, tc.want)
 		}
 		for _, bounds := range [][2]int{{3144, 3208}, {3208, 6517}} {
 			raw := bytes.Clone(s)
 			clear(raw[bounds[0]:bounds[1]])
-			refinishV3(t, h, raw)
-			reject(raw, errV3Proof)
+			refinish(t, h, raw)
+			reject(raw, errProof)
 		}
 		raw := bytes.Clone(s)
-		proof, err := d.Broker().SignBroker(transcriptV3(c, s[:3144]))
+		proof, err := d.Broker().SignBroker(transcript(c, s[:3144]))
 		a.NoError(err)
 		copy(raw[3144:], proof)
-		refinishV3(t, h, raw)
-		reject(raw, errV3Proof)
+		refinish(t, h, raw)
+		reject(raw, errProof)
 
 		for _, lowOrder := range []bool{true, false} {
 			raw := bytes.Clone(s)
@@ -270,33 +270,33 @@ func TestV3ServerHelloRejection(t *testing.T) {
 			} else {
 				raw[38] ^= 1
 			}
-			sig, err := d.Relay().SignRelay(transcriptV3(c, raw[:3144]))
+			sig, err := d.Relay().SignRelay(transcript(c, raw[:3144]))
 			a.NoError(err)
 			copy(raw[3144:], sig)
 			if lowOrder {
-				reject(raw, errV3Exchange)
+				reject(raw, errExchange)
 			} else {
-				reject(raw, errV3Finished)
+				reject(raw, errFinished)
 			}
 		}
 
-		fresh, _, err := beginV3(access)
+		fresh, _, err := begin(access)
 		a.NoError(err)
 		_, err = fresh.finish(s)
-		a.ErrorIs(err, errV3Proof)
+		a.ErrorIs(err, errProof)
 	}
 }
 
-func TestV3AttemptConsumedOnce(t *testing.T) {
+func TestAttemptConsumedOnce(t *testing.T) {
 	a := require.New(t)
-	d := deploymentV3(t)
-	acc, _ := testAccessV3(t)
-	p, c, err := beginV3(acc)
+	d := deployment(t)
+	acc, _ := testAccess(t)
+	p, c, err := begin(acc)
 	a.NoError(err)
 	c[6] ^= 1
-	refuseV3(t, acc, d.Relay(), c, errV3Binder)
+	refuse(t, acc, d.Relay(), c, errBinder)
 	c = bytes.Clone(p.pending.wire[:])
-	wait, s, err := answerV3(acc, d.Relay(), c)
+	wait, s, err := answer(acc, d.Relay(), c)
 	a.NoError(err)
 	defer wait.discard()
 	results := make(chan error, 16)
@@ -316,26 +316,26 @@ func TestV3AttemptConsumedOnce(t *testing.T) {
 		if err == nil {
 			success++
 		} else {
-			a.ErrorIs(err, errV3Consumed)
+			a.ErrorIs(err, errConsumed)
 		}
 	}
 	a.Equal(1, success)
-	p, _, err = beginV3(acc)
+	p, _, err = begin(acc)
 	a.NoError(err)
 	alias := p
 	mix := p.pending.mix
 	p.discard()
 	a.Equal(make([]byte, sha512.Size), mix)
 	_, err = alias.finish(s)
-	a.ErrorIs(err, errV3Consumed)
-	_, err = (v3Attempt{}).finish(s)
-	a.ErrorIs(err, errV3Consumed)
+	a.ErrorIs(err, errConsumed)
+	_, err = (clientAttempt{}).finish(s)
+	a.ErrorIs(err, errConsumed)
 }
 
-func TestV3ProofIsOnlyACandidate(t *testing.T) {
+func TestProofIsOnlyACandidate(t *testing.T) {
 	a := require.New(t)
-	access := publicV3()
-	d := deploymentV3(t)
+	access := publicAccess()
+	d := deployment(t)
 	var seeds [64]byte
 	for i := range seeds {
 		seeds[i] = byte(i)
@@ -345,9 +345,9 @@ func TestV3ProofIsOnlyACandidate(t *testing.T) {
 		alternate, err := peercred.DeploymentFromSeeds(pair[0], pair[1])
 		a.NoError(err)
 		t.Cleanup(alternate.Close)
-		attempt, c, err := beginV3(access)
+		attempt, c, err := begin(access)
 		a.NoError(err)
-		waiting, s, err := answerV3(access, alternate.Relay(), c)
+		waiting, s, err := answer(access, alternate.Relay(), c)
 		a.NoError(err)
 		waiting.discard()
 		// A valid new proof returns the presented identity for an
@@ -360,18 +360,18 @@ func TestV3ProofIsOnlyACandidate(t *testing.T) {
 	}
 }
 
-func BenchmarkV3Hellos(b *testing.B) {
-	d := deploymentV3(b)
-	priv, _ := testAccessV3(b)
-	for name, acc := range map[string]v3Access{"public": publicV3(), "private": priv} {
+func BenchmarkHellos(b *testing.B) {
+	d := deployment(b)
+	priv, _ := testAccess(b)
+	for name, acc := range map[string]accessPolicy{"public": publicAccess(), "private": priv} {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				attempt, c, err := beginV3(acc)
+				attempt, c, err := begin(acc)
 				if err != nil {
 					b.Fatal(err)
 				}
-				waiting, s, err := answerV3(acc, d.Relay(), c)
+				waiting, s, err := answer(acc, d.Relay(), c)
 				if err != nil {
 					b.Fatal(err)
 				}

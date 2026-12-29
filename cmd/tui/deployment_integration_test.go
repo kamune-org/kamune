@@ -86,7 +86,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			a := require.New(t)
 			address, public, fingerprint := privateDeployment(t, binary)
-			relay, err := relayconn.LocalV3Relay()
+			relay, err := relayconn.LocalRelay()
 			a.NoError(err)
 			t.Cleanup(relay.Access.Close)
 			ui := startTerminal(t, relay, "-mode", mode, "-db", filepath.Join(dir, "terminal"))

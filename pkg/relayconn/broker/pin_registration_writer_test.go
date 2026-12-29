@@ -17,12 +17,12 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3PinnedRegistrationWriterWait(t *testing.T) {
+func TestPinnedRegistrationWriterWait(t *testing.T) {
 	for _, what := range []string{"cancel", "revoke", "disable", "deadline", "shutdown", "deployment", "records", "bytes", "capacity"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, l, _ := registrationClockV3(t, nil)
+				f, l, _ := registrationClock(t, nil)
 				o, e := l.owner, l.driver.endpoint
 				a.NoError(e.acquire(t.Context(), true, time.Time{}))
 				ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
@@ -35,7 +35,7 @@ func TestV3PinnedRegistrationWriterWait(t *testing.T) {
 				a.Empty(sent)
 				a.Len(l.run.watches, 1)
 				_, err = l.invite(t.Context(), uint64(time.Now().Unix()+120))
-				a.ErrorIs(err, errV3Flight)
+				a.ErrorIs(err, errFlight)
 				var want error
 				switch what {
 				case "cancel":
@@ -53,19 +53,19 @@ func TestV3PinnedRegistrationWriterWait(t *testing.T) {
 				case "deployment":
 					f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3Listen)
 				case "records":
-					want = errV3Exhausted
+					want = errExhausted
 					o.c.mu.Lock()
 					o.c.tx.records = o.c.limits.records - 1
 					o.c.mu.Unlock()
 				case "bytes":
-					want = errV3Exhausted
+					want = errExhausted
 					o.c.mu.Lock()
 					o.c.rx.bytes = o.c.limits.bytes - 70
 					o.c.mu.Unlock()
 				case "capacity":
-					want = errV3Limit
+					want = errLimit
 					o.c.mu.Lock()
-					o.results.launches = v3HandleLimit
+					o.results.launches = handleLimit
 					o.c.mu.Unlock()
 				}
 				synctest.Wait()
@@ -77,7 +77,7 @@ func TestV3PinnedRegistrationWriterWait(t *testing.T) {
 				e.release()
 				err = <-sent
 				a.Error(err)
-				a.NotErrorIs(err, errV3Uncertain)
+				a.NotErrorIs(err, errUncertain)
 				if what == "disable" {
 					a.ErrorIs(err, peer.ErrRouting)
 				}
@@ -102,19 +102,19 @@ func TestV3PinnedRegistrationWriterWait(t *testing.T) {
 
 // Invalidate between the protected record count and the commitment
 // of its request. The wire must stay local and the sequence is spent.
-func TestV3PinnedRegistrationSealing(t *testing.T) {
+func TestPinnedRegistrationSealing(t *testing.T) {
 	for _, what := range []string{"register", "retry", "refresh"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, l, _ := registrationClockV3(t, nil)
-				ctx := registrationCtxV3(t)
+				f, l, _ := registrationClock(t, nil)
+				ctx := registrationCtx(t)
 				var writes atomic.Int32
 				f.l.n.SetFilter(func(from, to netip.AddrPort, b []byte) int {
-					if from == clientAddrV3 && to == serverAddrV3 {
+					if from == clientAddr && to == serverAddr {
 						writes.Add(1)
 					}
-					if what == "retry" && to == clientAddrV3 {
+					if what == "retry" && to == clientAddr {
 						return 0
 					}
 					return 1
@@ -127,7 +127,7 @@ func TestV3PinnedRegistrationSealing(t *testing.T) {
 				c.mu.Lock()
 				before := c.active
 				after := c.tx.records + 1
-				c.clock = &clockV3{source: func() time.Time {
+				c.clock = &testClock{source: func() time.Time {
 					if c.tx.records == after {
 						l.route.Close()
 					}
@@ -137,18 +137,18 @@ func TestV3PinnedRegistrationSealing(t *testing.T) {
 				switch what {
 				case "register":
 					time.Sleep(time.Millisecond)
-					h, err := l.registerRoute(ctx, routeOrderV3(t, l.route))
+					h, err := l.registerRoute(ctx, routeOrder(t, l.route))
 					a.Nil(h)
 					a.ErrorIs(err, peer.ErrRouting)
 				case "retry":
 					time.Sleep(250 * time.Millisecond)
-					a.ErrorIs(<-l.h.settled, errV3Uncertain)
+					a.ErrorIs(<-l.h.settled, errUncertain)
 				case "refresh":
 					time.Sleep(30 * time.Second)
 					a.NoError(<-l.h.settled)
-					s := statusV3(t, l.owner, l.h)
+					s := status(t, l.owner, l.h)
 					a.True(s.canceled)
-					a.Equal(v3Withdrawn, s.end.response)
+					a.Equal(opWithdrawn, s.end.response)
 					a.Zero(f.l.service.counts().waiting)
 				}
 				synctest.Wait()

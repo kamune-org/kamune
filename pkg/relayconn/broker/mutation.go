@@ -9,58 +9,58 @@ import (
 // The client owns both counters for the entire channel. Never reset
 // them after a failed handoff or a completed registration. An ACK
 // echoes its original tuple without calling either allocator.
-type v3Counters struct {
+type operationCounters struct {
 	create, operation uint64
 }
 
-func (c *v3Counters) createTuple() (v3Tuple, error) {
+func (c *operationCounters) createTuple() (opTuple, error) {
 	if c.create == math.MaxUint64 || c.operation == math.MaxUint64 {
-		return v3Tuple{}, errV3Exhausted
+		return opTuple{}, errExhausted
 	}
 	c.create++
 	c.operation++
-	return v3Tuple{c.create, 1, c.operation}, nil
+	return opTuple{c.create, 1, c.operation}, nil
 }
 
-func (c *v3Counters) next(prev v3Tuple) (v3Tuple, error) {
+func (c *operationCounters) next(prev opTuple) (opTuple, error) {
 	if prev.number == math.MaxUint64 || c.operation == math.MaxUint64 {
-		return v3Tuple{}, errV3Exhausted
+		return opTuple{}, errExhausted
 	}
 	c.operation++
-	return v3Tuple{prev.create, prev.number + 1, c.operation}, nil
+	return opTuple{prev.create, prev.number + 1, c.operation}, nil
 }
 
-const v3RefusalRetries = 3
+const refusalRetries = 3
 
 // One serialized client mutation at a time. A live registration with
 // no pending request may have a renewal or a withdrawal due. Losing a
 // reply never authorizes another mutation, even after all backoffs.
-type v3Mutation struct {
-	v3Redacted
-	reg     *v3Registration
+type mutation struct {
+	redacted
+	reg     *registration
 	retryAt time.Time
 	losses  uint8
 	denials uint8
 	closing bool
 }
 
-func newMutationV3(r *v3Registration, jitter uint8) *v3Mutation {
-	m := &v3Mutation{reg: r}
+func newMutation(r *registration, jitter uint8) *mutation {
+	m := &mutation{reg: r}
 	m.schedule(r.sent, jitter)
 	return m
 }
 
-func (m *v3Mutation) schedule(now time.Time, jitter uint8) {
+func (m *mutation) schedule(now time.Time, jitter uint8) {
 	m.retryAt = time.Time{}
-	if m.losses < v3MaxRetries {
-		m.retryAt = now.Add(retryDelayV3(m.losses, jitter))
+	if m.losses < maxRetries {
+		m.retryAt = now.Add(retryDelay(m.losses, jitter))
 	}
 }
 
 // Do not clear the withdrawal clocks when stopping local delivery.
 // A pending mutation without an outcome cannot be overtaken. Report
 // remote cancellation as uncertain in that case.
-func (m *v3Mutation) cancel(now time.Time) bool {
+func (m *mutation) cancel(now time.Time) bool {
 	if m.closing {
 		return false
 	}
@@ -76,7 +76,7 @@ func (m *v3Mutation) cancel(now time.Time) bool {
 	return true
 }
 
-func (m *v3Mutation) check(now time.Time) error {
+func (m *mutation) check(now time.Time) error {
 	r := m.reg
 	if err := r.check(now); err != nil {
 		return err
@@ -86,7 +86,7 @@ func (m *v3Mutation) check(now time.Time) error {
 	}
 	if m.closing && r.lease.IsZero() {
 		r.stop()
-		return errV3Lease
+		return errLease
 	}
 	return nil
 }
@@ -94,35 +94,35 @@ func (m *v3Mutation) check(now time.Time) error {
 // Select at most one request. The owner must seal it immediately and
 // call sent at the final handoff under the same lock. Return zero when
 // waiting for a reply, a renewal deadline or a committed match.
-func (m *v3Mutation) due(
-	now time.Time, ids *v3Counters,
-) (v3Operation, error) {
+func (m *mutation) due(
+	now time.Time, ids *operationCounters,
+) (operation, error) {
 	if err := m.check(now); err != nil {
-		return v3Operation{}, err
+		return operation{}, err
 	}
 	r := m.reg
 	if !r.sent.IsZero() {
 		if m.retryAt.IsZero() || now.Before(m.retryAt) {
-			return v3Operation{}, nil
+			return operation{}, nil
 		}
 		return r.retry(now)
 	}
 	if r.renew.IsZero() || now.Before(r.renew) {
-		return v3Operation{}, nil
+		return operation{}, nil
 	}
-	t, err := ids.next(r.assoc.current.v3Tuple)
+	t, err := ids.next(r.assoc.current.opTuple)
 	if err != nil {
-		return v3Operation{}, err
+		return operation{}, err
 	}
-	op := v3Operation{kind: v3Refresh, v3Tuple: t, ref: r.assoc.ref}
+	op := operation{kind: opRefresh, opTuple: t, ref: r.assoc.ref}
 	if m.closing {
-		op.kind = v3Withdraw
+		op.kind = opWithdraw
 	}
 	return op, nil
 }
 
-func (m *v3Mutation) sent(
-	now time.Time, op v3Operation, jitter uint8,
+func (m *mutation) sent(
+	now time.Time, op operation, jitter uint8,
 ) error {
 	if err := m.check(now); err != nil {
 		return err
@@ -132,16 +132,16 @@ func (m *v3Mutation) sent(
 	case !r.sent.IsZero():
 		if m.retryAt.IsZero() || now.Before(m.retryAt) ||
 			op != r.assoc.current {
-			return errV3Association
+			return errAssociation
 		}
 		m.losses++
 	case m.closing:
 		a := &r.assoc
 		if r.renew.IsZero() || now.Before(r.renew) ||
-			op.kind != v3Withdraw || op.create != a.register.create ||
+			op.kind != opWithdraw || op.create != a.register.create ||
 			op.number != a.current.number+1 || op.ref != a.ref ||
 			op.operation <= a.current.operation {
-			return errV3Association
+			return errAssociation
 		}
 		a.current, r.sent, r.renew = op, now, time.Time{}
 		m.losses = 0
@@ -155,8 +155,8 @@ func (m *v3Mutation) sent(
 	return nil
 }
 
-type v3Decision struct {
-	v3Redacted
+type operationDecision struct {
+	redacted
 	after  time.Duration
 	reason byte
 }
@@ -164,56 +164,56 @@ type v3Decision struct {
 // Only the current authenticated mutation can close its own retry
 // timer. A one-time dial cannot become a renewable registration.
 // Match delivery is handled separately against the creation tuple.
-func (m *v3Mutation) resolve(
-	now time.Time, channel v3ID, o v3Operation, loss, renewal uint8,
-) (v3Decision, error) {
+func (m *mutation) resolve(
+	now time.Time, channel wireID, o operation, loss, renewal uint8,
+) (operationDecision, error) {
 	if err := m.check(now); err != nil {
-		return v3Decision{}, err
+		return operationDecision{}, err
 	}
 	r := m.reg
 	if r.sent.IsZero() || !r.assoc.accepts(channel, o) {
-		return v3Decision{}, errV3Association
+		return operationDecision{}, errAssociation
 	}
 	switch o.kind {
-	case v3Registered:
+	case opRegistered:
 		reg := r.assoc.register
-		if reg.use == v3Once && reg.role == v3Dial {
-			return v3Decision{}, errV3Operation
+		if reg.use == useOnce && reg.role == roleDial {
+			return operationDecision{}, errOperation
 		}
 		err := r.registered(now, channel, o, renewal)
-		if err == nil || errors.Is(err, errV3Lease) {
+		if err == nil || errors.Is(err, errLease) {
 			m.retryAt = time.Time{}
 			m.denials = 0
 		}
-		return v3Decision{}, err
-	case v3Withdrawn:
+		return operationDecision{}, err
+	case opWithdrawn:
 		r.stop()
 		m.retryAt = time.Time{}
-		return v3Decision{}, nil
-	case v3Refused:
+		return operationDecision{}, nil
+	case opRefused:
 		r.sent, m.retryAt = time.Time{}, time.Time{}
 		return m.refused(now, o.reason, loss), nil
 	default:
-		return v3Decision{}, errV3Operation
+		return operationDecision{}, errOperation
 	}
 }
 
-func (m *v3Mutation) refused(
+func (m *mutation) refused(
 	now time.Time, reason, jitter uint8,
-) v3Decision {
-	d := v3Decision{reason: reason}
+) operationDecision {
+	d := operationDecision{reason: reason}
 	r := m.reg
 	a := &r.assoc
-	transient := reason == v3Capacity || reason == v3Quota
-	if a.current.kind == v3Register {
+	transient := reason == capacity || reason == rateQuota
+	if a.current.kind == opRegister {
 		// Only the outer owner can start another eligible route.
 		// No refusal proves that a one-time listener is still live.
-		if !r.paired() && a.register.use == v3Reuse &&
-			(transient || reason == v3Busy || reason == v3Unavailable) {
-			d.after = retryDelayV3(0, jitter)
+		if !r.paired() && a.register.use == useReusable &&
+			(transient || reason == busy || reason == unavailable) {
+			d.after = retryDelay(0, jitter)
 		}
-	} else if !r.paired() && transient && m.denials < v3RefusalRetries {
-		delay := retryDelayV3(m.denials, jitter)
+	} else if !r.paired() && transient && m.denials < refusalRetries {
+		delay := retryDelay(m.denials, jitter)
 		if when := now.Add(delay); when.Before(r.lease) {
 			m.denials++
 			r.renew = when
@@ -224,7 +224,7 @@ func (m *v3Mutation) refused(
 	// A stale renewal can race an earlier match. Its refusal says
 	// nothing about that creation's outcome. Stop renewing and keep
 	// that delivery window. An explicit 08 ends the attempt.
-	if a.current.kind == v3Refresh && (reason == v3Stale || transient) {
+	if a.current.kind == opRefresh && (reason == stale || transient) {
 		r.endLease()
 	} else {
 		r.stop()

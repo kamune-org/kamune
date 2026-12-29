@@ -5,59 +5,59 @@ import (
 	"time"
 )
 
-const v3QueueAge = time.Second
+const queueAge = time.Second
 
 // A nonzero-sized ticket identifies one handoff. The owner keeps
 // the original tuple, body, class, route and timing. A copy of the
 // outward handle cannot change that binding or seal a second time.
-type v3Ticket byte
+type dispatchTicket byte
 
-type v3Dispatch struct {
-	v3Redacted
-	owner       *v3Account
+type dispatch struct {
+	redacted
+	owner       *account
 	element     *list.Element
-	unsolicited *v3Notice
+	unsolicited *matchNotice
 	issued      time.Time
-	route       v3Route
-	reply       v3Reply
+	route       wireRoute
+	reply       serviceReply
 }
 
-type v3Handoff struct {
-	v3Redacted
+type recordHandoff struct {
+	redacted
 	wire  []byte
-	route v3Route
+	route wireRoute
 }
 
 // Queue pressure loses a response, never the committed outcome. Only
 // unsolicited sends supersede prior unsolicited work. A new request
 // for the exact original outcome has its own reply even after ACK.
-func (r *v3Registry) enqueue(
-	reply v3Reply, now time.Time, unsolicited bool,
-) v3Reply {
+func (r *registry) enqueue(
+	reply serviceReply, now time.Time, unsolicited bool,
+) serviceReply {
 	c := reply.channel
 	if c == nil {
-		return v3Reply{}
+		return serviceReply{}
 	}
 	a := r.byID[c.id]
 	if a == nil || a.journal.channel != c {
-		return v3Reply{}
+		return serviceReply{}
 	}
-	var notice *v3Notice
+	var notice *matchNotice
 	if unsolicited {
 		s := a.slots[reply.result.body.create]
 		if s == nil || s.notice == nil || s.notice.acked ||
 			s.notice.result != reply.result {
-			return v3Reply{}
+			return serviceReply{}
 		}
 		notice = s.notice
 		r.release(notice.pending)
 	}
 	r.expireReplies(now)
 	if !r.takeRoom(a, reply.result.body.create, reply.class) {
-		return v3Reply{}
+		return serviceReply{}
 	}
-	reply.ticket = new(v3Ticket)
-	p := &v3Dispatch{
+	reply.ticket = new(dispatchTicket)
+	p := &dispatch{
 		owner: a, unsolicited: notice, issued: now,
 		route: c.route, reply: reply,
 	}
@@ -69,7 +69,7 @@ func (r *v3Registry) enqueue(
 	return reply
 }
 
-func (r *v3Registry) release(p *v3Dispatch) {
+func (r *registry) release(p *dispatch) {
 	if p == nil || p.owner.pending[p.reply.ticket] != p {
 		return
 	}
@@ -81,21 +81,21 @@ func (r *v3Registry) release(p *v3Dispatch) {
 	delete(p.owner.pending, p.reply.ticket)
 }
 
-func (r *v3Registry) expireReplies(now time.Time) {
-	for range v3SweepBatch {
+func (r *registry) expireReplies(now time.Time) {
+	for range sweepBatch {
 		first := r.outbound.Front()
 		if first == nil {
 			return
 		}
-		p := first.Value.(*v3Dispatch)
-		if now.Sub(p.issued) < v3QueueAge {
+		p := first.Value.(*dispatch)
+		if now.Sub(p.issued) < queueAge {
 			return
 		}
 		r.release(p)
 	}
 }
 
-func (r *v3Registry) pending(reply v3Reply) *v3Dispatch {
+func (r *registry) pending(reply serviceReply) *dispatch {
 	c := reply.channel
 	if c == nil {
 		return nil
@@ -112,7 +112,7 @@ func (r *v3Registry) pending(reply v3Reply) *v3Dispatch {
 }
 
 // A downstream queue can reject immediately without waiting for TTL.
-func (r *v3Registry) discard(reply v3Reply) {
+func (r *registry) discard(reply serviceReply) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.release(r.pending(reply))
@@ -120,27 +120,27 @@ func (r *v3Registry) discard(reply v3Reply) {
 
 // Check after taking the single-use ticket and again at handoff. Time
 // advancing during sealing can invalidate a grant or end a delivery.
-func (r *v3Registry) eligible(p *v3Dispatch, now time.Time) bool {
-	if now.Before(p.issued) || now.Sub(p.issued) >= v3QueueAge {
+func (r *registry) eligible(p *dispatch, now time.Time) bool {
+	if now.Before(p.issued) || now.Sub(p.issued) >= queueAge {
 		return false
 	}
 	out := p.reply.result
 	op := out.body
 	switch op.kind {
-	case v3Refused, v3Withdrawn:
+	case opRefused, opWithdrawn:
 		return true
-	case v3Registered, v3Matched:
+	case opRegistered, opMatched:
 		s := p.owner.slots[op.create]
 		if s == nil || r.check(s, now) != nil {
 			return false
 		}
-		if op.kind == v3Matched {
+		if op.kind == opMatched {
 			return s.notice != nil && s.notice.result == out &&
 				(p.unsolicited == nil || !s.notice.acked)
 		}
 		end := out.committed.Add(time.Duration(op.lease) * time.Second)
 		return s.lease != nil && s.serial.number == op.number &&
-			s.registered(op.v3Tuple) == op && s.lease.end.Equal(end)
+			s.registered(op.opTuple) == op && s.lease.end.Equal(end)
 	default:
 		return false
 	}
@@ -149,12 +149,12 @@ func (r *v3Registry) eligible(p *v3Dispatch, now time.Time) bool {
 // Seal immediately at dispatch. The registry publishes no ciphertext
 // from a stale ticket. A successful final exact-fit send can retire its
 // account and hand off once. Socket I/O belongs outside both locks.
-func (r *v3Registry) seal(reply v3Reply) (v3Handoff, error) {
+func (r *registry) seal(reply serviceReply) (recordHandoff, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.pending(reply)
 	if p == nil {
-		return v3Handoff{}, errV3Association
+		return recordHandoff{}, errAssociation
 	}
 	r.release(p)
 	c := reply.channel
@@ -162,21 +162,21 @@ func (r *v3Registry) seal(reply v3Reply) (v3Handoff, error) {
 	defer c.mu.Unlock()
 	now := r.clock.Now()
 	if err := r.history.sweep(now); err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	if !r.current(p.owner, now) {
-		return v3Handoff{}, errV3Closed
+		return recordHandoff{}, errClosed
 	}
 	if c.route != p.route || !r.eligible(p, now) {
-		return v3Handoff{}, errV3Expired
+		return recordHandoff{}, errExpired
 	}
-	body, err := reply.result.body.encode(v3S2C, reply.result.use)
+	body, err := reply.result.body.encode(s2C, reply.result.use)
 	if err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
-	if err := r.payReply(p, now, len(body)+v3RecordCost); err != nil {
+	if err := r.payReply(p, now, len(body)+recordOverhead); err != nil {
 		clear(body)
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	active := c.active
 	wire, err := c.sealLocked(p.route, body)
@@ -185,17 +185,17 @@ func (r *v3Registry) seal(reply v3Reply) (v3Handoff, error) {
 		defer r.drop(p.owner)
 	}
 	if err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	// sealLocked samples the shared clock after encryption. A
 	// suppressed send consumes its sequence but buys no idle time.
 	if err = r.history.sweep(c.active); err == nil && !r.eligible(p, c.active) {
-		err = errV3Expired
+		err = errExpired
 	}
 	if err != nil {
 		c.active = active
 		clear(wire)
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
-	return v3Handoff{route: p.route, wire: wire}, nil
+	return recordHandoff{route: p.route, wire: wire}, nil
 }

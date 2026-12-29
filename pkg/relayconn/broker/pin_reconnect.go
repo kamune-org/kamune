@@ -13,35 +13,35 @@ import (
 // A caller-side report. Keep withdrawal settlement separate from peer
 // failures, and never let a retry decision grant a second use of a dial
 // socket or a second registration on the channel.
-type pinReconnectV3 struct {
-	v3Redacted
+type pinReconnect struct {
+	redacted
 	chat   peer.V3BrokerChat
 	retry  peer.V3BrokerRetry
-	handle *v3Handle
+	handle *registrationHandle
 	err    error
 }
 
-type pinReconnectDialV3 struct {
-	v3Redacted
-	p      *pinnedV3
-	h      *v3Handle
-	launch *pinLaunchV3
+type pinReconnectDial struct {
+	redacted
+	p      *pinned
+	h      *registrationHandle
+	launch *pinLaunch
 	spent  bool
 }
 
 // One dedicated, previously authenticated channel. The peer claims the
 // exact interrupted ID before asking for a service operation. Its
 // original discovery cutoff binds the order, the match and RFC008.
-func (p *pinnedV3) reconnectDial(
+func (p *pinned) reconnectDial(
 	ctx context.Context, route peer.V3BrokerRoute, local peer.V3BrokerPeers,
 	previous peer.V3BrokerChat, deny bool, verify peer.V3BrokerVerifier,
-) pinReconnectV3 {
-	var result pinReconnectV3
-	if p == nil || p.owner.role != v3Dial {
-		result.err = errV3Association
+) pinReconnect {
+	var result pinReconnect
+	if p == nil || p.owner.role != roleDial {
+		result.err = errAssociation
 		return result
 	}
-	d := &pinReconnectDialV3{p: p}
+	d := &pinReconnectDial{p: p}
 	result.chat, result.retry, result.err = route.DialInterrupted(
 		ctx, local, previous, deny, verify, d.register,
 	)
@@ -52,7 +52,7 @@ func (p *pinnedV3) reconnectDial(
 	return result
 }
 
-func (d *pinReconnectDialV3) register(
+func (d *pinReconnectDial) register(
 	ctx context.Context, order peer.V3BrokerRouteOrder,
 ) (peer.V3BrokerPairPath, peer.V3BrokerOpen, error) {
 	var zero peer.V3BrokerPairPath
@@ -71,7 +71,7 @@ func (d *pinReconnectDialV3) register(
 	if err := p.await(ctx, h, false); err != nil {
 		return zero, nil, err
 	}
-	d.launch, err = p.launchPair(ctx, h, v3Dial)
+	d.launch, err = p.launchPair(ctx, h, roleDial)
 	if err != nil {
 		return zero, nil, err
 	}
@@ -80,7 +80,7 @@ func (d *pinReconnectDialV3) register(
 
 // The peer can reject the binding or lose authorization between launch
 // and open. Always account for that branch outside the opener itself.
-func (d *pinReconnectDialV3) release(caller context.Context) error {
+func (d *pinReconnectDial) release(caller context.Context) error {
 	if d.launch != nil {
 		d.launch.dropUnusedPair()
 		return nil

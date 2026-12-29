@@ -12,23 +12,23 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 )
 
-func serveV3(t testing.TB, pc net.PacketConn) *serviceDriverV3 {
+func serve(t testing.TB, pc net.PacketConn) *serviceDriver {
 	t.Helper()
-	return serveAsV3(t, pc, deploymentV3(t).Broker())
+	return serveAs(t, pc, testDeployment(t).Broker())
 }
 
-func serveAsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner) *serviceDriverV3 {
+func serveAs(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner) *serviceDriver {
 	t.Helper()
-	return serveLimitsV3(t, pc, signer, capsV3())
+	return serveLimits(t, pc, signer, testLimits())
 }
 
-func serveLimitsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner, limits v3Limits) *serviceDriverV3 {
+func serveLimits(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner, limits channelLimits) *serviceDriver {
 	t.Helper()
-	s, err := newSetupServiceV3(clock.Real(), addressOfV3(t, pc),
-		socketGenerationV3.Add(1), signer, setupCapsV3())
+	s, err := newSetupService(clock.Real(), addressOf(t, pc),
+		socketGeneration.Add(1), signer, setupCaps())
 	require.New(t).NoError(err)
 	s.limits = limits
-	d := startServiceV3(context.Background(), pc, s)
+	d := startService(context.Background(), pc, s)
 	t.Cleanup(func() {
 		d.cancel()
 		if err := <-d.done; err != nil && !errors.Is(err, context.Canceled) {
@@ -38,25 +38,25 @@ func serveLimitsV3(t testing.TB, pc net.PacketConn, signer peercred.BrokerSigner
 	return d
 }
 
-func (d *serviceDriverV3) shutdown() {
+func (d *serviceDriver) shutdown() {
 	d.cancel()
 	<-d.done
 }
 
 // Waiting for quiescence orders earlier work. The timer may resume
 // afterwards, so take an owned snapshot before advancing test time.
-type countsV3 struct {
+type serviceCounts struct {
 	entries, channels, waiting, matches, retries, history int
-	retry                                                 v3ID
+	retry                                                 wireID
 }
 
-func (d *serviceDriverV3) counts() countsV3 {
+func (d *serviceDriver) counts() serviceCounts {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.registry
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c := countsV3{
+	c := serviceCounts{
 		entries: len(d.entries), channels: len(r.byID),
 		waiting: len(r.waiting), matches: len(r.matches),
 		retries: len(r.retries), history: r.history.count,

@@ -14,16 +14,16 @@ import (
 // steady retained state separately from the setup and cleanup drivers.
 // Run with -benchtime=1x. The simulated service clock does not advance
 // during the fill. This excludes socket traffic and timer contention.
-func BenchmarkV3RegistryCapacity(b *testing.B) {
+func BenchmarkRegistryCapacity(b *testing.B) {
 	for _, mode := range []string{"waiting", "matched"} {
 		b.Run(mode, func(b *testing.B) {
 			a := require.New(b)
-			cfg := registryCapsV3()
+			cfg := registryCaps()
 			// Fill at a single instant for the retention measurement.
 			// Scale shared rates only. Per-channel quotas still apply.
-			for _, scope := range []*v3Cost{&cfg.requests.global, &cfg.requests.ip, &cfg.requests.subnet} {
-				scope[v3CandidateWork] = uint32(cfg.entries)
-				scope[v3RegisterWork] = uint32(cfg.entries)
+			for _, scope := range []*setupCost{&cfg.requests.global, &cfg.requests.ip, &cfg.requests.subnet} {
+				scope[candidateWork] = uint32(cfg.entries)
+				scope[registerWork] = uint32(cfg.entries)
 			}
 			n := cfg.entries
 			if mode == "matched" {
@@ -32,14 +32,14 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 			}
 			for b.Loop() {
 				b.StopTimer()
-				r, now := registryV3(b, cfg)
-				peers := make([]registryPeerV3, (n+cfg.perChannel-1)/cfg.perChannel)
+				r, now := testRegistry(b, cfg)
+				peers := make([]registryPeer, (n+cfg.perChannel-1)/cfg.perChannel)
 				for i := range peers {
 					ip := netip.AddrFrom4([4]byte{10, 8, byte(i / 8), byte(i%8 + 1)})
-					peers[i] = joinRegistryV3(b, r, now, netip.AddrPortFrom(ip, 2001))
+					peers[i] = joinRegistry(b, r, now, netip.AddrPortFrom(ip, 2001))
 				}
-				before := heldHistoryV3()
-				reg := registerV3(1, v3Listen, v3Reuse)
+				before := heldHistory()
+				reg := testRegister(1, roleListen, useReusable)
 				b.StartTimer()
 				for i := range n {
 					idx := i / cfg.perChannel
@@ -55,7 +55,7 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 					reply := peers[idx].submit(b, reg)
 					r.discard(reply.sender)
 					r.discard(reply.waiting)
-					if reply.sender.result.body.kind == v3Refused {
+					if reply.sender.result.body.kind == opRefused {
 						b.Fatal("unexpected capacity refusal")
 					}
 				}
@@ -67,12 +67,12 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 				} else {
 					a.Len(r.waiting, n)
 				}
-				held := heldHistoryV3() - before
+				held := heldHistory() - before
 				b.ReportMetric(float64(held)/1048576, "held-MiB")
 				b.ReportMetric(float64(held)/float64(n), "held-B/slot")
 				b.ReportMetric(float64(n), "slots")
 				if mode == "matched" {
-					measureDeliveryV3(b, r, now, n)
+					measureDelivery(b, r, now, n)
 				}
 				now.move(time.Minute)
 				start := time.Now()
@@ -94,27 +94,27 @@ func BenchmarkV3RegistryCapacity(b *testing.B) {
 // Saturate both the internal handoff tickets and a downstream queue.
 // Then time seven simultaneous full-heap rounds, dropping each retry
 // immediately. The controlled service clock advances between rounds.
-func measureDeliveryV3(b *testing.B, r *v3Registry, now *clockV3, n int) {
+func measureDelivery(b *testing.B, r *registry, now *testClock, n int) {
 	a := require.New(b)
 	a.Len(r.retries, n)
-	before := heldHistoryV3()
-	out := make(chan v3Reply, r.limits.outbound/2)
+	before := heldHistory()
+	out := make(chan serviceReply, r.limits.outbound/2)
 	for e := r.entries.Front(); e != nil && len(out) < cap(out); e = e.Next() {
-		s := e.Value.(*v3Slot)
-		reply := v3Reply{channel: s.owner.journal.channel, result: s.notice.result}
+		s := e.Value.(*registrationSlot)
+		reply := serviceReply{channel: s.owner.journal.channel, result: s.notice.result}
 		if sent := r.enqueue(reply, now.Now(), true); sent.ticket != nil {
 			out <- sent
 		}
 	}
 	a.Len(out, cap(out))
-	b.ReportMetric(float64(heldHistoryV3()-before)/1048576, "queued-MiB")
+	b.ReportMetric(float64(heldHistory()-before)/1048576, "queued-MiB")
 	for len(out) > 0 {
 		r.discard(<-out)
 	}
-	var batch [v3SweepBatch]v3Reply
+	var batch [sweepBatch]serviceReply
 	var total, slowest time.Duration
-	for attempt := range uint8(v3MaxRetries) {
-		now.move(retryDelayV3(attempt, 0))
+	for attempt := range uint8(maxRetries) {
+		now.move(retryDelay(attempt, 0))
 		start := time.Now()
 		count := 0
 		for {
@@ -124,7 +124,7 @@ func measureDeliveryV3(b *testing.B, r *v3Registry, now *clockV3, n int) {
 			}
 			for i := range got {
 				r.discard(batch[i])
-				batch[i] = v3Reply{}
+				batch[i] = serviceReply{}
 			}
 			count += got
 			if next.IsZero() || next.After(now.Now()) {

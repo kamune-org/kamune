@@ -16,9 +16,9 @@ import (
 // A broker socket has one reader, one timer owner, and a writer shared
 // by immediate flights and timed notices. The writer lock never
 // protects protocol state. A stale ticket cannot become a datagram.
-type serviceDriverV3 struct {
-	v3Redacted
-	*v3SetupService
+type serviceDriver struct {
+	redacted
+	*setupService
 	pc     net.PacketConn
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -29,12 +29,12 @@ type serviceDriverV3 struct {
 // Bound the entire live channel population by the retained request
 // history. At the shortest lease, even an eight-second refresh cycle
 // uses only 5,760 of each channel's 8,192 requests in six minutes.
-func serviceCapsV3() (v3SetupLimits, v3RegistryLimits, v3Limits) {
-	setup, cfg := setupCapsV3(), registryCapsV3()
+func serviceCaps() (setupLimits, registryLimits, channelLimits) {
+	setup, cfg := setupCaps(), registryCaps()
 	cfg.channels, cfg.perChannel = 512, 128
 	cfg.entries = cfg.channels * cfg.perChannel
 	setup.service.channels = cfg.channels
-	return setup, cfg, v3Limits{
+	return setup, cfg, channelLimits{
 		age: 360, idle: 120, records: 8192, bytes: 16 << 20,
 	}
 }
@@ -46,40 +46,40 @@ func Serve(ctx context.Context, pc *net.UDPConn,
 	signer peercred.BrokerSigner, lease time.Duration,
 ) error {
 	if pc == nil {
-		return errV3Source
+		return errSource
 	}
 	defer func() { _ = pc.Close() }()
-	local, ok := udpAddressV3(pc.LocalAddr())
+	local, ok := udpAddress(pc.LocalAddr())
 	if !ok || local.Addr().IsUnspecified() || pc.RemoteAddr() != nil {
-		return errV3Source
+		return errSource
 	}
-	return servePacketsV3(ctx, pc, local, signer, lease)
+	return servePackets(ctx, pc, local, signer, lease)
 }
 
-func servePacketsV3(
+func servePackets(
 	ctx context.Context, pc net.PacketConn, local netip.AddrPort,
 	signer peercred.BrokerSigner, lease time.Duration,
 ) error {
-	setup, cfg, limits := serviceCapsV3()
+	setup, cfg, limits := serviceCaps()
 	cfg.lease.interval = lease
-	s, err := setupWithRegistryV3(clock.Real(), local,
-		socketGenerationV3.Add(1), signer, setup, cfg)
+	s, err := setupWithRegistry(clock.Real(), local,
+		socketGeneration.Add(1), signer, setup, cfg)
 	if err != nil {
 		return err
 	}
 	s.limits = limits
-	d := startServiceV3(ctx, pc, s)
+	d := startService(ctx, pc, s)
 	return <-d.done
 }
 
-func startServiceV3(ctx context.Context, pc net.PacketConn,
-	s *v3SetupService,
-) *serviceDriverV3 {
-	d := &serviceDriverV3{
-		v3SetupService: s, pc: pc, done: make(chan error, 1),
+func startService(ctx context.Context, pc net.PacketConn,
+	s *setupService,
+) *serviceDriver {
+	d := &serviceDriver{
+		setupService: s, pc: pc, done: make(chan error, 1),
 	}
 	d.ctx, d.cancel = context.WithCancel(ctx)
-	out := make(chan v3Reply, v3SweepBatch)
+	out := make(chan serviceReply, sweepBatch)
 	results := make(chan error, 3)
 	var wg sync.WaitGroup
 	wg.Go(func() { results <- s.run(d.ctx, out) })
@@ -99,7 +99,7 @@ func startServiceV3(ctx context.Context, pc net.PacketConn,
 	return d
 }
 
-func (d *serviceDriverV3) send(out <-chan v3Reply) error {
+func (d *serviceDriver) send(out <-chan serviceReply) error {
 	for {
 		select {
 		case <-d.ctx.Done():
@@ -114,24 +114,24 @@ func (d *serviceDriverV3) send(out <-chan v3Reply) error {
 
 // A stale ticket, exhausted channel or unreachable client can lose
 // its own response. It must not tear down the shared UDP socket.
-func (d *serviceDriverV3) fatal(err error) error {
-	if errors.Is(err, errV3Clock) || errors.Is(err, net.ErrClosed) {
+func (d *serviceDriver) fatal(err error) error {
+	if errors.Is(err, errClock) || errors.Is(err, net.ErrClosed) {
 		return err
 	}
 	return d.ctx.Err()
 }
 
-func (d *serviceDriverV3) write(
-	route v3Route, data []byte, until time.Time,
+func (d *serviceDriver) write(
+	route wireRoute, data []byte, until time.Time,
 ) error {
 	if route.socket != d.socket || route.local != d.local {
-		return errV3Source
+		return errSource
 	}
 	if err := d.ctx.Err(); err != nil {
 		return err
 	}
 	if !time.Now().Before(until) {
-		return errV3Expired
+		return errExpired
 	}
 	if err := d.pc.SetWriteDeadline(until); err != nil {
 		return err
@@ -143,7 +143,7 @@ func (d *serviceDriverV3) write(
 	return err
 }
 
-func (d *serviceDriverV3) dispatch(reply v3Reply) error {
+func (d *serviceDriver) dispatch(reply serviceReply) error {
 	if reply.channel == nil {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (d *serviceDriverV3) dispatch(reply v3Reply) error {
 	return d.fatal(d.write(p.route, p.wire, time.Now().Add(time.Second)))
 }
 
-func (d *serviceDriverV3) setup(route v3Route, raw []byte) error {
+func (d *serviceDriver) setup(route wireRoute, raw []byte) error {
 	d.writer.Lock()
 	defer d.writer.Unlock()
 	flight, err := d.receive(route, raw)
@@ -172,7 +172,7 @@ func (d *serviceDriverV3) setup(route v3Route, raw []byte) error {
 	return nil
 }
 
-func (d *serviceDriverV3) listen() error {
+func (d *serviceDriver) listen() error {
 	var buf [readBufSize]byte
 	streak := 0
 	var delay time.Duration
@@ -182,27 +182,27 @@ func (d *serviceDriverV3) listen() error {
 			if cause := d.fatal(err); cause != nil {
 				return cause
 			}
-			streak = min(v3ErrorBurst, streak+1)
-			if streak == v3ErrorBurst {
+			streak = min(errorBurst, streak+1)
+			if streak == errorBurst {
 				delay = min(time.Second, max(5*time.Millisecond, delay*2))
-				if !pauseV3(d.ctx.Done(), delay) {
+				if !pause(d.ctx.Done(), delay) {
 					return d.ctx.Err()
 				}
 			}
 			continue
 		}
 		streak, delay = 0, 0
-		remote, ok := udpAddressV3(addr)
+		remote, ok := udpAddress(addr)
 		if !ok || remote.Port() == 0 {
 			continue
 		}
-		route := v3Route{local: d.local, remote: remote, socket: d.socket}
+		route := wireRoute{local: d.local, remote: remote, socket: d.socket}
 		raw := buf[:n]
-		p, err := parseV3(raw)
+		p, err := parse(raw)
 		if err != nil {
 			continue
 		}
-		if p.kind != v3Record {
+		if p.kind != kindRecord {
 			if err := d.setup(route, raw); err != nil {
 				return err
 			}
@@ -215,7 +215,7 @@ func (d *serviceDriverV3) listen() error {
 			}
 			continue
 		}
-		for _, reply := range []v3Reply{out.sender, out.waiting} {
+		for _, reply := range []serviceReply{out.sender, out.waiting} {
 			if err := d.dispatch(reply); err != nil {
 				return err
 			}

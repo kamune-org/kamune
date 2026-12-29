@@ -8,24 +8,26 @@ import (
 )
 
 // Keep registration settlement separate from local match expiry.
-func (s v3HandleState) terminalError() error {
+func (s handleState) terminalError() error {
 	switch {
 	case s.canceled:
 		return context.Canceled
 	case s.expired:
-		return errV3Expired
+		return errExpired
 	case !s.end.complete || s.available:
 		return nil
 	case s.end.cause != nil:
 		return s.end.cause
 	default:
-		return errV3Association
+		return errAssociation
 	}
 }
 
 // Wait only on this registration. Canceling the wait itself grants no
 // rights and never changes another registration's result or deadline.
-func (p *pinnedV3) await(ctx context.Context, h *v3Handle, lease bool) error {
+func (p *pinned) await(
+	ctx context.Context, h *registrationHandle, lease bool,
+) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -41,7 +43,7 @@ func (p *pinnedV3) await(ctx context.Context, h *v3Handle, lease bool) error {
 			return nil
 		}
 		if state.end.complete {
-			return errV3Association
+			return errAssociation
 		}
 		select {
 		case <-ctx.Done():

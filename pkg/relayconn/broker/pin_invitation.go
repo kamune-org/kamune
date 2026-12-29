@@ -11,87 +11,96 @@ import (
 )
 
 // This capability never enters a registry, receipt or wire operation.
-type pinOfferV3 struct {
-	v3Redacted
+type pinOffer struct {
+	redacted
 	link invitation.V3BrokerLink
 }
 
-func (s *pinOfferV3) discard() {
+func (s *pinOffer) discard() {
 	s.link.Discard()
 	s.link = invitation.V3BrokerLink{}
 }
 
-func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
+func (p *pinned) authorityLocked() (*pinAuthority, error) {
 	o := p.owner
 	if err := o.check(); err != nil {
 		return nil, err
 	}
 	if o.draining {
-		return nil, errV3Closed
+		return nil, errClosed
 	}
-	a, ok := o.c.binding.authority.(*pinAuthorityV3)
+	a, ok := o.c.binding.authority.(*pinAuthority)
 	if !ok || a.channel != p.channel || o.route != p.driver.endpoint.route {
-		return nil, errV3Trust
+		return nil, errTrust
 	}
 	return a, nil
 }
 
-func (p *pinnedV3) prepare(ctx context.Context, order engine.V3BrokerOrder, ticket invitation.Attempt) (v3Intent, error) {
+func (p *pinned) prepare(
+	ctx context.Context, order engine.V3BrokerOrder, ticket invitation.Attempt,
+) (intent, error) {
 	o := p.owner
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a, err := p.authorityLocked()
 	if err != nil {
-		return v3Intent{}, err
+		return intent{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return v3Intent{}, err
+		return intent{}, err
 	}
-	if o.full() || o.role == v3Dial && o.ids.create > 0 {
-		return v3Intent{}, errV3Limit
+	if o.full() || o.role == roleDial && o.ids.create > 0 {
+		return intent{}, errLimit
 	}
 	use, err := a.auth.Use(a.channel, o.service, order)
 	if err != nil {
-		return v3Intent{}, err
+		return intent{}, err
 	}
 	r := &use.Request
 	defer clear(r.RID[:])
 	if err := o.check(); err != nil {
 		use.Share.Discard()
-		return v3Intent{}, err
+		return intent{}, err
 	}
 	if ticket != (invitation.Attempt{}) && (ticket != r.Attempt || p.run == nil) {
 		use.Share.Discard()
-		return v3Intent{}, errV3Association
+		return intent{}, errAssociation
 	}
-	req := v3Intent{
+	req := intent{
 		peerOrder: ticket,
-		permit:    &v3Permit{owner: o}, link: r.Clock, service: o.service,
-		register: v3Operation{
-			kind: v3Register, role: o.role, use: v3Once,
-			rid: v3RID{value: r.RID}, instance: v3Instance{value: r.Instance},
+		permit:    &permit{owner: o}, link: r.Clock, service: o.service,
+		register: operation{
+			kind: opRegister, role: o.role, use: useOnce,
+			rid: routingID{value: r.RID}, instance: instanceID{value: r.Instance},
 			created: r.Created, expiry: r.Expiry,
 		},
 	}
 	if use.Dial {
-		req.inviter = v3Inviter{present: true, expected: use.Expected, digest: use.Inviter}
+		req.inviter = inviter{
+			present:  true,
+			expected: use.Expected,
+			digest:   use.Inviter,
+		}
 	} else {
-		req.offer = &pinOfferV3{link: use.Share}
+		req.offer = &pinOffer{link: use.Share}
 	}
 	req.permit.original = req
 	return req, nil
 }
 
-func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3BrokerOrder, expiry uint64, ticket invitation.Attempt) (*v3Handle, error) {
+func (p *pinned) startOrder(
+	ctx context.Context, imported *engine.V3BrokerOrder, expiry uint64,
+	ticket invitation.Attempt,
+) (*registrationHandle, error) {
 	c := p.owner.c
 	c.mu.Lock()
 	a, err := p.authorityLocked()
 	if err == nil && p.entering {
-		err = errV3Flight
+		err = errFlight
 	}
 	if err == nil && p.owner.full() {
-		err = errV3Limit
+		err = errLimit
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -124,14 +133,14 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3BrokerOrde
 	if err != nil {
 		return nil, err
 	}
-	var h *v3Handle
+	var h *registrationHandle
 	if run != nil {
-		h, err = run.send(ctx, pinWorkV3{register: &req})
+		h, err = run.send(ctx, pinWork{register: &req})
 	} else {
 		h, err = p.begin(ctx, req)
 	}
 	// Even failure before the writer reservation burns this order.
-	req.permit.original = v3Intent{}
+	req.permit.original = intent{}
 	clear(req.register.rid.value[:])
 	if err != nil && req.offer != nil {
 		req.offer.discard()
@@ -142,11 +151,13 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3BrokerOrde
 // The exact live issuer handle is the only sharing authority. An
 // approval to withdraw revokes sharing immediately. A lease ending
 // before the delivery wait leaves only match correlation.
-func (p *pinnedV3) share(h *v3Handle) (string, uint64, error) {
+func (p *pinned) share(h *registrationHandle) (string, uint64, error) {
 	return p.offer(h, true)
 }
 
-func (p *pinnedV3) offer(h *v3Handle, release bool) (string, uint64, error) {
+func (p *pinned) offer(
+	h *registrationHandle, release bool,
+) (string, uint64, error) {
 	o := p.owner
 	c := o.c
 	c.mu.Lock()
@@ -154,22 +165,23 @@ func (p *pinnedV3) offer(h *v3Handle, release bool) (string, uint64, error) {
 	if _, err := p.authorityLocked(); err != nil {
 		return "", 0, err
 	}
-	if h == nil || o.role != v3Listen || o.results != nil && (!o.tracks(h) || !h.report.published) {
-		return "", 0, errV3Association
+	if h == nil || o.role != roleListen || o.results != nil &&
+		(!o.tracks(h) || !h.report.published) {
+		return "", 0, errAssociation
 	}
 	t := o.live[h.create]
 	if t == nil || t.handle != h || t.change.closing {
-		return "", 0, errV3Association
+		return "", 0, errAssociation
 	}
 	m := t.change
 	r := m.reg
 	check := func(now time.Time) error {
 		if err := m.check(now); err != nil {
-			o.finish(t, now, errV3Uncertain, true)
+			o.finish(t, now, errUncertain, true)
 			return err
 		}
 		if r.lease.IsZero() || r.offer == nil {
-			return errV3Lease
+			return errLease
 		}
 		return nil
 	}
@@ -177,9 +189,9 @@ func (p *pinnedV3) offer(h *v3Handle, release bool) (string, uint64, error) {
 	if err := check(at); err != nil {
 		return "", 0, err
 	}
-	s, ok := r.offer.(*pinOfferV3)
+	s, ok := r.offer.(*pinOffer)
 	if !ok {
-		return "", 0, errV3Trust
+		return "", 0, errTrust
 	}
 	a := &r.assoc
 	var text string

@@ -39,7 +39,7 @@ func NewPool(t testing.TB, bus bool) *Pool {
 	if bus {
 		all = append(all, BrokerAddress)
 	}
-	p.Sockets = broker.V3TestSockets(t, all...)
+	p.Sockets = broker.TestSockets(t, all...)
 	return p
 }
 

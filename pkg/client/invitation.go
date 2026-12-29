@@ -353,7 +353,7 @@ func (c *V3Client) confirmInvitation(
 	x.invitation = true
 	x.budget = time.Until(i.until) + 2*time.Minute
 	if udp {
-		x.route = new(broker.V3Route)
+		x.route = new(broker.Route)
 	}
 	b := p.broker
 	b.AllowPrivatePeers = i.q.AllowPrivatePeers

@@ -14,78 +14,78 @@ import (
 )
 
 const (
-	v3Public  = 0x01
-	v3Private = 0x02
-	v3Prefix  = "psk2-"
-	v3KeySize = 32
+	publicMode  = 0x01
+	privateMode = 0x02
+	prefix      = "psk2-"
+	keySize     = 32
 )
 
 var (
-	errV3Access = errors.New("invalid relay access configuration")
-	errV3Binder = errors.New("invalid relay access binder")
-	v3Base32    = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").
+	errAccess      = errors.New("invalid relay access configuration")
+	errBinder      = errors.New("invalid relay access binder")
+	accessEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").
 			WithPadding(base32.NoPadding)
 )
 
-type v3Redacted struct{}
+type redacted struct{}
 
-func (v3Redacted) Format(s fmt.State, _ rune) {
+func (redacted) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("[redacted]"))
 }
 
-func (v3Redacted) MarshalText() ([]byte, error) {
+func (redacted) MarshalText() ([]byte, error) {
 	return []byte("[redacted]"), nil
 }
 
-func (v3Redacted) LogValue() slog.Value {
+func (redacted) LogValue() slog.Value {
 	return slog.StringValue("[redacted]")
 }
 
 // An omitted or discarded policy is never public. All aliases share one
 // lifetime. Only the explicit generation operation returns printable text.
-type v3Access struct {
-	v3Redacted
-	state *v3AccessState
+type accessPolicy struct {
+	redacted
+	state *accessState
 }
 
-type v3AccessState struct {
-	v3Redacted
-	key  [v3KeySize]byte
+type accessState struct {
+	redacted
+	key  [keySize]byte
 	mu   sync.Mutex
 	mode byte
 }
 
-func publicV3() v3Access {
-	return v3Access{state: &v3AccessState{mode: v3Public}}
+func publicAccess() accessPolicy {
+	return accessPolicy{state: &accessState{mode: publicMode}}
 }
 
-func generateV3AccessKey() (string, error) {
-	var key [v3KeySize]byte
+func generateAccessKey() (string, error) {
+	var key [keySize]byte
 	defer clear(key[:])
-	if _, err := rand.Read(key[:]); err != nil || key == ([v3KeySize]byte{}) {
-		return "", errV3Access
+	if _, err := rand.Read(key[:]); err != nil || key == ([keySize]byte{}) {
+		return "", errAccess
 	}
-	return v3Prefix + v3Base32.EncodeToString(key[:]), nil
+	return prefix + accessEncoding.EncodeToString(key[:]), nil
 }
 
-func privateV3(text string) (v3Access, error) {
-	body, ok := strings.CutPrefix(text, v3Prefix)
-	if !ok || len(body) != v3Base32.EncodedLen(v3KeySize) {
-		return v3Access{}, errV3Access
+func privateAccess(text string) (accessPolicy, error) {
+	body, ok := strings.CutPrefix(text, prefix)
+	if !ok || len(body) != accessEncoding.EncodedLen(keySize) {
+		return accessPolicy{}, errAccess
 	}
-	raw, err := v3Base32.DecodeString(body)
+	raw, err := accessEncoding.DecodeString(body)
 	defer clear(raw)
-	if err != nil || len(raw) != v3KeySize ||
-		[v3KeySize]byte(raw) == ([v3KeySize]byte{}) ||
-		v3Base32.EncodeToString(raw) != body {
-		return v3Access{}, errV3Access
+	if err != nil || len(raw) != keySize ||
+		[keySize]byte(raw) == ([keySize]byte{}) ||
+		accessEncoding.EncodeToString(raw) != body {
+		return accessPolicy{}, errAccess
 	}
-	return v3Access{state: &v3AccessState{
-		mode: v3Private, key: [v3KeySize]byte(raw),
+	return accessPolicy{state: &accessState{
+		mode: privateMode, key: [keySize]byte(raw),
 	}}, nil
 }
 
-func (a v3Access) discard() {
+func (a accessPolicy) discard() {
 	if s := a.state; s != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -95,48 +95,48 @@ func (a v3Access) discard() {
 }
 
 // mode checks explicit local configuration before any exchange work.
-func (a v3Access) mode() (byte, error) {
+func (a accessPolicy) mode() (byte, error) {
 	s := a.state
 	if s == nil {
-		return 0, errV3Access
+		return 0, errAccess
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	empty := s.key == ([v3KeySize]byte{})
-	if s.mode == v3Public && empty || s.mode == v3Private && !empty {
+	empty := s.key == ([keySize]byte{})
+	if s.mode == publicMode && empty || s.mode == privateMode && !empty {
 		return s.mode, nil
 	}
-	return 0, errV3Access
+	return 0, errAccess
 }
 
 // bind writes or checks the binder before deriving the private mix over
 // the exact complete hello. Public mode contributes a zero-length mix.
-func (a v3Access) bind(c *[v3ClientSize]byte, write bool) ([]byte, error) {
+func (a accessPolicy) bind(c *[clientSize]byte, write bool) ([]byte, error) {
 	s := a.state
 	if s == nil {
-		return nil, errV3Access
+		return nil, errAccess
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.mode == 0 || c[v3ModeAt] != s.mode {
-		return nil, errV3Access
+	if s.mode == 0 || c[modeAt] != s.mode {
+		return nil, errAccess
 	}
-	binder := c[v3BinderAt:]
-	if s.mode == v3Public {
-		if [v3KeySize]byte(binder) != ([v3KeySize]byte{}) {
-			return nil, errV3Binder
+	binder := c[binderAt:]
+	if s.mode == publicMode {
+		if [keySize]byte(binder) != ([keySize]byte{}) {
+			return nil, errBinder
 		}
 		return nil, nil
 	}
-	if s.mode != v3Private {
-		return nil, errV3Access
+	if s.mode != privateMode {
+		return nil, errAccess
 	}
-	mac := macV3(s.key[:], domain.RelayAccessBinder.Prefix(), c[:v3BinderAt])
+	mac := computeMAC(s.key[:], domain.RelayAccessBinder.Prefix(), c[:binderAt])
 	defer clear(mac)
 	if write {
-		copy(binder, mac[:v3KeySize])
-	} else if !hmac.Equal(binder, mac[:v3KeySize]) {
-		return nil, errV3Binder
+		copy(binder, mac[:keySize])
+	} else if !hmac.Equal(binder, mac[:keySize]) {
+		return nil, errBinder
 	}
-	return macV3(s.key[:], domain.RelayAccessMix.Prefix(), c[:]), nil
+	return computeMAC(s.key[:], domain.RelayAccessMix.Prefix(), c[:]), nil
 }

@@ -11,17 +11,17 @@ import (
 
 // A zero value polls the serialized owner once for due work.
 // Only previously approved fixtures supply a registration here.
-type pinWorkV3 struct {
-	scheduled *pinRunV3
-	register  *v3Intent
-	ack       *v3Acknowledgment
-	transfer  *pinStandingTransferV3
+type pinWork struct {
+	scheduled *pinRun
+	register  *intent
+	ack       *acknowledgment
+	transfer  *pinStandingTransfer
 }
 
 // Select an upper bound before queuing, not an operation. Refreshes,
 // withdrawals and retries are selected only after acquiring the
 // shared writer. No request can extend a prior wait or deadline.
-func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, error) {
+func (work pinWork) cutoff(o *clientOwner, until time.Time) (time.Time, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -40,7 +40,7 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 	case work.register != nil:
 		r := work.register
 		if r.permit == nil || r.permit.owner != o || r.permit.original != *r {
-			return time.Time{}, errV3Trust
+			return time.Time{}, errTrust
 		}
 		if err := o.checkOrder(r, now); err != nil {
 			return time.Time{}, err
@@ -52,7 +52,7 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 			limit(r.pair.watch.Deadline())
 		}
 		limit(r.discovery)
-		if r.register.use == v3Once {
+		if r.register.use == useOnce {
 			end, err := r.link.Until(now)
 			if err != nil {
 				return time.Time{}, err
@@ -61,14 +61,14 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 		}
 	case work.ack != nil:
 		e := o.late[work.ack.create]
-		if e == nil || e.Value.(*v3Receipt).pending != work.ack {
-			return time.Time{}, errV3Association
+		if e == nil || e.Value.(*deliveryReceipt).pending != work.ack {
+			return time.Time{}, errAssociation
 		}
-		limit(e.Value.(*v3Receipt).end)
+		limit(e.Value.(*deliveryReceipt).end)
 	default:
 		if work.scheduled != nil {
 			for e := o.receipts.Front(); e != nil; e = e.Next() {
-				v := e.Value.(*v3Receipt)
+				v := e.Value.(*deliveryReceipt)
 				if v.pending != nil && v.end.After(now) {
 					limit(v.end)
 					break
@@ -88,11 +88,13 @@ func (work pinWorkV3) cutoff(o *v3ClientOwner, until time.Time) (time.Time, erro
 	return until, nil
 }
 
-func (work pinWorkV3) seal(o *v3ClientOwner, w *v3BrokerWriter) (*v3Handle, v3Handoff, time.Time, error) {
+func (work pinWork) seal(
+	o *clientOwner, w *brokerWriter,
+) (*registrationHandle, recordHandoff, time.Time, error) {
 	switch {
 	case work.register != nil:
 		if err := work.transfer.check(time.Now()); err != nil {
-			return nil, v3Handoff{}, time.Time{}, err
+			return nil, recordHandoff{}, time.Time{}, err
 		}
 		h, p, err := o.beginWrite(w, *work.register)
 		return h, p, time.Time{}, err
@@ -111,9 +113,9 @@ func (work pinWorkV3) seal(o *v3ClientOwner, w *v3BrokerWriter) (*v3Handle, v3Ha
 // An error after committing a new request must leave no unclaimed
 // handle which can retry, renew or deliver a match. An existing
 // handle retains its own ordered mutation and uncertainty clocks.
-func (p *pinnedV3) sent(
-	ctx context.Context, h *v3Handle, until time.Time, err error,
-	transfer *pinStandingTransferV3,
+func (p *pinned) sent(
+	ctx context.Context, h *registrationHandle, until time.Time, err error,
+	transfer *pinStandingTransfer,
 ) error {
 	o := p.owner
 	o.c.mu.Lock()
@@ -130,7 +132,7 @@ func (p *pinnedV3) sent(
 	}
 	if h != nil {
 		if err == nil && o.draining {
-			err = errV3Closed
+			err = errClosed
 		}
 		if err == nil {
 			err = h.pair.check(o, now)
@@ -142,7 +144,7 @@ func (p *pinnedV3) sent(
 		if t == nil || t.handle != h {
 			// A provisional match or refusal can already be terminal.
 			if err == nil && (!o.tracks(h) || !h.report.end.complete) {
-				err = errV3Association
+				err = errAssociation
 			}
 		} else {
 			if err == nil {
@@ -150,7 +152,7 @@ func (p *pinnedV3) sent(
 			}
 			if err != nil {
 				if h.pair == nil {
-					o.finish(t, now, errV3Uncertain, true)
+					o.finish(t, now, errUncertain, true)
 				} else if !t.change.closing {
 					_ = o.cancelTaskAt(t, now)
 				}
@@ -169,22 +171,26 @@ func (p *pinnedV3) sent(
 	if err == nil {
 		return nil
 	}
-	return errors.Join(errV3Uncertain, err)
+	return errors.Join(errUncertain, err)
 }
 
-func (p *pinnedV3) dispatch(ctx context.Context, work pinWorkV3) (*v3Handle, time.Time, error) {
+func (p *pinned) dispatch(
+	ctx context.Context, work pinWork,
+) (*registrationHandle, time.Time, error) {
 	start := time.Now()
 	if !p.writer.TryLock() {
-		return nil, time.Time{}, errV3Flight
+		return nil, time.Time{}, errFlight
 	}
 	defer p.writer.Unlock()
 	if p.run != nil {
-		return nil, time.Time{}, errV3Flight
+		return nil, time.Time{}, errFlight
 	}
 	return p.dispatchOne(ctx, work, start.Add(time.Second))
 }
 
-func (p *pinnedV3) dispatchOne(ctx context.Context, work pinWorkV3, until time.Time) (*v3Handle, time.Time, error) {
+func (p *pinned) dispatchOne(
+	ctx context.Context, work pinWork, until time.Time,
+) (*registrationHandle, time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
@@ -228,27 +234,29 @@ func (p *pinnedV3) dispatchOne(ctx context.Context, work pinWorkV3, until time.T
 // Sealing can wait on both channel and path ownership. Check the
 // original transfer synchronously again before giving bytes to UDP.
 // The caller still retires a withheld handoff through sent.
-func (work pinWorkV3) write(w *v3BrokerWriter, wire []byte) error {
+func (work pinWork) write(w *brokerWriter, wire []byte) error {
 	if err := work.transfer.check(time.Now()); err != nil {
 		return err
 	}
 	return w.send(wire)
 }
 
-func (p *pinnedV3) begin(ctx context.Context, req v3Intent) (*v3Handle, error) {
-	h, _, err := p.dispatch(ctx, pinWorkV3{register: &req})
+func (p *pinned) begin(
+	ctx context.Context, req intent,
+) (*registrationHandle, error) {
+	h, _, err := p.dispatch(ctx, pinWork{register: &req})
 	return h, err
 }
 
-func (p *pinnedV3) step(ctx context.Context) (time.Time, error) {
-	_, next, err := p.dispatch(ctx, pinWorkV3{})
+func (p *pinned) step(ctx context.Context) (time.Time, error) {
+	_, next, err := p.dispatch(ctx, pinWork{})
 	return next, err
 }
 
-func (p *pinnedV3) ack(ctx context.Context, ack *v3Acknowledgment) error {
+func (p *pinned) ack(ctx context.Context, ack *acknowledgment) error {
 	if ack == nil {
-		return errV3Association
+		return errAssociation
 	}
-	_, _, err := p.dispatch(ctx, pinWorkV3{ack: ack})
+	_, _, err := p.dispatch(ctx, pinWork{ack: ack})
 	return err
 }

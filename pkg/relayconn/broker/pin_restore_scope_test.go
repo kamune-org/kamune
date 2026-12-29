@@ -13,16 +13,16 @@ import (
 	"github.com/kamune-org/kamune/internal/engine"
 )
 
-func TestV3PinnedRestoreScope(t *testing.T) {
+func TestPinnedRestoreScope(t *testing.T) {
 	for _, what := range []string{"unacknowledged", "refresh pending", "expired lease", "withdraw pending", "refusal", "settled", "single", "fresh standing", "revoked grant"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, ls, _ := registrationClockV3(t, nil)
-				l := newContactV3(ls, f.listen, f.dial)
-				ctx := registrationCtxV3(t)
+				f, ls, _ := registrationClock(t, nil)
+				l := newContact(ls, f.listen, f.dial)
+				ctx := registrationCtx(t)
 				if what == "unacknowledged" {
-					watchRestoreV3(f, l, true)
+					watchRestore(f, l, true)
 				}
 				if what == "refusal" {
 					ls.start(t, ctx)
@@ -30,12 +30,12 @@ func TestV3PinnedRestoreScope(t *testing.T) {
 					other := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.41:7571")
 					l = other.pairedContact(t, f.listen, f.dial)
 				}
-				s := standingStartV3(t, ctx, l, l.check.verify)
+				s := standingStart(t, ctx, l, l.check.verify)
 				synctest.Wait()
-				var next *pinStandingV3
+				var next *pinStanding
 				switch what {
 				case "refresh pending", "expired lease":
-					watchRestoreV3(f, l, true)
+					watchRestore(f, l, true)
 					time.Sleep(30 * time.Second)
 					synctest.Wait()
 					a.EqualValues(2, l.sentCount())
@@ -52,20 +52,20 @@ func TestV3PinnedRestoreScope(t *testing.T) {
 					a.EqualValues(1, l.sentCount())
 					a.Equal(1, f.l.service.counts().waiting)
 				case "withdraw pending":
-					watchRestoreV3(f, l, true)
+					watchRestore(f, l, true)
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
+					a.ErrorIs(endStanding(t, s), context.Canceled)
 					synctest.Wait()
 					a.EqualValues(2, l.sentCount())
 				case "settled", "single", "fresh standing":
 					s.stop()
-					a.ErrorIs(endStandingV3(t, s), context.Canceled)
+					a.ErrorIs(endStanding(t, s), context.Canceled)
 					a.NoError(<-s.published.settled)
 					if what == "single" {
 						l.start(t, ctx)
 					}
 					if what == "fresh standing" {
-						next = standingStartV3(t, ctx, l, l.check.verify)
+						next = standingStart(t, ctx, l, l.check.verify)
 					}
 					synctest.Wait()
 				case "revoked grant":
@@ -78,11 +78,11 @@ func TestV3PinnedRestoreScope(t *testing.T) {
 				a.NoError(err)
 				<-l.done
 				f.resetBroker(t)
-				count := watchRestoreV3(f, l, false)
+				count := watchRestore(f, l, false)
 				if next == nil {
 					a.Empty(loss.request.eligible)
 					_, _, err = loss.restore(ctx, s)
-					a.ErrorIs(err, errV3Association)
+					a.ErrorIs(err, errAssociation)
 					a.Zero(count.probe.Load())
 					a.Zero(count.register.Load())
 					return
@@ -90,10 +90,10 @@ func TestV3PinnedRestoreScope(t *testing.T) {
 				a.Len(loss.request.eligible, 1)
 				p, results, err := loss.restore(ctx, s, next)
 				a.NoError(err)
-				a.ErrorIs(results[0].err, errV3Association)
+				a.ErrorIs(results[0].err, errAssociation)
 				a.NoError(results[1].err)
 				active := results[1].listener
-				trackRestoreV3(t, p, active)
+				trackRestore(t, p, active)
 				synctest.Wait()
 				a.Equal(int32(1), count.probe.Load())
 				a.Equal(int32(1), count.register.Load())
@@ -103,37 +103,37 @@ func TestV3PinnedRestoreScope(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRestoreNotInvitation(t *testing.T) {
+func TestPinnedRestoreNotInvitation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		f, ls, _ := registrationClockV3(t, nil)
-		l := newContactV3(ls, f.listen, f.dial)
-		ctx := registrationCtxV3(t)
+		f, ls, _ := registrationClock(t, nil)
+		l := newContact(ls, f.listen, f.dial)
+		ctx := registrationCtx(t)
 		invite, err := l.invite(ctx, uint64(time.Now().Unix()+600))
 		a.NoError(err)
 		a.NoError(l.await(ctx, invite, true))
-		s := standingStartV3(t, ctx, l, l.check.verify)
+		s := standingStart(t, ctx, l, l.check.verify)
 		synctest.Wait()
 		a.Equal(2, f.l.service.counts().waiting)
 		loss, err := l.signalLoss()
 		a.NoError(err)
 		<-l.done
 		a.Len(loss.request.eligible, 1)
-		a.ErrorIs(<-invite.settled, errV3Uncertain)
+		a.ErrorIs(<-invite.settled, errUncertain)
 		f.resetBroker(t)
-		count := watchRestoreV3(f, l, false)
+		count := watchRestore(f, l, false)
 		p, results, err := loss.restore(ctx, s)
 		a.NoError(err)
 		fresh := results[0].listener
-		trackRestoreV3(t, p, fresh)
+		trackRestore(t, p, fresh)
 		synctest.Wait()
 		a.EqualValues(2, s.published.create)
-		a.EqualValues(1, standingCreatesV3(p))
+		a.EqualValues(1, standingCreates(p))
 		a.Equal(int32(1), count.register.Load())
-		a.ErrorIs(p.owner.cancel(invite), errV3Association)
+		a.ErrorIs(p.owner.cancel(invite), errAssociation)
 		a.Equal(1, f.l.service.counts().waiting)
 		fresh.stop()
-		a.ErrorIs(endStandingV3(t, fresh), context.Canceled)
+		a.ErrorIs(endStanding(t, fresh), context.Canceled)
 		a.NoError(<-fresh.published.settled)
 		a.Zero(f.l.service.counts().waiting)
 	})

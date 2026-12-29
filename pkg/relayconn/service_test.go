@@ -27,9 +27,9 @@ func TestServiceAdmission(t *testing.T) {
 	defer policy.Close()
 	rate := admit.Rate{PerSecond: 1, Burst: 8}
 	_, err = NewService(hub, relayleg.ServiceAccess{}, d.Relay(), 1, rate)
-	a.ErrorIs(err, errV3Admission)
+	a.ErrorIs(err, errAdmission)
 	_, err = NewService(hub, policy, d.Relay(), 1, admit.Rate{})
-	a.ErrorIs(err, errV3Admission)
+	a.ErrorIs(err, errAdmission)
 	service, err := NewService(hub, policy, d.Relay(), 1, rate)
 	a.NoError(err)
 	ws := service.WebSocket(t.Context())

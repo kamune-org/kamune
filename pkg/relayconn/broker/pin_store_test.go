@@ -18,7 +18,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func TestV3PinnedSealedUDP(t *testing.T) {
+func TestPinnedSealedUDP(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "broker-client")
 	pass := []byte("test")
@@ -27,14 +27,14 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	b := o.Brokers
-	s := serveV3(t, loopbackV3(t))
-	goal := pinTargetV3(t, s.local, engine.V3Listen)
+	s := serve(t, loopback(t))
+	goal := pinTarget(t, s.local, engine.V3Listen)
 	fp, err := s.signer.Identity().DeploymentFingerprint()
 	a.NoError(err)
 	digest := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fp[:])
 	goal.Address, err = serviceaddr.Parse(goal.Address.Key().String()+"?dp=d1-"+strings.ToLower(digest), serviceaddr.Broker, serviceaddr.Imported)
 	a.NoError(err)
-	d := pinEndpointV3(t, loopbackV3(t), s.local, goal.Role)
+	d := pinEndpoint(t, loopback(t), s.local, goal.Role)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	discovery, err := b.Begin(ctx, goal, attest.PublicIdentity{})
@@ -44,7 +44,7 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	a.Equal(s.signer.Identity(), q.Candidate())
 	retry, err := b.Approve(q, q.Candidate())
 	a.NoError(err)
-	live := pinOpenV3(t, d, retry)
+	live := pinOpen(t, d, retry)
 	cancel()
 	_, err = live.serviceID()
 	a.NoError(err)
@@ -52,28 +52,28 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	<-live.done
 	a.Nil(live.records.ch.keys)
 	_, err = live.serviceID()
-	a.ErrorIs(err, errV3Closed)
+	a.ErrorIs(err, errClosed)
 	next, err := engine.V3TestReopen(path, pass)
 	a.NoError(err)
 	defer func() { a.NoError(next.Close()) }()
 	_, err = next.Brokers.Approve(q, q.Candidate())
 	a.ErrorIs(err, engine.ErrV3Owner)
 	goal.Automatic = true
-	fresh := pinOpenV3(t, d, pinBeginV3(t, next.Brokers, goal, attest.PublicIdentity{}))
+	fresh := pinOpen(t, d, pinBegin(t, next.Brokers, goal, attest.PublicIdentity{}))
 	a.NotEqual(live.channel.Attempt, fresh.channel.Attempt)
 	a.NotEqual(live.channel.Channel, fresh.channel.Channel)
 	a.Equal(s.signer.Identity(), fresh.channel.Identity)
 	// The pin also constrains a new deployment at an unbound key.
 	// An explicit replacement commits this endpoint and pin together.
-	replacement := otherDeploymentV3(t)
-	second := serveAsV3(t, loopbackV3(t), replacement.Broker())
-	selected := pinTargetV3(t, second.local, engine.V3Dial)
+	replacement := otherDeployment(t)
+	second := serveAs(t, loopback(t), replacement.Broker())
+	selected := pinTarget(t, second.local, engine.V3Dial)
 	proposal, err := next.Brokers.Replace(t.Context(), selected, replacement.Identity())
 	a.NoError(err)
 	ticket, err := next.Brokers.Approve(proposal, replacement.Identity())
 	a.NoError(err)
-	driver := pinEndpointV3(t, loopbackV3(t), second.local, selected.Role)
-	adopted := pinOpenV3(t, driver, ticket)
+	driver := pinEndpoint(t, loopback(t), second.local, selected.Role)
+	adopted := pinOpen(t, driver, ticket)
 	<-fresh.done
 	a.Nil(fresh.records.ch.keys)
 	a.Equal(replacement.Identity(), adopted.channel.Identity)
@@ -90,8 +90,8 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	_, err = last.Brokers.Begin(t.Context(), conflict, replacement.Identity())
 	a.ErrorIs(err, servicepin.ErrChanged)
 	selected.Automatic = true
-	dial := pinEndpointV3(t, loopbackV3(t), second.local, selected.Role)
-	final := pinOpenV3(t, dial, pinBeginV3(t, last.Brokers, selected, attest.PublicIdentity{}))
+	dial := pinEndpoint(t, loopback(t), second.local, selected.Role)
+	final := pinOpen(t, dial, pinBegin(t, last.Brokers, selected, attest.PublicIdentity{}))
 	a.Equal(replacement.Identity(), final.channel.Identity)
 	a.NotEqual(adopted.channel.Socket, final.channel.Socket)
 }
@@ -99,13 +99,13 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 // Both sides, including the fresh exchange, all store rechecks,
 // transfer and client grant retirement. Exclude fixture setup,
 // initial enrollment, socket allocation and database reopening.
-func BenchmarkV3PinnedSetup(b *testing.B) {
+func BenchmarkPinnedSetup(b *testing.B) {
 	for _, name := range []string{"memory", "sealed"} {
 		b.Run(name, func(b *testing.B) {
 			a := require.New(b)
 			var pins engine.V3Brokers
 			if name == "memory" {
-				pins = pinPortV3(b)
+				pins = pinPort(b)
 			} else {
 				path := filepath.Join(b.TempDir(), "client")
 				pass := []byte("test")
@@ -116,10 +116,10 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 				pins = o.Brokers
 			}
 			n := udptest.New()
-			s := serveV3(b, socketV3(b, n, serverAddrV3))
-			goal := pinTargetV3(b, s.local, engine.V3Listen)
-			prime := pinEndpointV3(b, socketV3(b, n, clientAddrV3), s.local, goal.Role)
-			pinOpenV3(b, prime, pinBeginV3(b, pins, goal, s.signer.Identity())).close()
+			s := serve(b, testSocket(b, n, serverAddr))
+			goal := pinTarget(b, s.local, engine.V3Listen)
+			prime := pinEndpoint(b, testSocket(b, n, clientAddr), s.local, goal.Role)
+			pinOpen(b, prime, pinBegin(b, pins, goal, s.signer.Identity())).close()
 			var i int
 			b.ReportAllocs()
 			for b.Loop() {
@@ -127,12 +127,12 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 				// Leave ample room under every source and service cap.
 				if i > 0 && i%128 == 0 {
 					s.shutdown()
-					s = serveV3(b, socketV3(b, n, serverAddrV3))
+					s = serve(b, testSocket(b, n, serverAddr))
 				}
-				pc := socketV3(b, n, sourceV3((i%128)*256+1))
-				e, err := openEndpointV3(pc, s.local, pauseV3)
+				pc := testSocket(b, n, source((i%128)*256+1))
+				e, err := openEndpoint(pc, s.local, pause)
 				a.NoError(err)
-				driver := pinDriverV3{endpoint: e, role: goal.Role, policy: prime.policy}
+				driver := pinDriver{endpoint: e, role: goal.Role, policy: prime.policy}
 				i++
 				b.StartTimer()
 				setup, err := pins.Begin(b.Context(), goal, attest.PublicIdentity{})

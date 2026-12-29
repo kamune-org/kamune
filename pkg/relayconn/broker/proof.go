@@ -10,78 +10,78 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func helloV3(id v3ID, n int) ([]byte, error) {
+func hello(id wireID, n int) ([]byte, error) {
 	raw := make([]byte, n)
-	raw[0] = v3Role
+	raw[0] = brokerRole
 	copy(raw[1:17], id[:])
-	if _, err := rand.Read(raw[17:v3KeyAt]); err != nil {
-		return nil, errV3Key
+	if _, err := rand.Read(raw[17:keyAt]); err != nil {
+		return nil, errKey
 	}
 	return raw, nil
 }
 
-func offerV3(id v3ID) ([]byte, hpke.PrivateKey, error) {
-	c, err := helloV3(id, v3CLen)
+func offer(id wireID) ([]byte, hpke.PrivateKey, error) {
+	c, err := hello(id, clientLen)
 	if err != nil {
 		return nil, nil, err
 	}
 	key, err := hpke.MLKEM768X25519().GenerateKey()
 	if err != nil {
-		return nil, nil, errV3Key
+		return nil, nil, errKey
 	}
 	pub := key.PublicKey().Bytes()
-	if len(pub) != v3CLen-v3KeyAt {
-		return nil, nil, errV3Exchange
+	if len(pub) != clientLen-keyAt {
+		return nil, nil, errExchange
 	}
-	copy(c[v3KeyAt:], pub)
+	copy(c[keyAt:], pub)
 	return c, key, nil
 }
 
 // Only the setup owner can consume the completed, cookie-validated
 // assembly. Neither an arbitrary key nor a raw datagram suffices.
-func (a *v3Assembly) answer(
+func (a *assembly) answer(
 	signer peercred.BrokerSigner,
-) ([]byte, *v3Pending, error) {
-	if a.kind != v3Client || a.seen != 3 || len(a.body) != v3CLen {
-		return nil, nil, errV3Flight
+) ([]byte, *setupPending, error) {
+	if a.kind != kindClient || a.seen != 3 || len(a.body) != clientLen {
+		return nil, nil, errFlight
 	}
 	c, h := a.body, a.challenge
-	*a = v3Assembly{}
-	pub, err := hpke.MLKEM768X25519().NewPublicKey(c[v3KeyAt:])
+	*a = assembly{}
+	pub, err := hpke.MLKEM768X25519().NewPublicKey(c[keyAt:])
 	if err != nil {
-		return nil, nil, errV3Exchange
+		return nil, nil, errExchange
 	}
 	id, err := signer.Identity().MarshalBinary()
 	if err != nil {
-		return nil, nil, errV3Identity
+		return nil, nil, errIdentity
 	}
-	s, err := helloV3(h.id(), v3SLen)
+	s, err := hello(h.id(), serverLen)
 	if err != nil {
 		return nil, nil, err
 	}
 	enc, sender, err := hpke.NewSender(pub, hpke.HKDFSHA512(), hpke.ExportOnly(),
 		domain.BrokerKEXInfo.Prefix())
-	if err != nil || len(enc) != v3IdentityAt-v3KeyAt {
-		return nil, nil, errV3Exchange
+	if err != nil || len(enc) != identityAt-keyAt {
+		return nil, nil, errExchange
 	}
-	hs, err := extractV3(sender)
+	hs, err := extract(sender)
 	if err != nil {
-		return nil, nil, errV3Exchange
+		return nil, nil, errExchange
 	}
 	defer clear(hs)
-	copy(s[v3KeyAt:v3IdentityAt], enc)
-	copy(s[v3IdentityAt:v3ProofAt], id)
-	proof, err := signer.SignBroker(h.transcript(c, s[:v3ProofAt], nil))
-	if err != nil || len(proof) != v3FinishedAt-v3ProofAt {
-		return nil, nil, errV3Proof
+	copy(s[keyAt:identityAt], enc)
+	copy(s[identityAt:proofAt], id)
+	proof, err := signer.SignBroker(h.transcript(c, s[:proofAt], nil))
+	if err != nil || len(proof) != finishedAt-proofAt {
+		return nil, nil, errProof
 	}
-	copy(s[v3ProofAt:v3FinishedAt], proof)
-	f, err := finishedV3(hs, domain.BrokerServerFinished.Prefix(),
-		h.transcript(c, s[:v3FinishedAt], nil))
+	copy(s[proofAt:finishedAt], proof)
+	f, err := computeFinished(hs, domain.BrokerServerFinished.Prefix(),
+		h.transcript(c, s[:finishedAt], nil))
 	if err != nil {
 		return nil, nil, err
 	}
-	copy(s[v3FinishedAt:], f)
+	copy(s[finishedAt:], f)
 	clear(f)
 	p, err := h.provisional(hs, c, s)
 	if err != nil {
@@ -90,42 +90,42 @@ func (a *v3Assembly) answer(
 	return s, p, nil
 }
 
-func (a *v3Assembly) verify(
+func (a *assembly) verify(
 	c []byte, key hpke.PrivateKey,
-) (attest.PublicIdentity, *v3Pending, error) {
+) (attest.PublicIdentity, *setupPending, error) {
 	var none attest.PublicIdentity
-	if a.kind != v3Server || a.seen != 0x7f || len(a.body) != v3SLen ||
-		len(c) != v3CLen || key == nil {
-		return none, nil, errV3Flight
+	if a.kind != kindServer || a.seen != 0x7f || len(a.body) != serverLen ||
+		len(c) != clientLen || key == nil {
+		return none, nil, errFlight
 	}
 	s, h := a.body, a.challenge
-	*a = v3Assembly{}
-	id, err := attest.ParsePublicIdentity(s[v3IdentityAt:v3ProofAt])
+	*a = assembly{}
+	id, err := attest.ParsePublicIdentity(s[identityAt:proofAt])
 	if err != nil {
-		return none, nil, errV3Identity
+		return none, nil, errIdentity
 	}
-	t := h.transcript(c, s[:v3ProofAt], nil)
-	if peercred.VerifyBroker(id, t, s[v3ProofAt:v3FinishedAt]) != nil {
-		return none, nil, errV3Proof
+	t := h.transcript(c, s[:proofAt], nil)
+	if peercred.VerifyBroker(id, t, s[proofAt:finishedAt]) != nil {
+		return none, nil, errProof
 	}
-	recipient, err := hpke.NewRecipient(s[v3KeyAt:v3IdentityAt], key,
+	recipient, err := hpke.NewRecipient(s[keyAt:identityAt], key,
 		hpke.HKDFSHA512(), hpke.ExportOnly(), domain.BrokerKEXInfo.Prefix())
 	if err != nil {
-		return none, nil, errV3Exchange
+		return none, nil, errExchange
 	}
-	hs, err := extractV3(recipient)
+	hs, err := extract(recipient)
 	if err != nil {
-		return none, nil, errV3Exchange
+		return none, nil, errExchange
 	}
 	defer clear(hs)
-	want, err := finishedV3(hs, domain.BrokerServerFinished.Prefix(),
-		h.transcript(c, s[:v3FinishedAt], nil))
+	want, err := computeFinished(hs, domain.BrokerServerFinished.Prefix(),
+		h.transcript(c, s[:finishedAt], nil))
 	if err != nil {
 		return none, nil, err
 	}
 	defer clear(want)
-	if !hmac.Equal(want, s[v3FinishedAt:]) {
-		return none, nil, errV3Finished
+	if !hmac.Equal(want, s[finishedAt:]) {
+		return none, nil, errFinished
 	}
 	p, err := h.provisional(hs, c, s)
 	if err != nil {

@@ -13,12 +13,12 @@ import (
 // Reuse one listener socket and selection while the first verifier
 // waits. The second match from the same IP has a fresh dedicated
 // socket, CID and captured association. No earlier marker belongs to it.
-func TestV3PinnedNewParallel(t *testing.T) {
+func TestPinnedNewParallel(t *testing.T) {
 	a := require.New(t)
-	f, prior := pairedFixtureV3(t, true, false)
+	f, prior := pairedFixture(t, true, false)
 	l, d := f.newContacts(t, false)
-	ctx := timedPairCtxV3(t)
-	matchNewV3(t, ctx, l, d)
+	ctx := timedPairCtx(t)
+	matchNew(t, ctx, l, d)
 	entered, resume := l.pauseNew()
 	firstL, firstD := l.startNew(ctx), d.startNew(ctx)
 	select {
@@ -31,17 +31,17 @@ func TestV3PinnedNewParallel(t *testing.T) {
 	beforeL, beforeD := l.local.state(t), d.local.state(t)
 	firstMarker := beforeD.Peers[l.local.id].Markers
 	a.NotZero(firstMarker)
-	second := newContactV3(&registrationSideV3{pinnedV3: l.pinnedV3, route: l.route}, f.listen, f.dial)
-	next := newContactV3(f.freshDial(t, "192.0.2.81:7412"), f.dial, f.listen)
+	second := newContact(&registrationSide{pinned: l.pinned, route: l.route}, f.listen, f.dial)
+	next := newContact(f.freshDial(t, "192.0.2.81:7412"), f.dial, f.listen)
 	a.Equal(d.channel.Observed.Addr(), next.channel.Observed.Addr())
 	a.NotEqual(d.channel.Observed.Port(), next.channel.Observed.Port())
-	matchNewV3(t, ctx, next, second)
+	matchNew(t, ctx, next, second)
 	a.NotEqual(l.h.create, second.h.create)
 	y, z := second.startNew(ctx), next.startNew(ctx)
-	left, right := newResultV3(t, ctx, y), newResultV3(t, ctx, z)
+	left, right := newResult(t, ctx, y), newResult(t, ctx, z)
 	a.NoError(left.err)
 	a.NoError(right.err)
-	newTrafficV3(t, ctx, left.chat, right.chat)
+	newTraffic(t, ctx, left.chat, right.chat)
 	fresh := second.attached(t, beforeL)
 	mid := d.local.state(t)
 	a.Equal(firstMarker, mid.Peers[l.local.id].Markers)
@@ -49,13 +49,13 @@ func TestV3PinnedNewParallel(t *testing.T) {
 	a.Empty(firstL)
 	a.Empty(firstD)
 	resume()
-	x, w := newResultV3(t, ctx, firstL), newResultV3(t, ctx, firstD)
+	x, w := newResult(t, ctx, firstL), newResult(t, ctx, firstD)
 	a.NoError(x.err)
 	a.NoError(w.err)
 	a.False(x.chat.SameSession(left.chat))
-	newTrafficV3(t, ctx, x.chat, w.chat)
-	newTrafficV3(t, ctx, left.chat, right.chat)
-	newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+	newTraffic(t, ctx, x.chat, w.chat)
+	newTraffic(t, ctx, left.chat, right.chat)
+	newTraffic(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 	finalL, finalD := l.local.state(t), d.local.state(t)
 	a.Len(finalL.Sessions, 3)
 	a.Len(finalD.Sessions, 3)
@@ -65,7 +65,7 @@ func TestV3PinnedNewParallel(t *testing.T) {
 			a.True(fresh.Pool != entry.Pool)
 		}
 	}
-	for _, s := range []*newSideV3{l, d, second, next} {
+	for _, s := range []*newSide{l, d, second, next} {
 		s.drained(t)
 		a.Equal(int32(1), s.check.calls.Load())
 	}

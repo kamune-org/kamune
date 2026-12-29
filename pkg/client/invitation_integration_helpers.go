@@ -13,5 +13,5 @@ func (c *V3Client) V3TestBrokerSocket(
 ) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.active.broker.V3TestSocket(socket)
+	c.active.broker.TestSocket(socket)
 }

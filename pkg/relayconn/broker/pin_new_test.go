@@ -11,8 +11,8 @@ import (
 // Spend a single protected reusable match. Only the original peer
 // owner can begin setup. The broker job covers dispatch, never the
 // peer verifier, Confirm or chat. No stream probe precedes ClientHello.
-func (p *pinnedV3) pairedNew(
-	ctx context.Context, h *v3Handle, local peer.V3BrokerPeers,
+func (p *pinned) pairedNew(
+	ctx context.Context, h *registrationHandle, local peer.V3BrokerPeers,
 	verify peer.V3BrokerVerifier,
 ) (peer.V3BrokerChat, error) {
 	a, err := p.launchPair(ctx, h, p.owner.role)
@@ -23,11 +23,11 @@ func (p *pinnedV3) pairedNew(
 	return v.chat, v.err
 }
 
-func (a *pinLaunchV3) runNew(
+func (a *pinLaunch) runNew(
 	ctx context.Context, local peer.V3BrokerPeers, verify peer.V3BrokerVerifier,
-) pinStandingResultV3 {
+) pinStandingResult {
 	defer a.dropUnusedPair()
-	var v pinStandingResultV3
+	var v pinStandingResult
 	v.chat, v.err = a.pair.path.New(ctx, local, verify, func(ctx context.Context) (peer.V3BrokerStream, error) {
 		s, err := a.openPair(ctx)
 		v.transport = err == nil

@@ -21,46 +21,46 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type invitingV3 struct {
-	v3Redacted
-	*pinnedV3
+type inviting struct {
+	redacted
+	*pinned
 	local   engine.V3Owner
-	service *serviceDriverV3
+	service *serviceDriver
 	n       *udptest.Net
 }
 
-func invitationOwnerV3(t testing.TB, n *udptest.Net, s *serviceDriverV3) invitingV3 {
+func invitationOwner(t testing.TB, n *udptest.Net, s *serviceDriver) inviting {
 	t.Helper()
 	a := require.New(t)
 	owner, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
-	return invitationForV3(t, n, s, owner)
+	return invitationFor(t, n, s, owner)
 }
 
-func invitationForV3(t testing.TB, n *udptest.Net, s *serviceDriverV3, owner engine.V3Owner) invitingV3 {
+func invitationFor(t testing.TB, n *udptest.Net, s *serviceDriver, owner engine.V3Owner) inviting {
 	t.Helper()
-	goal := pinTargetV3(t, s.local, engine.V3Listen)
-	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
-	l := pinOpenV3(t, d, pinBeginV3(t, owner.Brokers, goal, s.signer.Identity()))
-	return invitingV3{pinnedV3: l, local: owner, service: s, n: n}
+	goal := pinTarget(t, s.local, engine.V3Listen)
+	d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, goal.Role)
+	l := pinOpen(t, d, pinBegin(t, owner.Brokers, goal, s.signer.Identity()))
+	return inviting{pinned: l, local: owner, service: s, n: n}
 }
 
-func invitingListenerV3(t testing.TB) invitingV3 {
+func invitingListener(t testing.TB) inviting {
 	t.Helper()
 	n := udptest.New()
-	return invitationOwnerV3(t, n, serveV3(t, socketV3(t, n, serverAddrV3)))
+	return invitationOwner(t, n, serve(t, testSocket(t, n, serverAddr)))
 }
 
-func (l invitingV3) create(t testing.TB, lifetime time.Duration) (*v3Handle, string) {
+func (l inviting) create(t testing.TB, lifetime time.Duration) (*registrationHandle, string) {
 	t.Helper()
 	a := require.New(t)
 	h, err := l.invite(t.Context(), uint64(time.Now().Add(lifetime).Unix()))
 	a.NoError(err)
 	before, _, err := l.share(h)
-	a.ErrorIs(err, errV3Lease)
+	a.ErrorIs(err, errLease)
 	a.Empty(before)
-	accepted := l.next(t, h, v3Registered)
+	accepted := l.next(t, h, opRegistered)
 	text, expiry, err := l.share(h)
 	a.NoError(err)
 	a.NotEmpty(text)
@@ -68,12 +68,12 @@ func (l invitingV3) create(t testing.TB, lifetime time.Duration) (*v3Handle, str
 	return h, text
 }
 
-func (l invitingV3) join(t testing.TB, text string, peer attest.PublicIdentity) (*pinnedV3, *v3Handle) {
+func (l inviting) join(t testing.TB, text string, peer attest.PublicIdentity) (*pinned, *registrationHandle) {
 	t.Helper()
 	remote := l.service.local
-	goal := pinTargetV3(t, remote, engine.V3Dial)
-	d := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), remote, goal.Role)
-	p, h, err := d.redeem(t.Context(), pinPortV3(t), goal, l.service.signer.Identity(), peer, text)
+	goal := pinTarget(t, remote, engine.V3Dial)
+	d := pinEndpoint(t, testSocket(t, l.n, otherAddr), remote, goal.Role)
+	p, h, err := d.redeem(t.Context(), pinPort(t), goal, l.service.signer.Identity(), peer, text)
 	require.New(t).NoError(err)
 	t.Cleanup(p.close)
 	return p, h
@@ -81,7 +81,7 @@ func (l invitingV3) join(t testing.TB, text string, peer attest.PublicIdentity) 
 
 // Inspect the intentionally shared copy and the service's decoded
 // Register independently. No raw ticket is an input to the adapter.
-func (l invitingV3) checkRegister(t testing.TB, h *v3Handle, text string) {
+func (l inviting) checkRegister(t testing.TB, h *registrationHandle, text string) {
 	t.Helper()
 	a := require.New(t)
 	data, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimPrefix(text, "kamune://invite/"))
@@ -99,40 +99,40 @@ func (l invitingV3) checkRegister(t testing.TB, h *v3Handle, text string) {
 	r := l.service.registry
 	r.mu.Lock()
 	slot := r.waiting[op.rid]
-	var seen v3Operation
+	var seen operation
 	if slot != nil {
 		seen = slot.serial.origin
 	}
 	r.mu.Unlock()
 	a.NotNil(slot)
 	a.True(seen == op)
-	body, err := seen.encode(v3C2S, v3Once)
+	body, err := seen.encode(c2S, useOnce)
 	a.NoError(err)
 	defer clear(body)
 	a.Len(body, 75)
-	a.True(bytes.Equal(body[v3Prefix:v3Prefix+32], op.rid.value[:]))
+	a.True(bytes.Equal(body[operationPrefix:operationPrefix+32], op.rid.value[:]))
 	a.False(bytes.Contains(body, ticket))
 	a.False(bytes.Contains(body, inviter))
 	a.Zero(seen.instance)
 }
 
-func TestV3PinnedInvitation(t *testing.T) {
+func TestPinnedInvitation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := invitingListenerV3(t)
+		l := invitingListener(t)
 		h, text := l.create(t, 24*time.Hour)
 		l.checkRegister(t, h, text)
 		original := l.owner.live[h.create].change.reg
-		offer := original.offer.(*pinOfferV3)
+		offer := original.offer.(*pinOffer)
 		accepted := original.assoc
 		a.Equal(uint64(l.channel.First.Unix()+3600), accepted.expiry)
 		a.Equal(time.Minute, time.Until(original.lease))
 		copyOfHandle := *h
 		_, _, err := l.share(&copyOfHandle)
-		a.ErrorIs(err, errV3Association)
+		a.ErrorIs(err, errAssociation)
 		time.Sleep(time.Until(original.renew))
 		l.sendDue(t)
-		renewal := l.next(t, h, v3Registered)
+		renewal := l.next(t, h, opRegistered)
 		a.Equal(accepted.instance, renewal.response.instance)
 		again, end, err := l.share(h)
 		a.NoError(err)
@@ -140,8 +140,8 @@ func TestV3PinnedInvitation(t *testing.T) {
 		a.Equal(accepted.expiry, end)
 		peer := l.local.Key.Identity()
 		d, dh := l.join(t, again, peer)
-		right := d.next(t, dh, v3Matched)
-		left := l.next(t, h, v3Matched)
+		right := d.next(t, dh, opMatched)
+		left := l.next(t, h, opMatched)
 		a.Equal(right.response.match, left.response.match)
 		a.Equal(accepted.instance, right.response.instance)
 		a.Equal(accepted.expiry, left.response.expiry)
@@ -154,7 +154,7 @@ func TestV3PinnedInvitation(t *testing.T) {
 		a.Zero(offer.link)
 		a.Zero(original.assoc.register.rid)
 		_, _, err = l.share(h)
-		a.ErrorIs(err, errV3Association)
+		a.ErrorIs(err, errAssociation)
 		a.NoError(d.ack(t.Context(), right.ack))
 		a.NoError(l.ack(t.Context(), left.ack))
 		a.NoError(<-dh.settled)
@@ -165,21 +165,21 @@ func TestV3PinnedInvitation(t *testing.T) {
 	})
 }
 
-func TestV3PinnedInvitationPreflight(t *testing.T) {
+func TestPinnedInvitationPreflight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := invitingListenerV3(t)
+		l := invitingListener(t)
 		h, text := l.create(t, 10*time.Second)
-		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
-		d := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), serverAddrV3, goal.Role)
+		goal := pinTarget(t, serverAddr, engine.V3Dial)
+		d := pinEndpoint(t, testSocket(t, l.n, otherAddr), serverAddr, goal.Role)
 		var packets int
 		l.n.SetFilter(func(from, _ netip.AddrPort, _ []byte) int {
-			if from == otherAddrV3 {
+			if from == otherAddr {
 				packets++
 			}
 			return 1
 		})
-		b := pinPortV3(t)
+		b := pinPort(t)
 		empty, dep := attest.PublicIdentity{}, l.service.signer.Identity()
 		for _, bad := range []struct {
 			owner         engine.V3Brokers
@@ -189,7 +189,7 @@ func TestV3PinnedInvitationPreflight(t *testing.T) {
 			{b, dep, empty, text + "="},
 			{l.local.Brokers, dep, empty, text},
 			{b, empty, empty, text},
-			{b, otherDeploymentV3(t).Identity(), empty, text},
+			{b, otherDeployment(t).Identity(), empty, text},
 			{b, dep, dep, text},
 		} {
 			p, handle, err := d.redeem(t.Context(), bad.owner, goal, bad.service, bad.peer, bad.text)
@@ -203,20 +203,20 @@ func TestV3PinnedInvitationPreflight(t *testing.T) {
 		a.Zero(packets)
 		_, _, err = l.share(h)
 		a.ErrorIs(err, invitation.ErrExpired)
-		a.ErrorIs(<-h.settled, errV3Uncertain)
+		a.ErrorIs(<-h.settled, errUncertain)
 		a.Empty(l.owner.live)
 	})
 }
 
-func TestV3PinnedInvitationCompetingDials(t *testing.T) {
+func TestPinnedInvitationCompetingDials(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := invitingListenerV3(t)
+		l := invitingListener(t)
 		h, text := l.create(t, time.Minute)
-		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
+		goal := pinTarget(t, serverAddr, engine.V3Dial)
 		type result struct {
-			p   *pinnedV3
-			h   *v3Handle
+			p   *pinned
+			h   *registrationHandle
 			err error
 		}
 		done := make(chan result, 2)
@@ -224,9 +224,9 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
 		for i := range 2 {
-			addr := netip.AddrPortFrom(otherAddrV3.Addr(), otherAddrV3.Port()+uint16(i))
-			d := pinEndpointV3(t, socketV3(t, l.n, addr), serverAddrV3, goal.Role)
-			b := pinPortV3(t)
+			addr := netip.AddrPortFrom(otherAddr.Addr(), otherAddr.Port()+uint16(i))
+			d := pinEndpoint(t, testSocket(t, l.n, addr), serverAddr, goal.Role)
+			b := pinPort(t)
 			go func() {
 				<-start
 				p, h, err := d.redeem(ctx, b, goal, l.service.signer.Identity(), attest.PublicIdentity{}, text)
@@ -234,7 +234,7 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 			}()
 		}
 		close(start)
-		winner := l.next(t, h, v3Matched)
+		winner := l.next(t, h, opMatched)
 		a.NoError(l.ack(ctx, winner.ack))
 		var wins int
 		for gc := range 2 {
@@ -245,7 +245,7 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 			a.NoError(err)
 			a.Same(r.h, ev.handle)
 			switch ev.response.kind {
-			case v3Matched:
+			case opMatched:
 				wins++
 				a.Equal(winner.response.match, ev.response.match)
 				a.Equal(winner.response.peer, r.p.channel.Observed)
@@ -253,11 +253,11 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 				a.Zero(ev.delivery.inviter.expected)
 				a.NoError(r.p.ack(ctx, ev.ack))
 				a.NoError(<-r.h.settled)
-			case v3Refused:
-				a.EqualValues(v3Unavailable, ev.response.reason)
+			case opRefused:
+				a.EqualValues(unavailable, ev.response.reason)
 				a.Zero(ev.delivery)
 				a.Nil(ev.ack)
-				a.ErrorIs(<-r.h.settled, errV3Denied)
+				a.ErrorIs(<-r.h.settled, errDenied)
 			default:
 				t.Fatalf("unexpected response on redemption %d", gc)
 			}
@@ -268,41 +268,41 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 	})
 }
 
-func TestV3PinnedInvitationDelayedMatch(t *testing.T) {
+func TestPinnedInvitationDelayedMatch(t *testing.T) {
 	for _, what := range []string{"lease", "invitation", "cancel", "withdraw", "channel"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				l := invitingListenerV3(t)
+				l := invitingListener(t)
 				lifetime := 5 * time.Minute
 				if what == "invitation" {
 					lifetime = 20 * time.Second
 				}
 				h, text := l.create(t, lifetime)
 				r := l.owner.live[h.create].change.reg
-				ticket := r.offer.(*pinOfferV3)
+				ticket := r.offer.(*pinOffer)
 				if what == "channel" {
 					l.close()
 					a.Zero(ticket.link)
-					a.ErrorIs(<-h.settled, errV3Uncertain)
+					a.ErrorIs(<-h.settled, errUncertain)
 					return
 				}
 				if what == "withdraw" {
 					a.NoError(l.owner.cancel(h))
 					a.Zero(ticket.link)
 					_, _, err := l.share(h)
-					a.ErrorIs(err, errV3Association)
+					a.ErrorIs(err, errAssociation)
 					l.sendDue(t)
-					l.next(t, h, v3Withdrawn)
+					l.next(t, h, opWithdrawn)
 					a.NoError(<-h.settled)
 					d, dh := l.join(t, text, attest.PublicIdentity{})
-					refusal := d.next(t, dh, v3Refused)
-					a.EqualValues(v3Unavailable, refusal.response.reason)
+					refusal := d.next(t, dh, opRefused)
+					a.EqualValues(unavailable, refusal.response.reason)
 					return
 				}
 				var delayed []byte
 				l.n.SetFilter(func(_, to netip.AddrPort, raw []byte) int {
-					if to == clientAddrV3 && raw[5] == v3Record {
+					if to == clientAddr && raw[5] == kindRecord {
 						if delayed == nil {
 							delayed = bytes.Clone(raw)
 						}
@@ -311,7 +311,7 @@ func TestV3PinnedInvitationDelayedMatch(t *testing.T) {
 					return 1
 				})
 				d, dh := l.join(t, text, attest.PublicIdentity{})
-				right := d.next(t, dh, v3Matched)
+				right := d.next(t, dh, opMatched)
 				a.NoError(d.ack(t.Context(), right.ack))
 				synctest.Wait()
 				a.NotEmpty(delayed)
@@ -325,7 +325,7 @@ func TestV3PinnedInvitationDelayedMatch(t *testing.T) {
 				a.Zero(ticket.link)
 				synctest.Wait()
 				l.n.SetFilter(nil)
-				l.n.Inject(serverAddrV3, clientAddrV3, delayed)
+				l.n.Inject(serverAddr, clientAddr, delayed)
 				ev, err := l.read(t.Context())
 				a.NoError(err)
 				a.NotNil(ev.ack)
@@ -338,28 +338,28 @@ func TestV3PinnedInvitationDelayedMatch(t *testing.T) {
 					a.Nil(ev.handle)
 					a.Zero(ev.delivery)
 					a.Zero(ev.response)
-					a.ErrorIs(<-h.settled, errV3Uncertain)
+					a.ErrorIs(<-h.settled, errUncertain)
 				}
 			})
 		})
 	}
 }
 
-func TestV3PinnedInvitationOrigins(t *testing.T) {
+func TestPinnedInvitationOrigins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		time.Sleep(950 * time.Millisecond)
 		n := udptest.New()
-		service := serveV3(t, socketV3(t, n, serverAddrV3))
+		service := serve(t, testSocket(t, n, serverAddr))
 		first := true
 		n.SetFilter(func(_, _ netip.AddrPort, raw []byte) int {
-			if raw[5] == v3Confirm && first {
+			if raw[5] == kindConfirm && first {
 				first = false
 				return 0
 			}
 			return 1
 		})
-		l := invitationOwnerV3(t, n, service)
+		l := invitationOwner(t, n, service)
 		a.Greater(time.Now().Unix(), l.channel.First.Unix())
 		_, err := l.invite(t.Context(), uint64(time.Now().Unix()+86401))
 		a.ErrorIs(err, invitation.ErrLifetime)
@@ -380,13 +380,13 @@ func TestV3PinnedInvitationOrigins(t *testing.T) {
 	})
 }
 
-func TestV3PinnedInvitationLoss(t *testing.T) {
+func TestPinnedInvitationLoss(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		l := invitingListenerV3(t)
+		l := invitingListener(t)
 		var original []byte
 		l.n.SetFilter(func(_, to netip.AddrPort, raw []byte) int {
-			if to == clientAddrV3 && raw[5] == v3Record && original == nil {
+			if to == clientAddr && raw[5] == kindRecord && original == nil {
 				original = bytes.Clone(raw)
 				return 0
 			}
@@ -400,32 +400,32 @@ func TestV3PinnedInvitationLoss(t *testing.T) {
 		m := l.owner.live[h.create].change
 		time.Sleep(time.Until(m.retryAt))
 		l.sendDue(t)
-		grant := l.next(t, h, v3Registered)
+		grant := l.next(t, h, opRegistered)
 		a.Equal(first.Add(time.Minute), m.reg.lease)
 		a.EqualValues(1, grant.response.number)
 		text, _, err := l.share(h)
 		a.NoError(err)
 		a.Equal(1, l.service.counts().history)
 		l.n.SetFilter(func(_, to netip.AddrPort, raw []byte) int {
-			if to == otherAddrV3 && raw[5] == v3Record {
+			if to == otherAddr && raw[5] == kindRecord {
 				return 0
 			}
 			return 1
 		})
 		d, dh := l.join(t, text, attest.PublicIdentity{})
-		win := l.next(t, h, v3Matched)
+		win := l.next(t, h, opMatched)
 		a.NoError(l.ack(t.Context(), win.ack))
 		synctest.Wait()
 		l.n.SetFilter(nil)
-		l.n.Inject(serverAddrV3, clientAddrV3, original)
+		l.n.Inject(serverAddr, clientAddr, original)
 		_, err = l.read(t.Context())
-		a.ErrorIs(err, errV3Association)
+		a.ErrorIs(err, errAssociation)
 		_, _, err = l.share(h)
-		a.ErrorIs(err, errV3Association)
+		a.ErrorIs(err, errAssociation)
 		pending := d.owner.live[dh.create].change
 		time.Sleep(time.Until(pending.retryAt))
 		d.sendDue(t)
-		got := d.next(t, dh, v3Matched)
+		got := d.next(t, dh, opMatched)
 		a.Equal(win.response.match, got.response.match)
 		a.True(got.delivery.inviter.present)
 		synctest.Wait()
@@ -439,25 +439,25 @@ func TestV3PinnedInvitationLoss(t *testing.T) {
 		a.NotNil(repeated.ack)
 		a.Nil(repeated.handle)
 		a.Zero(repeated.delivery)
-		a.ErrorIs(d.ack(ctx, got.ack), errV3Association)
+		a.ErrorIs(d.ack(ctx, got.ack), errAssociation)
 		a.NoError(d.ack(ctx, repeated.ack))
 		a.Equal(1, l.service.counts().matches)
 		a.Equal(2, l.service.counts().history)
 	})
 }
 
-func TestV3PinnedInvitationWriterLoss(t *testing.T) {
+func TestPinnedInvitationWriterLoss(t *testing.T) {
 	for _, what := range []string{"cancel", "replacement", "failed write"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
 				n := udptest.New()
-				s := serveV3(t, socketV3(t, n, serverAddrV3))
-				local := pinPortV3(t)
-				goal := pinTargetV3(t, s.local, engine.V3Listen)
-				pc := &earlyReplyV3{PacketConn: socketV3(t, n, clientAddrV3)}
-				driver := pinEndpointV3(t, pc, s.local, goal.Role)
-				p := pinOpenV3(t, driver, pinBeginV3(t, local, goal, s.signer.Identity()))
+				s := serve(t, testSocket(t, n, serverAddr))
+				local := pinPort(t)
+				goal := pinTarget(t, s.local, engine.V3Listen)
+				pc := &earlyReply{PacketConn: testSocket(t, n, clientAddr)}
+				driver := pinEndpoint(t, pc, s.local, goal.Role)
+				p := pinOpen(t, driver, pinBegin(t, local, goal, s.signer.Identity()))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				if what == "failed write" {
@@ -466,11 +466,11 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 				} else {
 					a.NoError(driver.endpoint.acquire(t.Context(), true, time.Time{}))
 				}
-				auth := p.owner.c.binding.authority.(*pinAuthorityV3)
+				auth := p.owner.c.binding.authority.(*pinAuthority)
 				order, err := auth.auth.Issue(p.channel, p.owner.service, uint64(time.Now().Unix()+600))
 				a.NoError(err)
 				defer order.Close()
-				var h *v3Handle
+				var h *registrationHandle
 				result := make(chan error, 1)
 				go func() {
 					var err error
@@ -482,16 +482,16 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 				case "cancel":
 					cancel()
 				case "replacement":
-					fresh := otherDeploymentV3(t)
+					fresh := otherDeployment(t)
 					alt := netip.MustParseAddrPort("198.51.100.2:3001")
-					serveAsV3(t, socketV3(t, n, alt), fresh.Broker())
-					replace := pinTargetV3(t, alt, engine.V3Listen)
+					serveAs(t, testSocket(t, n, alt), fresh.Broker())
+					replace := pinTarget(t, alt, engine.V3Listen)
 					q, err := local.Replace(t.Context(), replace, fresh.Identity())
 					a.NoError(err)
 					setup, err := local.Approve(q, fresh.Identity())
 					a.NoError(err)
-					next := pinEndpointV3(t, socketV3(t, n, otherAddrV3), alt, replace.Role)
-					pinOpenV3(t, next, setup)
+					next := pinEndpoint(t, testSocket(t, n, otherAddr), alt, replace.Role)
+					pinOpen(t, next, setup)
 				}
 				err = <-result
 				a.Nil(h)
@@ -499,10 +499,10 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 				_, used := p.consume(t.Context(), order)
 				a.Error(used)
 				if what == "failed write" {
-					a.ErrorIs(err, errV3Uncertain)
+					a.ErrorIs(err, errUncertain)
 					a.Equal(1, s.counts().waiting)
 					ev, err := p.read(t.Context())
-					a.ErrorIs(err, errV3Association)
+					a.ErrorIs(err, errAssociation)
 					a.Zero(ev)
 					return
 				}
@@ -517,13 +517,13 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 
 // A complete listener set. Measure the share and local import checks
 // separately from service authentication, network and registration.
-func BenchmarkV3PinnedInvitationLink(b *testing.B) {
-	l := invitingListenerV3(b)
-	var h *v3Handle
-	for range v3HandleLimit {
+func BenchmarkPinnedInvitationLink(b *testing.B) {
+	l := invitingListener(b)
+	var h *registrationHandle
+	for range handleLimit {
 		h, _ = l.create(b, 10*time.Minute)
 	}
-	require.New(b).Len(l.owner.live, v3HandleLimit)
+	require.New(b).Len(l.owner.live, handleLimit)
 	b.ReportAllocs()
 	for b.Loop() {
 		text, _, err := l.share(h)

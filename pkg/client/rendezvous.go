@@ -120,7 +120,7 @@ func (c *V3Client) rendezvous(
 // local attachment reported by new/continued so delayed commands cannot
 // cross a reconnect. No callback or application supplies a session ID.
 type v3SavedChat struct {
-	client       broker.V3Client
+	client       broker.Client
 	disableSetup context.CancelFunc
 	service      string
 	attachment   string
@@ -156,7 +156,7 @@ func (c *V3Client) StartPaired(
 	x.saved = s
 	x.setup, s.disableSetup = context.WithCancel(x.ctx)
 	if udp {
-		x.route = new(broker.V3Route)
+		x.route = new(broker.Route)
 		s.client = p.broker
 		s.client.AllowPrivatePeers = r.Endpoint.AllowPrivatePeers
 	}

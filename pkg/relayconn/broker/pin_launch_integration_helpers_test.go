@@ -12,16 +12,16 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath"
 )
 
-func (p *pinnedV3) launch(ctx context.Context, h *v3Handle, side byte) (*pinLaunchV3, error) {
+func (p *pinned) launch(ctx context.Context, h *registrationHandle, side byte) (*pinLaunch, error) {
 	return p.launchFor(ctx, h, side, invitation.Attempt{})
 }
 
-func (p *pinnedV3) dialPath(ctx context.Context, h *v3Handle) (peer.V3BrokerStream, error) {
+func (p *pinned) dialPath(ctx context.Context, h *registrationHandle) (peer.V3BrokerStream, error) {
 	var zero peer.V3BrokerStream
 	if p.driver.role != engine.V3Dial {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
-	a, err := p.launch(ctx, h, v3Dial)
+	a, err := p.launch(ctx, h, roleDial)
 	if err != nil {
 		return zero, err
 	}
@@ -37,13 +37,13 @@ func (p *pinnedV3) dialPath(ctx context.Context, h *v3Handle) (peer.V3BrokerStre
 // One installation before one literal kick. Reserve the shared
 // writer first so no new COOKIE for this fresh secret can have
 // reached the peer before TakeKick. An unsuccessful check is final.
-func (l *pinPathsV3) admit(ctx context.Context, p *pinnedV3, h *v3Handle) (udppath.BrokerSlot, error) {
+func (l *pinPaths) admit(ctx context.Context, p *pinned, h *registrationHandle) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	start := time.Now()
 	if !l.owns(p) {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
-	a, err := p.launch(ctx, h, v3Listen)
+	a, err := p.launch(ctx, h, roleListen)
 	if err != nil {
 		return zero, err
 	}
@@ -56,13 +56,13 @@ func (l *pinPathsV3) admit(ctx context.Context, p *pinnedV3, h *v3Handle) (udppa
 }
 
 // Hold the unpublished path only until the final authority decision.
-func (a *pinLaunchV3) establish(ctx context.Context) (pinHandoffV3, error) {
+func (a *pinLaunch) establish(ctx context.Context) (pinHandoff, error) {
 	m, err := a.invitation()
 	if err != nil {
-		return pinHandoffV3{}, err
+		return pinHandoff{}, err
 	}
 	if m.Attempt != (invitation.Attempt{}) {
-		return pinHandoffV3{}, errV3Association
+		return pinHandoff{}, errAssociation
 	}
 	return a.dialTo(ctx, m)
 }

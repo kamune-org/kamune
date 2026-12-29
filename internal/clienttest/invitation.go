@@ -114,10 +114,10 @@ func BrokerInvitations(t *testing.T, one, two Adapter) {
 	}
 	// Preserve the hostname in the invitation and across resumed setups.
 	addrs[0] = netip.MustParseAddrPort("127.0.0.1:7500")
-	sockets := broker.V3TestSockets(t, addrs...)
+	sockets := broker.TestSockets(t, addrs...)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- broker.V3TestServe(ctx, sockets[addrs[0]], d.Broker()) }()
+	go func() { done <- broker.TestServe(ctx, sockets[addrs[0]], d.Broker()) }()
 	shutdown := sync.OnceFunc(func() {
 		cancel()
 		a.ErrorIs(<-done, context.Canceled)

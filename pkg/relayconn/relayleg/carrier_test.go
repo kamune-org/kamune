@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func streamPairV3(t *testing.T, secure bool) (v3Stream, v3Stream) {
+func streamPair(t *testing.T, secure bool) (streamCarrier, streamCarrier) {
 	t.Helper()
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -33,7 +33,7 @@ func streamPairV3(t *testing.T, secure bool) (v3Stream, v3Stream) {
 	a.NoError(err)
 	t.Cleanup(func() { _ = server.Close() })
 	if !secure {
-		return v3Stream{client}, v3Stream{server}
+		return streamCarrier{client}, streamCarrier{server}
 	}
 	// Trust only this loopback server certificate for the test.
 	issuer := httptest.NewTLSServer(http.NotFoundHandler())
@@ -52,10 +52,10 @@ func streamPairV3(t *testing.T, secure bool) (v3Stream, v3Stream) {
 	a.NoError(<-done)
 	a.NotEmpty(c.ConnectionState().VerifiedChains)
 	a.GreaterOrEqual(c.ConnectionState().Version, uint16(tls.VersionTLS13))
-	return v3Stream{c}, v3Stream{s}
+	return streamCarrier{c}, streamCarrier{s}
 }
 
-func socketPairV3(t *testing.T, secure bool) (v3Socket, v3Socket) {
+func socketPair(t *testing.T, secure bool) (socketCarrier, socketCarrier) {
 	t.Helper()
 	a := require.New(t)
 	type accepted struct {
@@ -87,71 +87,71 @@ func socketPairV3(t *testing.T, secure bool) (v3Socket, v3Socket) {
 	case peer := <-ready:
 		a.NoError(peer.err)
 		t.Cleanup(func() { _ = peer.conn.CloseNow() })
-		return v3Socket{client}, v3Socket{peer.conn}
+		return socketCarrier{client}, socketCarrier{peer.conn}
 	case <-ctx.Done():
 		t.Fatal("no server socket")
-		return v3Socket{}, v3Socket{}
+		return socketCarrier{}, socketCarrier{}
 	}
 }
 
-func helloFrameV3(t *testing.T, from, to v3Carrier, raw []byte, size int) []byte {
+func helloFrame(t *testing.T, from, to frameCarrier, raw []byte, size int) []byte {
 	t.Helper()
 	a := require.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- from.write(ctx, raw) }()
-	b, err := to.read(ctx, v3Bounds{size, size})
+	b, err := to.read(ctx, frameBounds{size, size})
 	a.NoError(err)
 	a.NoError(<-done)
 	a.Equal(raw, b)
 	return b
 }
 
-func TestV3AllCarriers(t *testing.T) {
-	d := deploymentV3(t)
-	private, _ := testAccessV3(t)
+func TestAllCarriers(t *testing.T) {
+	d := deployment(t)
+	private, _ := testAccess(t)
 	for _, transport := range []string{"tcp", "tls", "ws", "wss"} {
-		for _, access := range []v3Access{publicV3(), private} {
+		for _, access := range []accessPolicy{publicAccess(), private} {
 			mode, _ := access.mode()
 			name := map[byte]string{1: "public", 2: "private"}[mode]
 			t.Run(transport+"/"+name, func(t *testing.T) {
 				a := require.New(t)
-				var left, right v3Carrier
+				var left, right frameCarrier
 				if transport == "tcp" || transport == "tls" {
-					left, right = streamPairV3(t, transport == "tls")
+					left, right = streamPair(t, transport == "tls")
 				} else {
-					left, right = socketPairV3(t, transport == "wss")
+					left, right = socketPair(t, transport == "wss")
 				}
-				p, c, err := beginV3(access)
+				p, c, err := begin(access)
 				a.NoError(err)
 				defer p.discard()
-				gotC := helloFrameV3(t, left, right, c, 1286)
-				w, s, err := answerV3(access, d.Relay(), gotC)
+				gotC := helloFrame(t, left, right, c, 1286)
+				w, s, err := answer(access, d.Relay(), gotC)
 				a.NoError(err)
 				defer w.discard()
-				gotS := helloFrameV3(t, right, left, s, 6581)
+				gotS := helloFrame(t, right, left, s, 6581)
 				candidate, err := p.finish(gotS)
 				a.NoError(err)
 				defer candidate.discard()
 				a.Equal(d.Identity(), candidate.client.id)
-				client, err := takeRecordsV3(candidate.client, true, left)
+				client, err := takeRecords(candidate.client, true, left)
 				a.NoError(err)
 				defer client.close()
-				server, err := takeRecordsV3(w.server, false, right)
+				server, err := takeRecords(w.server, false, right)
 				a.NoError(err)
 				defer server.close()
-				registerV3(t, client, server)
-				example := fixturesV3()
-				transferV3(t, server, client, example["matched"])
+				register(t, client, server)
+				example := fixtures()
+				transfer(t, server, client, example["matched"])
 				for _, size := range []int{65447, 65511} {
-					payload := messageV3(bytes.Repeat([]byte{0x42}, size))
+					payload := message(bytes.Repeat([]byte{0x42}, size))
 					a.Len(payload, size+8)
-					transferV3(t, server, client, payload)
-					transferV3(t, client, server, payload)
+					transfer(t, server, client, payload)
+					transfer(t, client, server, payload)
 				}
-				transferV3(t, client, server, example["ping"])
-				transferV3(t, server, client, example["pong"])
+				transfer(t, client, server, example["ping"])
+				transfer(t, server, client, example["pong"])
 				a.Equal(client.leg.c2s, server.leg.c2s)
 				a.Equal(client.leg.s2c, server.leg.s2c)
 			})
@@ -159,14 +159,14 @@ func TestV3AllCarriers(t *testing.T) {
 	}
 }
 
-func TestV3StreamReadsBoundBeforeBody(t *testing.T) {
+func TestStreamReadsBoundBeforeBody(t *testing.T) {
 	for _, tc := range []struct {
-		bound v3Bounds
+		bound frameBounds
 		size  uint16
 	}{
-		{v3Bounds{1286, 1286}, 1285}, {v3Bounds{6581, 6581}, 6582},
-		{v3Bounds{17, 96}, 97}, {v3Bounds{17, 95}, 96},
-		{v3Bounds{17, 65535}, 16}, {v3Bounds{17, 65535}, 0},
+		{frameBounds{1286, 1286}, 1285}, {frameBounds{6581, 6581}, 6582},
+		{frameBounds{17, 96}, 97}, {frameBounds{17, 95}, 96},
+		{frameBounds{17, 65535}, 16}, {frameBounds{17, 65535}, 0},
 	} {
 		a := require.New(t)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -176,8 +176,8 @@ func TestV3StreamReadsBoundBeforeBody(t *testing.T) {
 			_, err := left.Write(binary.BigEndian.AppendUint16(nil, tc.size))
 			done <- err
 		}()
-		b, err := (v3Stream{right}).read(ctx, tc.bound)
-		a.ErrorIs(err, errV3Framing)
+		b, err := (streamCarrier{right}).read(ctx, tc.bound)
+		a.ErrorIs(err, errFraming)
 		a.Nil(b)
 		a.NoError(<-done)
 		cancel()
@@ -186,11 +186,11 @@ func TestV3StreamReadsBoundBeforeBody(t *testing.T) {
 	}
 }
 
-func TestV3TruncatedRecord(t *testing.T) {
+func TestTruncatedRecord(t *testing.T) {
 	for _, raw := range [][]byte{{0}, {0, 56, 1, 2, 3}} {
 		a := require.New(t)
 		left, right := net.Pipe()
-		_, s := testLegsV3(t, v3Stream{left}, v3Stream{right})
+		_, s := testLegs(t, streamCarrier{left}, streamCarrier{right})
 		done := make(chan error, 1)
 		go func() {
 			_, err := left.Write(raw)
@@ -205,7 +205,7 @@ func TestV3TruncatedRecord(t *testing.T) {
 	}
 }
 
-func TestV3SocketRequiresExactlyOneBinaryMessage(t *testing.T) {
+func TestSocketRequiresExactlyOneBinaryMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		kind  websocket.MessageType
@@ -221,7 +221,7 @@ func TestV3SocketRequiresExactlyOneBinaryMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			c, s := socketPairV3(t, false)
+			c, s := socketPair(t, false)
 			ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			defer stop()
 			w, err := c.conn.Writer(ctx, tc.kind)
@@ -232,7 +232,7 @@ func TestV3SocketRequiresExactlyOneBinaryMessage(t *testing.T) {
 				a.NoError(err)
 			}
 			a.NoError(w.Close())
-			raw, err := s.read(ctx, v3Bounds{1286, 1286})
+			raw, err := s.read(ctx, frameBounds{1286, 1286})
 			if tc.valid {
 				a.NoError(err)
 				a.Equal(body, raw)

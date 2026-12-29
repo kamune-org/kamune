@@ -21,10 +21,10 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func pairedFixtureV3(t testing.TB, lowListens, pairOnly bool) (pairFixtureV3, *pairingChatV3) {
+func pairedFixture(t testing.TB, lowListens, pairOnly bool) (pairFixture, *pairingChat) {
 	t.Helper()
-	f := pairingFixtureV3(t, lowListens)
-	c := f.connect(t, otherAddrV3)
+	f := pairingFixture(t, lowListens)
+	c := f.connect(t, otherAddr)
 	c.selectPair(t, true)
 	c.authorize(t)
 	c.confirm(t)
@@ -36,37 +36,37 @@ func pairedFixtureV3(t testing.TB, lowListens, pairOnly bool) (pairFixtureV3, *p
 	return f, c
 }
 
-func (l invitingV3) openRoute(t testing.TB, local chatLocalV3, role engine.V3BrokerRole, addr string) *pinnedV3 {
+func (l inviting) openRoute(t testing.TB, local chatLocal, role engine.V3BrokerRole, addr string) *pinned {
 	t.Helper()
-	target := pinTargetV3(t, l.service.local, role)
+	target := pinTarget(t, l.service.local, role)
 	target.Automatic = true
-	d := pinEndpointV3(t, socketV3(t, l.n, netip.MustParseAddrPort(addr)), l.service.local, role)
-	p := pinOpenV3(t, d, pinBeginV3(t, local.store.Brokers, target, attest.PublicIdentity{}))
+	d := pinEndpoint(t, testSocket(t, l.n, netip.MustParseAddrPort(addr)), l.service.local, role)
+	p := pinOpen(t, d, pinBegin(t, local.store.Brokers, target, attest.PublicIdentity{}))
 	require.New(t).NoError(p.automate())
 	return p
 }
 
-func (p *pinnedV3) routeFor(t testing.TB, local, remote chatLocalV3) peer.V3BrokerRoute {
+func (p *pinned) routeFor(t testing.TB, local, remote chatLocal) peer.V3BrokerRoute {
 	t.Helper()
-	target := pinTargetV3(t, p.owner.route.remote, p.driver.role)
+	target := pinTarget(t, p.owner.route.remote, p.driver.role)
 	q, err := p.selectRoute(t.Context(), local.peers, remote.id, target)
 	require.New(t).NoError(err)
 	t.Cleanup(q.Close)
 	return q
 }
 
-func routeOrderV3(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRouteOrder {
+func routeOrder(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRouteOrder {
 	t.Helper()
-	q, err := choice.Order(timedPairCtxV3(t))
+	q, err := choice.Order(timedPairCtx(t))
 	require.New(t).NoError(err)
 	t.Cleanup(q.Discard)
 	return q
 }
 
-func (p *pinnedV3) deriveRoute(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRID {
+func (p *pinned) deriveRoute(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRID {
 	t.Helper()
 	a := require.New(t)
-	prep, err := p.prepareRoute(routeOrderV3(t, choice))
+	prep, err := p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
 	defer prep.finish()
 	got, err := prep.take()
@@ -77,7 +77,7 @@ func (p *pinnedV3) deriveRoute(t testing.TB, choice peer.V3BrokerRoute) peer.V3B
 	return got
 }
 
-func (p *pinnedV3) noRouteTraffic(t testing.TB) {
+func (p *pinned) noRouteTraffic(t testing.TB) {
 	t.Helper()
 	o := p.owner
 	c := o.c
@@ -97,7 +97,7 @@ func (p *pinnedV3) noRouteTraffic(t testing.TB) {
 	a.Equal(c.start, c.active)
 }
 
-func TestV3PinnedRouteDirections(t *testing.T) {
+func TestPinnedRouteDirections(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		lowListens, pairOnly bool
@@ -107,15 +107,15 @@ func TestV3PinnedRouteDirections(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			f, c := pairedFixtureV3(t, tc.lowListens, tc.pairOnly)
+			f, c := pairedFixture(t, tc.lowListens, tc.pairOnly)
 			l, d := f.listen, f.dial
-			goal := pinTargetV3(t, f.l.service.local, engine.V3Dial)
-			want := errV3Limit
+			goal := pinTarget(t, f.l.service.local, engine.V3Dial)
+			want := errLimit
 			if tc.pairOnly {
 				// A closed peer stream releases its dedicated socket. Join
 				// the signaling retirement before testing the old channel.
 				c.redeemer.p.close()
-				want = errV3Closed
+				want = errClosed
 			}
 			_, err := c.redeemer.p.selectRoute(t.Context(), d.peers, l.id, goal)
 			a.ErrorIs(err, want)
@@ -135,12 +135,12 @@ func TestV3PinnedRouteDirections(t *testing.T) {
 			original := f.l.deriveRoute(t, f.l.routeFor(t, l, d))
 			defer clear(original.RID[:])
 			a.True(first.RID == original.RID && first.Life != original.Life)
-			for _, p := range []*pinnedV3{listen, dial, back, returning} {
+			for _, p := range []*pinned{listen, dial, back, returning} {
 				p.noRouteTraffic(t)
 			}
 			a.Zero(f.l.service.counts().waiting)
 			if tc.pairOnly {
-				for _, side := range []chatLocalV3{l, d} {
+				for _, side := range []chatLocal{l, d} {
 					s := side.state(t)
 					a.Len(s.Sessions, 1)
 					for _, session := range s.Sessions {
@@ -155,19 +155,19 @@ func TestV3PinnedRouteDirections(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRouteChoice(t *testing.T) {
+func TestPinnedRouteChoice(t *testing.T) {
 	a := require.New(t)
-	f, c := pairedFixtureV3(t, true, false)
+	f, c := pairedFixture(t, true, false)
 	l, d := f.listen, f.dial
 	p := f.l.openRoute(t, l, engine.V3Listen, "192.0.2.80:7410")
-	goal := pinTargetV3(t, f.l.service.local, engine.V3Listen)
+	goal := pinTarget(t, f.l.service.local, engine.V3Listen)
 	_, err := p.selectRoute(t.Context(), d.peers, l.id, goal)
 	a.ErrorIs(err, engine.ErrV3Grant)
 	_, err = p.selectRoute(t.Context(), l.peers, l.id, goal)
 	a.ErrorIs(err, peer.ErrPeerKeyMismatch)
 	goal.Role = engine.V3Dial
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
-	a.ErrorIs(err, errV3Trust)
+	a.ErrorIs(err, errTrust)
 	goal.Role = engine.V3Listen
 	goal.Installation[0]++
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
@@ -178,19 +178,19 @@ func TestV3PinnedRouteChoice(t *testing.T) {
 	_, err = p.selectRoute(ctx, l.peers, d.id, goal)
 	a.ErrorIs(err, context.Canceled)
 	choice := p.routeFor(t, l, d)
-	mixed := routeOrderV3(t, choice)
+	mixed := routeOrder(t, choice)
 	_, err = f.l.prepareRoute(mixed)
 	a.ErrorIs(err, engine.ErrV3Grant)
 	_, err = p.prepareRoute(mixed)
 	a.ErrorIs(err, peer.ErrRouting)
-	prep, err := p.prepareRoute(routeOrderV3(t, choice))
+	prep, err := p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
 	defer prep.finish()
-	other := routeOrderV3(t, choice)
+	other := routeOrder(t, choice)
 	_, err = p.prepareRoute(other)
-	a.ErrorIs(err, errV3Flight)
+	a.ErrorIs(err, errFlight)
 	_, err = p.invite(t.Context(), uint64(time.Now().Unix()+60))
-	a.ErrorIs(err, errV3Flight)
+	a.ErrorIs(err, errFlight)
 	for _, v := range []any{prep, prep.held, choice, other} {
 		a.Equal("[redacted]", fmt.Sprintf("%#v", v))
 		a.Equal("[redacted]", slog.AnyValue(v).Resolve().String())
@@ -206,44 +206,44 @@ func TestV3PinnedRouteChoice(t *testing.T) {
 	a.ErrorIs(err, peer.ErrRouting)
 	p.noRouteTraffic(t)
 	reselected := p.routeFor(t, l, d)
-	next, err := p.prepareRoute(routeOrderV3(t, reselected))
+	next, err := p.prepareRoute(routeOrder(t, reselected))
 	a.NoError(err)
 	defer next.finish()
 	prep.finish()
 	_, err = prep.take()
-	a.ErrorIs(err, errV3Flight)
+	a.ErrorIs(err, errFlight)
 	f.l.replaceGrant(t, l.store.Brokers, engine.V3Listen)
 	_, err = next.take()
 	a.Error(err)
 	next.finish()
-	_, err = reselected.Order(timedPairCtxV3(t))
+	_, err = reselected.Order(timedPairCtx(t))
 	a.ErrorIs(err, engine.ErrV3Grant)
 	c.hi.message(t, c.lo)
 }
 
-func TestV3PinnedRouteCapacity(t *testing.T) {
+func TestPinnedRouteCapacity(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(*v3ClientOwner)
+		edit func(*clientOwner)
 		want error
 	}{
-		{"room", func(o *v3ClientOwner) { o.c.tx = v3Usage{98, 940}; o.c.rx = v3Usage{98, 929}; o.c.window.top = 98 }, nil},
-		{"send last record", func(o *v3ClientOwner) { o.c.tx.records = 99 }, errV3Exhausted},
-		{"receive last record", func(o *v3ClientOwner) { o.c.rx.records = 99 }, errV3Exhausted},
-		{"send exact bytes", func(o *v3ClientOwner) { o.c.tx.bytes = 941 }, errV3Exhausted},
-		{"send short", func(o *v3ClientOwner) { o.c.tx.bytes = 942 }, errV3Exhausted},
-		{"receive exact bytes", func(o *v3ClientOwner) { o.c.rx.bytes = 930 }, errV3Exhausted},
-		{"receive short", func(o *v3ClientOwner) { o.c.rx.bytes = 931 }, errV3Exhausted},
-		{"only old gaps", func(o *v3ClientOwner) { o.c.window.top = 100 }, errV3Exhausted},
-		{"last window", func(o *v3ClientOwner) { o.c.window = v3Window{99, math.MaxUint64} }, errV3Exhausted},
-		{"create", func(o *v3ClientOwner) { o.ids.create = math.MaxUint64 }, errV3Exhausted},
-		{"operation", func(o *v3ClientOwner) { o.ids.operation = math.MaxUint64 }, errV3Exhausted},
-		{"spent dial", func(o *v3ClientOwner) { o.role = v3Dial; o.ids.create = 1 }, errV3Limit},
+		{"room", func(o *clientOwner) { o.c.tx = usage{98, 940}; o.c.rx = usage{98, 929}; o.c.window.top = 98 }, nil},
+		{"send last record", func(o *clientOwner) { o.c.tx.records = 99 }, errExhausted},
+		{"receive last record", func(o *clientOwner) { o.c.rx.records = 99 }, errExhausted},
+		{"send exact bytes", func(o *clientOwner) { o.c.tx.bytes = 941 }, errExhausted},
+		{"send short", func(o *clientOwner) { o.c.tx.bytes = 942 }, errExhausted},
+		{"receive exact bytes", func(o *clientOwner) { o.c.rx.bytes = 930 }, errExhausted},
+		{"receive short", func(o *clientOwner) { o.c.rx.bytes = 931 }, errExhausted},
+		{"only old gaps", func(o *clientOwner) { o.c.window.top = 100 }, errExhausted},
+		{"last window", func(o *clientOwner) { o.c.window = replayWindow{99, math.MaxUint64} }, errExhausted},
+		{"create", func(o *clientOwner) { o.ids.create = math.MaxUint64 }, errExhausted},
+		{"operation", func(o *clientOwner) { o.ids.operation = math.MaxUint64 }, errExhausted},
+		{"spent dial", func(o *clientOwner) { o.role = roleDial; o.ids.create = 1 }, errLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			c := &v3Channel{limits: v3Limits{records: 100, bytes: 1000}}
-			o := &v3ClientOwner{c: c, role: v3Listen}
+			c := &channelState{limits: channelLimits{records: 100, bytes: 1000}}
+			o := &clientOwner{c: c, role: roleListen}
 			tc.edit(o)
 			tx, rx, w, ids := c.tx, c.rx, c.window, o.ids
 			a.ErrorIs(o.routeCapacity(), tc.want)
@@ -252,9 +252,9 @@ func TestV3PinnedRouteCapacity(t *testing.T) {
 	}
 }
 
-func TestV3PinnedRouteRecheck(t *testing.T) {
+func TestPinnedRouteRecheck(t *testing.T) {
 	a := require.New(t)
-	f, _ := pairedFixtureV3(t, true, true)
+	f, _ := pairedFixture(t, true, true)
 	p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.80:7410")
 	choice := p.routeFor(t, f.listen, f.dial)
 	o := p.owner
@@ -264,25 +264,25 @@ func TestV3PinnedRouteRecheck(t *testing.T) {
 		o.results.launches = n
 		c.mu.Unlock()
 	}
-	setLaunches(v3HandleLimit - 1)
-	q, err := p.prepareRoute(routeOrderV3(t, choice))
+	setLaunches(handleLimit - 1)
+	q, err := p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
 	defer q.finish()
-	setLaunches(v3HandleLimit)
+	setLaunches(handleLimit)
 	_, err = q.take()
-	a.ErrorIs(err, errV3Limit)
+	a.ErrorIs(err, errLimit)
 	setLaunches(0)
 	_, err = q.take()
 	a.ErrorIs(err, peer.ErrRouting)
 	q.finish()
-	setLaunches(v3HandleLimit)
-	order := routeOrderV3(t, choice)
+	setLaunches(handleLimit)
+	order := routeOrder(t, choice)
 	_, err = p.prepareRoute(order)
-	a.ErrorIs(err, errV3Limit)
+	a.ErrorIs(err, errLimit)
 	setLaunches(0)
 	_, err = p.prepareRoute(order)
 	a.ErrorIs(err, peer.ErrRouting)
-	ctx, cancel := context.WithCancel(timedPairCtxV3(t))
+	ctx, cancel := context.WithCancel(timedPairCtx(t))
 	defer cancel()
 	order, err = choice.Order(ctx)
 	a.NoError(err)
@@ -294,17 +294,17 @@ func TestV3PinnedRouteRecheck(t *testing.T) {
 	a.ErrorIs(err, context.Canceled)
 	q.finish()
 	p.noRouteTraffic(t)
-	q, err = p.prepareRoute(routeOrderV3(t, choice))
+	q, err = p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
 	defer q.finish()
 	c.mu.Lock()
 	c.tx.records = c.limits.records - 1
 	c.mu.Unlock()
 	_, err = q.take()
-	a.ErrorIs(err, errV3Exhausted)
+	a.ErrorIs(err, errExhausted)
 	q.finish()
-	_, err = p.prepareRoute(routeOrderV3(t, choice))
-	a.ErrorIs(err, errV3Exhausted)
+	_, err = p.prepareRoute(routeOrder(t, choice))
+	a.ErrorIs(err, errExhausted)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	a.NoError(o.check())
@@ -315,18 +315,18 @@ func TestV3PinnedRouteRecheck(t *testing.T) {
 	a.Equal(c.start, c.active)
 }
 
-func TestV3PinnedRouteCopies(t *testing.T) {
+func TestPinnedRouteCopies(t *testing.T) {
 	a := require.New(t)
-	f, _ := pairedFixtureV3(t, true, true)
+	f, _ := pairedFixture(t, true, true)
 	p := f.l.openRoute(t, f.dial, engine.V3Dial, "192.0.2.81:7411")
 	choice := p.routeFor(t, f.dial, f.listen)
-	r, err := p.prepareRoute(routeOrderV3(t, choice))
+	r, err := p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
 	defer r.finish()
 	stale := *r
 	stale.finish()
 	_, err = stale.take()
-	a.ErrorIs(err, errV3Flight)
+	a.ErrorIs(err, errFlight)
 	var wg sync.WaitGroup
 	var used [16]peer.V3BrokerRID
 	for i := range used {
@@ -345,8 +345,8 @@ func TestV3PinnedRouteCopies(t *testing.T) {
 	p.noRouteTraffic(t)
 }
 
-func BenchmarkV3PinnedRoute(b *testing.B) {
-	f, _ := pairedFixtureV3(b, true, true)
+func BenchmarkPinnedRoute(b *testing.B) {
+	f, _ := pairedFixture(b, true, true)
 	p := f.l.openRoute(b, f.listen, engine.V3Listen, "192.0.2.80:7410")
 	choice := p.routeFor(b, f.listen, f.dial)
 	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)

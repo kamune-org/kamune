@@ -16,18 +16,18 @@ import (
 	"github.com/kamune-org/kamune/internal/peer"
 )
 
-func (f pairFixtureV3) dialSource(t testing.TB) pinFreshDialV3 {
+func (f pairFixture) dialSource(t testing.TB) pinFreshDial {
 	t.Helper()
-	policy, err := (v3AddressConfig{}).bind(f.l.service.local, nil)
+	policy, err := (addressConfig{}).bind(f.l.service.local, nil)
 	require.New(t).NoError(err)
-	return pinFreshDialV3{policy: policy, socket: func(context.Context) (net.PacketConn, error) {
+	return pinFreshDial{policy: policy, socket: func(context.Context) (net.PacketConn, error) {
 		return f.l.n.Listen("192.0.2.99:0")
 	}}
 }
 
-func (f pairFixtureV3) dialChoice(t testing.TB) peer.V3BrokerDialChoice {
+func (f pairFixture) dialChoice(t testing.TB) peer.V3BrokerDialChoice {
 	t.Helper()
-	target := pinTargetV3(t, f.l.service.local, engine.V3Dial)
+	target := pinTarget(t, f.l.service.local, engine.V3Dial)
 	target.Automatic = true
 	c, err := f.dial.peers.SelectBrokerDial(t.Context(), f.listen.id, target)
 	require.New(t).NoError(err)
@@ -38,16 +38,16 @@ func (f pairFixtureV3) dialChoice(t testing.TB) peer.V3BrokerDialChoice {
 // A real conflicting dialer owns the first registration. An
 // authenticated Busy must leave that registration alone. Release
 // it and start a listener for the same contact during rediscovery.
-func TestV3PinnedFreshDialBusy(t *testing.T) {
+func TestPinnedFreshDialBusy(t *testing.T) {
 	a := require.New(t)
-	f, prior := pairedFixtureV3(t, true, false)
-	ctx := timedPairCtxV3(t)
+	f, prior := pairedFixture(t, true, false)
+	ctx := timedPairCtx(t)
 	l, occupied := f.newContacts(t, false)
-	loseChatV3(t, ctx, prior)
+	loseChat(t, ctx, prior)
 	occupied.start(t, ctx)
 	a.NoError(occupied.await(ctx, occupied.h, true))
 	c, d := f.dialChoice(t), f.dialSource(t)
-	var s *pinStandingV3
+	var s *pinStanding
 	var wait peer.V3BrokerWait
 	var ended time.Time
 	var limit time.Time
@@ -63,17 +63,17 @@ func TestV3PinnedFreshDialBusy(t *testing.T) {
 				return d.connect(service, setup, bind, consume)
 			}
 			if attempts != 1 {
-				return errV3Flight
+				return errFlight
 			}
 			limit = end
 			err := d.connect(service, setup, bind, consume)
 			ended = time.Now()
 			a.Equal(peer.ErrBrokerTransient, err)
-			a.True(statusV3(t, occupied.owner, occupied.h).lease.After(time.Now()))
+			a.True(status(t, occupied.owner, occupied.h).lease.After(time.Now()))
 			occupied.route.Close()
 			a.NoError(<-occupied.h.settled)
-			s = standingStartV3(t, ctx, l, l.check.verify)
-			standingLeaseV3(t, ctx, l, 1)
+			s = standingStart(t, ctx, l, l.check.verify)
+			standingLease(t, ctx, l, 1)
 			var startErr error
 			wait, startErr = s.wait(ctx, prior.lo.V3BrokerChat, false)
 			a.NoError(startErr)
@@ -82,27 +82,27 @@ func TestV3PinnedFreshDialBusy(t *testing.T) {
 	a.NoError(err)
 	t.Cleanup(x.Interrupt)
 	a.Equal(peer.V3BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
-	y := standingResultV3(t, ctx, s)
+	y := standingResult(t, ctx, s)
 	a.NoError(y.err)
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok && x.SameSession(prior.hi.V3BrokerChat))
-	newTrafficV3(t, ctx, x, y.chat)
+	newTraffic(t, ctx, x, y.chat)
 }
 
 // Silence after the first protected write cannot prove that no
 // registration exists. Even cancellation must preserve uncertainty.
-func TestV3PinnedFreshDialUncertain(t *testing.T) {
+func TestPinnedFreshDialUncertain(t *testing.T) {
 	a := require.New(t)
-	f, prior := pairedFixtureV3(t, true, false)
-	ctx, cancel := context.WithCancel(timedPairCtxV3(t))
+	f, prior := pairedFixture(t, true, false)
+	ctx, cancel := context.WithCancel(timedPairCtx(t))
 	defer cancel()
-	loseChatV3(t, ctx, prior)
+	loseChat(t, ctx, prior)
 	c, d := f.dialChoice(t), f.dialSource(t)
 	addr := netip.MustParseAddrPort("192.0.2.99:7800")
 	d.socket = func(context.Context) (net.PacketConn, error) { return f.l.n.Listen(addr.String()) }
 	f.l.n.SetFilter(func(from, to netip.AddrPort, raw []byte) int {
-		if to == addr && from == f.l.service.local && len(raw) >= v3Header && raw[5] == v3Record {
+		if to == addr && from == f.l.service.local && len(raw) >= headerSize && raw[5] == kindRecord {
 			cancel()
 			return 0
 		}
@@ -112,7 +112,7 @@ func TestV3PinnedFreshDialUncertain(t *testing.T) {
 		t.Error("uncertain registration reached verifier")
 		return peer.ErrVerification
 	}, d.connect)
-	a.ErrorIs(err, errV3Uncertain)
+	a.ErrorIs(err, errUncertain)
 	a.ErrorIs(err, context.Canceled)
 	a.Zero(x)
 	a.Equal(peer.V3BrokerDialReport{Attempts: 1}, report)
@@ -121,15 +121,15 @@ func TestV3PinnedFreshDialUncertain(t *testing.T) {
 	a.NoError(again.Close())
 }
 
-func TestV3PinnedFreshDialSilence(t *testing.T) {
+func TestPinnedFreshDialSilence(t *testing.T) {
 	for _, what := range []string{"setup", "caller", "revoked"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				f, _, _ := registrationClockV3(t, nil)
-				budget := 2 * v3SetupBudget
+				f, _, _ := registrationClock(t, nil)
+				budget := 2 * setupBudget
 				if what == "caller" {
-					budget = v3SetupBudget
+					budget = setupBudget
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), budget)
 				defer cancel()
@@ -137,7 +137,7 @@ func TestV3PinnedFreshDialSilence(t *testing.T) {
 				o := f.dial.store
 				pin, err := o.Pins.Snapshot(ctx)
 				a.NoError(err)
-				target := pinTargetV3(t, f.l.service.local, engine.V3Dial)
+				target := pinTarget(t, f.l.service.local, engine.V3Dial)
 				target.Automatic = true
 				pref, err := o.Ledger.SelectBrokerDial(ctx, o.Brokers, pin, target)
 				a.NoError(err)
@@ -155,8 +155,8 @@ func TestV3PinnedFreshDialSilence(t *testing.T) {
 					time.AfterFunc(time.Second, setup.Cancel)
 				}
 				err = d.connect(ctx, setup, func(engine.V3BrokerAuthority, engine.V3BrokerChannel, [32]byte) (peer.V3BrokerRouteOrder, error) {
-					return peer.V3BrokerRouteOrder{}, errV3Association
-				}, func(peer.V3BrokerPairPath, peer.V3BrokerOpen) error { return errV3Association })
+					return peer.V3BrokerRouteOrder{}, errAssociation
+				}, func(peer.V3BrokerPairPath, peer.V3BrokerOpen) error { return errAssociation })
 				if what == "setup" {
 					a.Equal(peer.ErrBrokerTransient, err)
 				} else {
@@ -166,22 +166,22 @@ func TestV3PinnedFreshDialSilence(t *testing.T) {
 				if what == "revoked" {
 					a.Equal(time.Second, time.Since(start))
 				} else {
-					a.Equal(v3SetupBudget, time.Since(start))
+					a.Equal(setupBudget, time.Since(start))
 				}
 			})
 		})
 	}
 }
 
-func TestV3PinnedFreshDialRefusals(t *testing.T) {
+func TestPinnedFreshDialRefusals(t *testing.T) {
 	a := require.New(t)
-	for reason := byte(0); reason <= v3Unknown; reason++ {
-		end := v3Terminal{request: v3Register, response: v3Refused, reason: reason, complete: true, cause: errV3Denied}
-		a.Equal(reason >= v3Invalid && reason <= v3Quota, knownDialResultV3(end))
-		a.Equal(reason == v3Busy || reason == v3Unavailable || reason == v3Capacity || reason == v3Quota,
-			retryRegisterV3(v3HandleState{end: end}))
-		end.request = v3Withdraw
-		a.False(knownDialResultV3(end))
-		a.False(retryRegisterV3(v3HandleState{end: end}))
+	for reason := byte(0); reason <= unknown; reason++ {
+		end := terminalResult{request: opRegister, response: opRefused, reason: reason, complete: true, cause: errDenied}
+		a.Equal(reason >= invalid && reason <= rateQuota, knownDialResult(end))
+		a.Equal(reason == busy || reason == unavailable || reason == capacity || reason == rateQuota,
+			retryRegister(handleState{end: end}))
+		end.request = opWithdraw
+		a.False(knownDialResult(end))
+		a.False(retryRegister(handleState{end: end}))
 	}
 }

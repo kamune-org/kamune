@@ -10,30 +10,30 @@ import (
 	"github.com/kamune-org/kamune/internal/invitation"
 )
 
-const v3HandleLimit = 256
+const handleLimit = 256
 
 var (
-	errV3Uncertain = errors.New("broker outcome unknown")
-	errV3Denied    = errors.New("broker registration refused")
+	errUncertain = errors.New("broker outcome unknown")
+	errDenied    = errors.New("broker registration refused")
 )
 
 // Only the tagged adapter implements this private check. It samples
 // the decision instant and irrevocable loss signals. It must never
 // enter a store transaction or call out to application code.
-type v3ClientAuthority interface {
-	decide(*v3ClientOwner) (time.Time, error)
+type clientAuthority interface {
+	decide(*clientOwner) (time.Time, error)
 }
 
 // Static fixtures have no active authority. The tagged owner installs
 // one before any record can be used.
-type v3ClientBinding struct {
-	v3Redacted
-	authority v3ClientAuthority
-	owner     *v3ClientOwner
+type clientBinding struct {
+	redacted
+	authority clientAuthority
+	owner     *clientOwner
 	service   [32]byte
 }
 
-func (c *v3Channel) owned() bool {
+func (c *channelState) owned() bool {
 	return c.binding != nil && c.binding.owner != nil
 }
 
@@ -41,19 +41,19 @@ func (c *v3Channel) owned() bool {
 // mutex serializes all transitions, including local revocation. A change
 // of service authorization, socket or address policy retires this owner.
 // Revoke one registration by cancelling that exact handle.
-type v3ClientOwner struct {
-	v3Redacted
-	results  *v3Results
-	c        *v3Channel
-	live     map[uint64]*v3Task
+type clientOwner struct {
+	redacted
+	results  *registrationResults
+	c        *channelState
+	live     map[uint64]*task
 	late     map[uint64]*list.Element
 	wake     chan struct{}
 	ended    chan struct{}
 	active   list.List
 	receipts list.List
-	policy   v3AddressPolicy
-	route    v3Route
-	ids      v3Counters
+	policy   addressPolicy
+	route    wireRoute
+	ids      operationCounters
 	service  [32]byte
 	role     byte
 	loss     uint8
@@ -66,22 +66,22 @@ type v3ClientOwner struct {
 // supplies approvals. All copies spend the same permission. Keep
 // retries inside the existing handle. Never reissue an invitation
 // or restart discovery from an old permission.
-type v3Permit struct {
-	v3Redacted
-	owner    *v3ClientOwner
-	original v3Intent
+type permit struct {
+	redacted
+	owner    *clientOwner
+	original intent
 }
 
-type v3Intent struct {
-	v3Redacted
-	offer     v3OfferOwner
-	pair      *v3RouteGuard
+type intent struct {
+	redacted
+	offer     offerOwner
+	pair      *routeGuard
 	peerOrder invitation.Attempt
-	inviter   v3Inviter
-	permit    *v3Permit
+	inviter   inviter
+	permit    *permit
 	link      invitation.Window
 	discovery time.Time
-	register  v3Operation
+	register  operation
 	service   [32]byte
 }
 
@@ -89,10 +89,10 @@ type v3Intent struct {
 // address, token, UI identifier or a caller-provided wire number.
 // Cancellation closes done immediately. The separate one-result
 // channel reports remote uncertainty even on silence or channel loss.
-type v3Handle struct {
-	v3Redacted
-	report    *v3Report
-	pair      *v3RouteGuard
+type registrationHandle struct {
+	redacted
+	report    *matchReport
+	pair      *routeGuard
 	peerOrder invitation.Attempt
 	done      chan struct{}
 	settled   chan error
@@ -100,7 +100,7 @@ type v3Handle struct {
 	create    uint64
 }
 
-func (h *v3Handle) finish(err error) {
+func (h *registrationHandle) finish(err error) {
 	select {
 	case <-h.done:
 	default:
@@ -109,35 +109,35 @@ func (h *v3Handle) finish(err error) {
 	}
 }
 
-type v3Task struct {
-	v3Redacted
-	handle  *v3Handle
-	change  *v3Mutation
+type task struct {
+	redacted
+	handle  *registrationHandle
+	change  *mutation
 	watch   *list.Element
-	inviter v3Inviter
+	inviter inviter
 }
 
-func (c *v3Channel) own(
-	role byte, service [32]byte, policy v3AddressPolicy,
-) (*v3ClientOwner, error) {
+func (c *channelState) own(
+	role byte, service [32]byte, policy addressPolicy,
+) (*clientOwner, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.client || c.owned() || c.binding == nil ||
 		c.tx.records != 0 || c.rx.records != 0 ||
 		service == [32]byte{} || service != c.binding.service {
-		return nil, errV3Trust
+		return nil, errTrust
 	}
-	if (role != v3Listen && role != v3Dial) ||
+	if (role != roleListen && role != roleDial) ||
 		policy.broadcasts == nil || policy.broker != c.route.remote {
-		return nil, errV3Source
+		return nil, errSource
 	}
 	if err := c.check(false); err != nil {
 		return nil, err
 	}
 	policy.broadcasts = maps.Clone(policy.broadcasts)
-	o := &v3ClientOwner{
+	o := &clientOwner{
 		c: c, route: c.route, policy: policy, service: service, role: role,
-		live: make(map[uint64]*v3Task), late: make(map[uint64]*list.Element),
+		live: make(map[uint64]*task), late: make(map[uint64]*list.Element),
 		wake: make(chan struct{}, 1), ended: make(chan struct{}),
 		loss: 20, renewal: 10,
 	}
@@ -150,7 +150,7 @@ func (c *v3Channel) own(
 	return o, nil
 }
 
-func (o *v3ClientOwner) signal() {
+func (o *clientOwner) signal() {
 	if o.results != nil {
 		select {
 		case o.results.alarm <- struct{}{}:
@@ -163,20 +163,20 @@ func (o *v3ClientOwner) signal() {
 	}
 }
 
-func (o *v3ClientOwner) check() error {
+func (o *clientOwner) check() error {
 	_, err := o.current()
 	return err
 }
 
 // Use a single service decision instant for local route and timer checks.
-func (o *v3ClientOwner) current() (time.Time, error) {
+func (o *clientOwner) current() (time.Time, error) {
 	c := o.c
 	if !c.owned() || c.binding.owner != o {
-		return time.Time{}, errV3Closed
+		return time.Time{}, errClosed
 	}
 	if c.route != o.route || c.binding.service != o.service {
 		c.retire()
-		return time.Time{}, errV3Trust
+		return time.Time{}, errTrust
 	}
 	at, err := c.checkedAt(false)
 	if err != nil {
@@ -187,7 +187,7 @@ func (o *v3ClientOwner) current() (time.Time, error) {
 
 // Recheck under the channel lock at the release or delivery decision.
 // A pending seal cannot renew an idle deadline before that decision.
-func (o *v3ClientOwner) authorize(at, previous time.Time) (time.Time, error) {
+func (o *clientOwner) authorize(at, previous time.Time) (time.Time, error) {
 	c := o.c
 	if c.binding.authority == nil {
 		return at, nil
@@ -195,14 +195,14 @@ func (o *v3ClientOwner) authorize(at, previous time.Time) (time.Time, error) {
 	now, err := c.binding.authority.decide(o)
 	if err != nil || now.Before(at) || !c.limits.live(c.start, previous, now) {
 		c.retire()
-		return time.Time{}, errV3Trust
+		return time.Time{}, errTrust
 	}
 	return now, nil
 }
 
 // Called only by channel retirement. A lost channel cannot confirm
 // a withdrawal or prove that a previous request did not commit.
-func (o *v3ClientOwner) retire() {
+func (o *clientOwner) retire() {
 	select {
 	case <-o.ended:
 		return
@@ -213,7 +213,7 @@ func (o *v3ClientOwner) retire() {
 	for _, t := range o.live {
 		t.change.reg.stop()
 		t.handle.pair.release()
-		t.settle(errV3Uncertain)
+		t.settle(errUncertain)
 	}
 	if o.results != nil {
 		for h := range o.results.waiting {
@@ -227,7 +227,7 @@ func (o *v3ClientOwner) retire() {
 	o.signal()
 }
 
-func (o *v3ClientOwner) close() {
+func (o *clientOwner) close() {
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
 	if o.c.owned() && o.c.binding.owner == o {
@@ -237,15 +237,15 @@ func (o *v3ClientOwner) close() {
 
 // A suppressed handoff cannot buy idle time or refund the sequence.
 // A new client request requires capacity to await its outcome.
-func (o *v3ClientOwner) seal(
-	w *v3BrokerWriter, op v3Operation, use byte, commit func(time.Time) error,
-) (v3Handoff, error) {
+func (o *clientOwner) seal(
+	w *brokerWriter, op operation, use byte, commit func(time.Time) error,
+) (recordHandoff, error) {
 	if err := o.canWrite(w); err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
-	body, err := op.encode(v3C2S, use)
+	body, err := op.encode(c2S, use)
 	if err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	if w != nil {
 		w.sealed = true
@@ -255,10 +255,10 @@ func (o *v3ClientOwner) seal(
 	wire, err := c.sealLocked(o.route, body)
 	clear(body)
 	if err != nil {
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
 	if c.keys == nil {
-		err = errV3Closed
+		err = errClosed
 	} else {
 		var at time.Time
 		at, err = o.authorize(c.active, active)
@@ -273,85 +273,85 @@ func (o *v3ClientOwner) seal(
 	if err != nil {
 		clear(wire)
 		c.active = active
-		return v3Handoff{}, err
+		return recordHandoff{}, err
 	}
-	return v3Handoff{route: o.route, wire: wire}, nil
+	return recordHandoff{route: o.route, wire: wire}, nil
 }
 
 // Static fixtures alone can seal into an abstract handoff. A pinned
 // channel needs the writer for its exact endpoint at every transition.
-func (o *v3ClientOwner) canWrite(w *v3BrokerWriter) error {
+func (o *clientOwner) canWrite(w *brokerWriter) error {
 	if w == nil {
 		if o.c.binding.authority != nil {
-			return errV3Flight
+			return errFlight
 		}
 		return nil
 	}
 	if w.endpoint == nil || w.sealed || w.sent || w.endpoint.route != o.route ||
 		o.c.binding.authority == nil {
-		return errV3Flight
+		return errFlight
 	}
 	return w.check(o.c.clock.Now())
 }
 
-func (o *v3ClientOwner) begin(
-	req v3Intent,
-) (*v3Handle, v3Handoff, error) {
+func (o *clientOwner) begin(
+	req intent,
+) (*registrationHandle, recordHandoff, error) {
 	return o.beginWrite(nil, req)
 }
 
-func (o *v3ClientOwner) beginWrite(
-	w *v3BrokerWriter, req v3Intent,
-) (*v3Handle, v3Handoff, error) {
+func (o *clientOwner) beginWrite(
+	w *brokerWriter, req intent,
+) (*registrationHandle, recordHandoff, error) {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now, err := o.current()
 	if err != nil {
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
 	if err := o.canWrite(w); err != nil {
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
 	if o.draining {
-		return nil, v3Handoff{}, errV3Closed
+		return nil, recordHandoff{}, errClosed
 	}
 	op := req.register
 	if req.service != o.service || op.role != o.role {
-		return nil, v3Handoff{}, errV3Trust
+		return nil, recordHandoff{}, errTrust
 	}
-	if op.kind != v3Register || op.v3Tuple != (v3Tuple{}) {
-		return nil, v3Handoff{}, errV3Operation
+	if op.kind != opRegister || op.opTuple != (opTuple{}) {
+		return nil, recordHandoff{}, errOperation
 	}
 	if req.permit == nil || req.permit.owner != o ||
 		req != req.permit.original {
-		return nil, v3Handoff{}, errV3Trust
+		return nil, recordHandoff{}, errTrust
 	}
 	if req.peerOrder != (invitation.Attempt{}) &&
-		(op.use != v3Once || o.results == nil || c.binding.authority == nil) {
-		return nil, v3Handoff{}, errV3Trust
+		(op.use != useOnce || o.results == nil || c.binding.authority == nil) {
+		return nil, recordHandoff{}, errTrust
 	}
-	if req.offer != nil && (op.use != v3Once || o.role != v3Listen) ||
-		req.inviter != (v3Inviter{}) && (op.use != v3Once || o.role != v3Dial ||
+	if req.offer != nil && (op.use != useOnce || o.role != roleListen) ||
+		req.inviter != (inviter{}) && (op.use != useOnce || o.role != roleDial ||
 			!req.inviter.consistent()) {
-		return nil, v3Handoff{}, errV3Trust
+		return nil, recordHandoff{}, errTrust
 	}
 	if err := o.checkOrder(&req, now); err != nil {
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
-	if req.pair == nil && (o.full() || o.role == v3Dial && o.ids.create > 0) {
-		return nil, v3Handoff{}, errV3Limit
+	if req.pair == nil && (o.full() || o.role == roleDial && o.ids.create > 0) {
+		return nil, recordHandoff{}, errLimit
 	}
-	req.permit.original = v3Intent{}
-	op.v3Tuple, err = o.ids.createTuple()
+	req.permit.original = intent{}
+	op.opTuple, err = o.ids.createTuple()
 	if err != nil {
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
 	r, err := c.registration(
 		c.clock.Now(), op, o.policy, req.link, req.discovery,
 	)
 	if err != nil {
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
 	packet, err := o.seal(w, op, op.use, func(at time.Time) error {
 		if err := req.pair.check(o, at); err != nil {
@@ -364,14 +364,14 @@ func (o *v3ClientOwner) beginWrite(
 			}
 			at = when
 		}
-		r.sent, r.wait = at, at.Add(v3MatchWait)
+		r.sent, r.wait = at, at.Add(matchWait)
 		return r.check(at)
 	})
 	if err != nil {
 		r.stop()
-		return nil, v3Handoff{}, err
+		return nil, recordHandoff{}, err
 	}
-	h := &v3Handle{
+	h := &registrationHandle{
 		pair:      req.pair,
 		peerOrder: req.peerOrder,
 		done:      make(chan struct{}), settled: make(chan error, 1), create: op.create,
@@ -380,14 +380,14 @@ func (o *v3ClientOwner) beginWrite(
 		h.pair.handle, h.pair.permit = h, nil
 	}
 	if o.results != nil {
-		h.report = &v3Report{
+		h.report = &matchReport{
 			book: o.results, self: h, changed: make(chan struct{}),
 			published: c.binding.authority == nil,
 		}
 	}
 	r.report = h.report
 	r.offer = req.offer
-	t := &v3Task{handle: h, change: newMutationV3(r, o.loss), inviter: req.inviter}
+	t := &task{handle: h, change: newMutation(r, o.loss), inviter: req.inviter}
 	t.watch = o.active.PushBack(t)
 	o.live[op.create] = t
 	o.signal()
@@ -396,7 +396,7 @@ func (o *v3ClientOwner) beginWrite(
 
 // The caller is released immediately. Only an idle, live lease can
 // start a withdrawal. Cancellation never waits for its outcome.
-func (o *v3ClientOwner) cancel(h *v3Handle) error {
+func (o *clientOwner) cancel(h *registrationHandle) error {
 	c := o.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -404,7 +404,7 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 		return err
 	}
 	if h == nil || o.results != nil && (!o.tracks(h) || !h.report.published) {
-		return errV3Association
+		return errAssociation
 	}
 	if o.abandon(h) {
 		h.report.canceled = true
@@ -412,17 +412,17 @@ func (o *v3ClientOwner) cancel(h *v3Handle) error {
 	}
 	t := o.live[h.create]
 	if t == nil || t.handle != h || t.change.closing {
-		return errV3Association
+		return errAssociation
 	}
 	return o.cancelTask(t)
 }
 
 // Shutdown also withdraws an unpublished but acknowledged request.
-func (o *v3ClientOwner) cancelTask(t *v3Task) error {
+func (o *clientOwner) cancelTask(t *task) error {
 	return o.cancelTaskAt(t, o.c.clock.Now())
 }
 
-func (o *v3ClientOwner) cancelTaskAt(t *v3Task, now time.Time) error {
+func (o *clientOwner) cancelTaskAt(t *task, now time.Time) error {
 	h := t.handle
 	h.pair.release()
 	t.change.reg.unshare()
@@ -432,15 +432,15 @@ func (o *v3ClientOwner) cancelTaskAt(t *v3Task, now time.Time) error {
 	h.finish(context.Canceled)
 	h.notify()
 	if !t.change.cancel(now) {
-		o.finish(t, now, errV3Uncertain, true)
-		return errV3Uncertain
+		o.finish(t, now, errUncertain, true)
+		return errUncertain
 	}
 	o.signal()
 	return nil
 }
 
-func (o *v3ClientOwner) finish(
-	t *v3Task, now time.Time, cause error, remember bool,
+func (o *clientOwner) finish(
+	t *task, now time.Time, cause error, remember bool,
 ) {
 	h := t.handle
 	r := t.change.reg

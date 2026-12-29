@@ -16,10 +16,10 @@ import (
 
 // The peer owner retains its verifier and contact revision. Only its
 // opaque local order identity travels through the broker registration.
-type pinChatV3 struct {
-	v3Redacted
-	p              *pinnedV3
-	h              *v3Handle
+type pinChat struct {
+	redacted
+	p              *pinned
+	h              *registrationHandle
 	q              peer.V3PeerOrder
 	ctx            context.Context
 	terminal       error // written only by the watcher, read after watched closes
@@ -27,19 +27,19 @@ type pinChatV3 struct {
 	claimed        atomic.Bool
 }
 
-func (p *pinnedV3) issueChat(
+func (p *pinned) issueChat(
 	ctx context.Context, peers peer.V3BrokerPeers, expiry uint64,
 	expected attest.PublicIdentity, verify peer.V3BrokerVerifier,
-) (*pinChatV3, error) {
+) (*pinChat, error) {
 	o := p.owner
 	o.c.mu.Lock()
 	a, err := p.authorityLocked()
 	service := o.service
-	if err == nil && (p.run == nil || o.role != v3Listen) {
-		err = errV3Association
+	if err == nil && (p.run == nil || o.role != roleListen) {
+		err = errAssociation
 	}
 	if err == nil && o.full() {
-		err = errV3Limit
+		err = errLimit
 	}
 	o.c.mu.Unlock()
 	if err != nil {
@@ -53,12 +53,12 @@ func (p *pinnedV3) issueChat(
 	return p.registerChat(ctx, q, order, peer.V3BrokerListen)
 }
 
-func (d *pinDriverV3) redeemChat(
+func (d *pinDriver) redeemChat(
 	ctx context.Context, peers peer.V3BrokerPeers, target engine.V3BrokerTarget,
 	deployment, expected attest.PublicIdentity, link string, verify peer.V3BrokerVerifier,
-) (*pinChatV3, error) {
+) (*pinChat, error) {
 	if d.role != engine.V3Dial || target.Role != d.role {
-		return nil, errV3Association
+		return nil, errAssociation
 	}
 	q, setup, order, err := peers.Redeem(ctx, target, deployment, expected, link, verify)
 	if err != nil {
@@ -68,17 +68,17 @@ func (d *pinDriverV3) redeemChat(
 	return d.redeemOrder(ctx, q, setup, order)
 }
 
-func (d *pinDriverV3) redeemOrder(
+func (d *pinDriver) redeemOrder(
 	ctx context.Context, q peer.V3PeerOrder,
 	setup engine.V3BrokerSetup, order engine.V3BrokerOrder,
-) (*pinChatV3, error) {
+) (*pinChat, error) {
 	p, question, err := d.connect(ctx, setup)
 	if err != nil {
 		question.Cancel()
 		q.Cancel()
 		return nil, err
 	}
-	var chat *pinChatV3
+	var chat *pinChat
 	if err = p.automate(); err == nil {
 		chat, err = p.registerChat(ctx, q, order, peer.V3BrokerDial)
 	}
@@ -91,9 +91,9 @@ func (d *pinDriverV3) redeemOrder(
 	return chat, nil
 }
 
-func (p *pinnedV3) registerChat(
+func (p *pinned) registerChat(
 	caller context.Context, q peer.V3PeerOrder, order engine.V3BrokerOrder, role peer.V3BrokerRole,
-) (*pinChatV3, error) {
+) (*pinChat, error) {
 	ref, _ := order.Attempt()
 	if err := q.Check(ref, role); err != nil {
 		q.Cancel()
@@ -104,7 +104,10 @@ func (p *pinnedV3) registerChat(
 		q.Cancel()
 		return nil, err
 	}
-	k := &pinChatV3{p: p, q: q, ctx: ctx, begin: make(chan struct{}), watched: make(chan struct{})}
+	k := &pinChat{
+		p: p, q: q, ctx: ctx,
+		begin: make(chan struct{}), watched: make(chan struct{}),
+	}
 	if err := k.start(order); err != nil {
 		q.Cancel()
 		return nil, err
@@ -131,7 +134,7 @@ func (p *pinnedV3) registerChat(
 
 // The setup child also cancels a registration blocked in the writer
 // when its local peer owner shuts down.
-func (k *pinChatV3) start(order engine.V3BrokerOrder) error {
+func (k *pinChat) start(order engine.V3BrokerOrder) error {
 	ref, _ := order.Attempt()
 	h, err := k.p.startOrder(k.ctx, &order, 0, ref)
 	k.h = h
@@ -141,7 +144,7 @@ func (k *pinChatV3) start(order engine.V3BrokerOrder) error {
 // Even if the caller never starts a handshake, a canceled, terminal or
 // expired registration releases its peer ticket. One watcher per bounded
 // pending order, joined before launch, independent of peer verification.
-func (k *pinChatV3) watch() {
+func (k *pinChat) watch() {
 	defer close(k.watched)
 	var cause error
 	for {
@@ -161,7 +164,7 @@ func (k *pinChatV3) watch() {
 		case <-k.ctx.Done():
 			cause = k.ctx.Err()
 		case <-k.p.life.Done():
-			cause = errV3Closed
+			cause = errClosed
 		}
 		break
 	}
@@ -171,7 +174,7 @@ func (k *pinChatV3) watch() {
 	}
 }
 
-func (k *pinChatV3) drop() {
+func (k *pinChat) drop() {
 	k.q.Cancel()
 	_ = k.p.owner.cancel(k.h)
 	if k.p.driver.role == engine.V3Dial {
@@ -179,26 +182,26 @@ func (k *pinChatV3) drop() {
 	}
 }
 
-func (k *pinChatV3) cancel() {
+func (k *pinChat) cancel() {
 	k.q.Cancel()
 	<-k.watched
 }
 
-func (k *pinChatV3) share() (string, uint64, error) {
+func (k *pinChat) share() (string, uint64, error) {
 	if err := k.q.Check(k.h.peerOrder, peer.V3BrokerListen); err != nil {
 		return "", 0, err
 	}
 	return k.p.share(k.h)
 }
 
-func (k *pinChatV3) launch(side byte) (*pinLaunchV3, peer.V3BrokerMatch, error) {
+func (k *pinChat) launch(side byte) (*pinLaunch, peer.V3BrokerMatch, error) {
 	var zero peer.V3BrokerMatch
 	if !k.claimed.CompareAndSwap(false, true) {
 		<-k.watched
 		if k.terminal != nil {
 			return nil, zero, k.terminal
 		}
-		return nil, zero, errV3Association
+		return nil, zero, errAssociation
 	}
 	close(k.begin)
 	<-k.watched
@@ -207,7 +210,7 @@ func (k *pinChatV3) launch(side byte) (*pinLaunchV3, peer.V3BrokerMatch, error) 
 		return nil, zero, err
 	}
 	role := peer.V3BrokerListen
-	if side == v3Dial {
+	if side == roleDial {
 		role = peer.V3BrokerDial
 	}
 	if err := k.q.Check(k.h.peerOrder, role); err != nil {
@@ -228,11 +231,11 @@ func (k *pinChatV3) launch(side byte) (*pinLaunchV3, peer.V3BrokerMatch, error) 
 	return a, m, nil
 }
 
-func (k *pinChatV3) accept(paths *pinPathsV3) (peer.V3BrokerChat, error) {
+func (k *pinChat) accept(paths *pinPaths) (peer.V3BrokerChat, error) {
 	if !paths.owns(k.p) {
-		return peer.V3BrokerChat{}, errV3Association
+		return peer.V3BrokerChat{}, errAssociation
 	}
-	a, m, err := k.launch(v3Listen)
+	a, m, err := k.launch(roleListen)
 	if err != nil {
 		return peer.V3BrokerChat{}, err
 	}
@@ -247,12 +250,12 @@ func (k *pinChatV3) accept(paths *pinPathsV3) (peer.V3BrokerChat, error) {
 	return k.q.Accept(paths.listener, m, a.v.response.peer, a.v.until, install)
 }
 
-func (k *pinChatV3) dial() (peer.V3BrokerChat, error) {
+func (k *pinChat) dial() (peer.V3BrokerChat, error) {
 	var zero peer.V3BrokerChat
 	if k.p.driver.role != engine.V3Dial {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
-	a, m, err := k.launch(v3Dial)
+	a, m, err := k.launch(roleDial)
 	if err != nil {
 		return zero, err
 	}

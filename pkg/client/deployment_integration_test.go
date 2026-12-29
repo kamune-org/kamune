@@ -53,7 +53,7 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 		}
 	}
 	done := make(chan error, 1)
-	go func() { done <- broker.V3TestServe(ctx, pool.Sockets[clienttest.BrokerAddress], d.Broker()) }()
+	go func() { done <- broker.TestServe(ctx, pool.Sockets[clienttest.BrokerAddress], d.Broker()) }()
 	defer func() { stop(); a.ErrorIs(<-done, context.Canceled) }()
 	const udp = "udp://localhost:7500"
 	encoded := func(id attest.PublicIdentity) string {

@@ -9,16 +9,16 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// ErrV3HandshakeRejected identifies a rejected relay reply. A silent
+// ErrHandshakeRejected identifies a rejected relay reply. A silent
 // transport close cannot identify an access failure. Keep it distinct
 // from a malformed reply, a registration refusal and peer rejection.
-var ErrV3HandshakeRejected = errors.New("relay handshake rejected")
+var ErrHandshakeRejected = errors.New("relay handshake rejected")
 
 // Unscoped access is allowed only when explicitly configured public.
 func (a ServiceAccess) CheckClient(scoped bool) error {
 	mode, err := a.mode()
-	if err != nil || mode == v3Private && !scoped {
-		return errV3Access
+	if err != nil || mode == privateMode && !scoped {
+		return errAccess
 	}
 	return nil
 }
@@ -38,7 +38,7 @@ func (c ServiceCarrier) Begin(
 	if err := a.Check(); err != nil {
 		return r, id, err
 	}
-	attempt, hello, err := beginV3(a.v3Access)
+	attempt, hello, err := begin(a.accessPolicy)
 	if err != nil {
 		return r, id, err
 	}
@@ -46,19 +46,19 @@ func (c ServiceCarrier) Begin(
 	if err = c.wire.write(ctx, hello); err != nil {
 		return r, id, err
 	}
-	raw, err := c.wire.read(ctx, v3Bounds{v3ServerSize, v3ServerSize})
-	if errors.Is(err, errV3Framing) {
-		return r, id, errors.Join(ErrV3HandshakeRejected, err)
+	raw, err := c.wire.read(ctx, frameBounds{serverSize, serverSize})
+	if errors.Is(err, errFraming) {
+		return r, id, errors.Join(ErrHandshakeRejected, err)
 	}
 	if err != nil {
 		return r, id, err
 	}
 	proven, err := attempt.finish(raw)
 	if err != nil {
-		return r, id, errors.Join(ErrV3HandshakeRejected, err)
+		return r, id, errors.Join(ErrHandshakeRejected, err)
 	}
 	defer proven.discard()
 	id = proven.client.id
-	r.v3Records, err = takeRecordsV3(proven.client, true, c.wire)
+	r.recordState, err = takeRecords(proven.client, true, c.wire)
 	return r, id, err
 }

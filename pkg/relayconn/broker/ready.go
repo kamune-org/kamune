@@ -10,30 +10,30 @@ import (
 
 // Provisional local test ceilings. Clamp authenticated wire limits
 // before converting either time field to a duration.
-type v3Limits struct {
+type channelLimits struct {
 	age, idle      uint64
 	records, bytes uint64
 }
 
-func capsV3() v3Limits {
-	return v3Limits{age: 3600, idle: 120, records: 1 << 20, bytes: 1 << 30}
+func testLimits() channelLimits {
+	return channelLimits{age: 3600, idle: 120, records: 1 << 20, bytes: 1 << 30}
 }
 
-func (l v3Limits) clamp(local v3Limits) (v3Limits, error) {
-	c := capsV3()
-	m := v3Limits{
+func (l channelLimits) clamp(local channelLimits) (channelLimits, error) {
+	c := testLimits()
+	m := channelLimits{
 		age:     min(l.age, local.age, c.age),
 		idle:    min(l.idle, local.idle, c.idle),
 		records: min(l.records, local.records, c.records),
 		bytes:   min(l.bytes, local.bytes, c.bytes),
 	}
 	if m.age == 0 || m.idle == 0 || m.records == 0 || m.bytes == 0 {
-		return v3Limits{}, errV3Limit
+		return channelLimits{}, errLimit
 	}
 	return m, nil
 }
 
-func (l v3Limits) wire() [32]byte {
+func (l channelLimits) wire() [32]byte {
 	var body [32]byte
 	for i, n := range [...]uint64{l.age, l.idle, l.records, l.bytes} {
 		binary.BigEndian.PutUint64(body[i*8:], n)
@@ -41,8 +41,8 @@ func (l v3Limits) wire() [32]byte {
 	return body
 }
 
-func limitsV3(body []byte) v3Limits {
-	return v3Limits{
+func parseLimits(body []byte) channelLimits {
+	return channelLimits{
 		age:     binary.BigEndian.Uint64(body[:8]),
 		idle:    binary.BigEndian.Uint64(body[8:16]),
 		records: binary.BigEndian.Uint64(body[16:24]),
@@ -50,7 +50,7 @@ func limitsV3(body []byte) v3Limits {
 	}
 }
 
-func (l v3Limits) live(start, active, now time.Time) bool {
+func (l channelLimits) live(start, active, now time.Time) bool {
 	age, idle := now.Sub(start), now.Sub(active)
 	return idle >= 0 && age >= idle &&
 		age < time.Duration(l.age)*time.Second &&
@@ -59,60 +59,60 @@ func (l v3Limits) live(start, active, now time.Time) bool {
 
 // These operations consume the single Ready key. The setup owner
 // retains only cached ciphertext for retransmission.
-func (p *v3Pending) seal(
-	confirm []byte, channel v3ID, limits v3Limits,
+func (p *setupPending) seal(
+	confirm []byte, channel wireID, limits channelLimits,
 ) ([]byte, error) {
 	if p.ready == nil {
-		return nil, errV3Closed
+		return nil, errClosed
 	}
 	if !hmac.Equal(confirm, p.f[:]) {
-		return nil, errV3Finished
+		return nil, errFinished
 	}
-	if channel == (v3ID{}) {
-		return nil, errV3Ready
+	if channel == (wireID{}) {
+		return nil, errReady
 	}
 	key := p.ready
 	p.ready = nil
 	defer clear(key[:])
 	aead, err := chacha20poly1305.NewX(key[:])
 	if err != nil {
-		return nil, errV3Exchange
+		return nil, errExchange
 	}
-	raw := make([]byte, 38, v3ReadyLen)
-	putHeaderV3(raw, v3Ready, v3ID(p.f[6:v3Header]))
-	copy(raw[v3Header:38], channel[:])
+	raw := make([]byte, 38, readyLen)
+	putHeader(raw, kindReady, wireID(p.f[6:headerSize]))
+	copy(raw[headerSize:38], channel[:])
 	plain := limits.wire()
 	var nonce [chacha20poly1305.NonceSizeX]byte
 	sealed := aead.Seal(nil, nonce[:], plain[:], raw)
 	return append(raw, sealed...), nil
 }
 
-func (p *v3Pending) open(
-	packet v3Packet, local v3Limits,
-) (v3ID, v3Limits, error) {
+func (p *setupPending) open(
+	packet wirePacket, local channelLimits,
+) (wireID, channelLimits, error) {
 	if p.ready == nil {
-		return v3ID{}, v3Limits{}, errV3Closed
+		return wireID{}, channelLimits{}, errClosed
 	}
-	if packet.kind != v3Ready || packet.id != v3ID(p.f[6:v3Header]) {
-		return v3ID{}, v3Limits{}, errV3Flight
+	if packet.kind != kindReady || packet.id != wireID(p.f[6:headerSize]) {
+		return wireID{}, channelLimits{}, errFlight
 	}
 	key := p.ready
 	p.ready = nil
 	defer clear(key[:])
 	aead, err := chacha20poly1305.NewX(key[:])
 	if err != nil {
-		return v3ID{}, v3Limits{}, errV3Exchange
+		return wireID{}, channelLimits{}, errExchange
 	}
 	var nonce [chacha20poly1305.NonceSizeX]byte
 	raw := packet.raw
 	plain, err := aead.Open(nil, nonce[:], raw[38:], raw[:38])
 	if err != nil {
-		return v3ID{}, v3Limits{}, errV3Ready
+		return wireID{}, channelLimits{}, errReady
 	}
 	defer clear(plain)
-	l, err := limitsV3(plain).clamp(local)
+	l, err := parseLimits(plain).clamp(local)
 	if err != nil {
-		return v3ID{}, v3Limits{}, err
+		return wireID{}, channelLimits{}, err
 	}
-	return v3ID(raw[v3Header:38]), l, nil
+	return wireID(raw[headerSize:38]), l, nil
 }

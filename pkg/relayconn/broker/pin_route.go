@@ -12,10 +12,10 @@ import (
 
 // One local preparation shared with invitation issuance. Retirement
 // joins this job. Never enter peer or store code under the broker lock.
-type pinRoutePrepV3 struct {
-	v3Redacted
-	p     *pinnedV3
-	trust *pinAuthorityV3
+type pinRoutePrep struct {
+	redacted
+	p     *pinned
+	trust *pinAuthority
 	held  peer.V3BrokerRelease
 	id    [32]byte
 	spent bool // this exact request committed its create
@@ -23,7 +23,7 @@ type pinRoutePrepV3 struct {
 
 // A standing successor can wait for a contended preparation without
 // allocating another one or using a broker writer while waiting.
-func (p *pinnedV3) leavePreparation() {
+func (p *pinned) leavePreparation() {
 	p.entering = false
 	if p.entryDone != nil {
 		close(p.entryDone)
@@ -31,46 +31,46 @@ func (p *pinnedV3) leavePreparation() {
 	}
 }
 
-func (p *pinnedV3) reserveRoute() (*pinRoutePrepV3, error) {
+func (p *pinned) reserveRoute() (*pinRoutePrep, error) {
 	p.owner.c.mu.Lock()
 	defer p.owner.c.mu.Unlock()
 	return p.reserveRouteLocked()
 }
 
-func (p *pinnedV3) reserveRouteLocked() (*pinRoutePrepV3, error) {
+func (p *pinned) reserveRouteLocked() (*pinRoutePrep, error) {
 	o := p.owner
 	a, err := p.authorityLocked()
 	if err != nil {
 		return nil, err
 	}
 	if p.entering || p.run == nil || !o.running || o.results == nil {
-		return nil, errV3Flight
+		return nil, errFlight
 	}
 	if err := o.routeCapacity(); err != nil {
 		return nil, err
 	}
 	p.entering = true
 	p.jobs.Add(1)
-	p.preparing = &pinRoutePrepV3{p: p, trust: a, id: o.service}
+	p.preparing = &pinRoutePrep{p: p, trust: a, id: o.service}
 	return p.preparing, nil
 }
 
-func (r *pinRoutePrepV3) checkLocked() error {
+func (r *pinRoutePrep) checkLocked() error {
 	p := r.p
 	if p.preparing != r || !p.entering {
-		return errV3Flight
+		return errFlight
 	}
 	a, err := p.authorityLocked()
 	if err != nil {
 		return err
 	}
 	if a != r.trust || p.owner.service != r.id {
-		return errV3Trust
+		return errTrust
 	}
 	return p.owner.routeCapacity()
 }
 
-func (r *pinRoutePrepV3) finish() {
+func (r *pinRoutePrep) finish() {
 	p := r.p
 	p.owner.c.mu.Lock()
 	defer p.owner.c.mu.Unlock()
@@ -84,7 +84,7 @@ func (r *pinRoutePrepV3) finish() {
 
 // Selection alone allocates no handle or operation, even on a
 // preapproved deployment. Recheck after waiting on the peer owner.
-func (p *pinnedV3) selectRoute(
+func (p *pinned) selectRoute(
 	ctx context.Context, peers peer.V3BrokerPeers,
 	expected attest.PublicIdentity, target engine.V3BrokerTarget,
 ) (peer.V3BrokerRoute, error) {
@@ -93,7 +93,7 @@ func (p *pinnedV3) selectRoute(
 		return zero, err
 	}
 	if target.Role != p.driver.role {
-		return zero, errV3Trust
+		return zero, errTrust
 	}
 	r, err := p.reserveRoute()
 	if err != nil {
@@ -118,13 +118,15 @@ func (p *pinnedV3) selectRoute(
 	return choice, nil
 }
 
-func (p *pinnedV3) prepareRoute(order peer.V3BrokerRouteOrder) (*pinRoutePrepV3, error) {
+func (p *pinned) prepareRoute(
+	order peer.V3BrokerRouteOrder,
+) (*pinRoutePrep, error) {
 	return p.prepareFor(order, nil)
 }
 
-func (p *pinnedV3) prepareFor(
-	order peer.V3BrokerRouteOrder, seat *pinStandingSeatV3,
-) (*pinRoutePrepV3, error) {
+func (p *pinned) prepareFor(
+	order peer.V3BrokerRouteOrder, seat *pinStandingSeat,
+) (*pinRoutePrep, error) {
 	defer order.Discard()
 	r, err := seat.reserve(p)
 	if err != nil {
@@ -141,13 +143,13 @@ func (p *pinnedV3) prepareFor(
 
 // A successful caller owns the short-lived RID, must clear it and
 // must keep the preparation reserved until handoff finishes.
-func (r *pinRoutePrepV3) take() (peer.V3BrokerRID, error) {
+func (r *pinRoutePrep) take() (peer.V3BrokerRID, error) {
 	var zero peer.V3BrokerRID
 	c := r.p.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r.p.preparing != r {
-		return zero, errV3Flight
+		return zero, errFlight
 	}
 	defer r.held.Discard()
 	if err := r.checkLocked(); err != nil {
@@ -160,7 +162,7 @@ func (r *pinRoutePrepV3) take() (peer.V3BrokerRID, error) {
 	}
 	at, err := use.Life.Decide(a.auth, a.channel, r.id)
 	if err == nil && !c.limits.live(c.start, c.active, at) {
-		err = errV3Expired
+		err = errExpired
 	}
 	if err != nil {
 		clear(use.RID[:])

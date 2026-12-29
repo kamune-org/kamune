@@ -15,7 +15,7 @@ import (
 
 // Only packaged assets may request passphrases and trust decisions.
 func v3Window(
-	ctx context.Context, bundle fs.FS, relay relayconn.V3Client,
+	ctx context.Context, bundle fs.FS, relay relayconn.Client,
 ) (application.Options, error) {
 	if os.Getenv("FRONTEND_DEVSERVER_URL") != "" {
 		return application.Options{}, errors.New("expected local Bus assets")

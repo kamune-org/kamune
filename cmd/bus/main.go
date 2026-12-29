@@ -36,7 +36,7 @@ func desktop() error {
 	if err != nil {
 		return errors.New("missing Bus frontend")
 	}
-	relay, err := relayconn.LocalV3Relay()
+	relay, err := relayconn.LocalRelay()
 	if err != nil {
 		return errors.New("check KAMUNE_V3_RELAY_ACCESS (public or private)")
 	}

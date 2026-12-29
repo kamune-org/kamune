@@ -5,25 +5,25 @@ import "time"
 // One serialized driver owns a client exchange. It finishes a whole
 // write before accepting a datagram or considering another retry.
 // Only the test adapter can transfer a verified Ready into records.
-type v3SetupTimer struct {
-	v3Redacted
-	attempt                       v3Attempt
+type setupTimer struct {
+	redacted
+	attempt                       setupAttempt
 	retryAt                       time.Time
 	jitter                        uint8
 	gated, writing, paused, ready bool
 }
 
-func startSetupV3(
-	r v3Reservation, approval v3Approval, jitter uint8,
-) (*v3SetupTimer, [][]byte, error) {
+func startSetup(
+	r setupReservation, approval setupApproval, jitter uint8,
+) (*setupTimer, [][]byte, error) {
 	if jitter > 20 {
-		return nil, nil, errV3Limit
+		return nil, nil, errLimit
 	}
-	a, wire, err := beginV3(r, approval)
+	a, wire, err := begin(r, approval)
 	if err != nil {
 		return nil, nil, err
 	}
-	x := &v3SetupTimer{
+	x := &setupTimer{
 		attempt: a, jitter: jitter, writing: true, gated: approval.pause,
 	}
 	return x, wire, nil
@@ -32,7 +32,7 @@ func startSetupV3(
 // The same absolute limit applies to all pieces, including contention
 // for the writer. The first Confirm starts the client's channel clocks.
 // An authenticated Ready may make these limits shorter.
-func (s *v3Setup) cutoff() time.Time {
+func (s *channelSetup) cutoff() time.Time {
 	end := s.start.Add(s.budget)
 	if !s.timeZero.IsZero() {
 		seconds := min(s.limits.age, s.limits.idle)
@@ -44,7 +44,7 @@ func (s *v3Setup) cutoff() time.Time {
 	return end
 }
 
-func (x *v3SetupTimer) deadline() (time.Time, error) {
+func (x *setupTimer) deadline() (time.Time, error) {
 	s := x.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -57,7 +57,7 @@ func (x *v3SetupTimer) deadline() (time.Time, error) {
 // Sample once per interval, after the final piece. Wait longer than
 // the service's minimum resend spacing since it starts later, after
 // transit and signing. Never move the original Confirm time forward.
-func (x *v3SetupTimer) written() error {
+func (x *setupTimer) written() error {
 	s := x.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,12 +65,12 @@ func (x *v3SetupTimer) written() error {
 		return err
 	}
 	if !x.writing {
-		return errV3Flight
+		return errFlight
 	}
 	x.writing = false
-	if s.sends < v3MaxSends {
+	if s.sends < maxSends {
 		// First send waits 500 ms, second one second, plus jitter.
-		delay := retryDelayV3(uint8(s.sends), x.jitter)
+		delay := retryDelay(uint8(s.sends), x.jitter)
 		x.retryAt = s.last.Add(delay)
 	}
 	return nil
@@ -78,15 +78,15 @@ func (x *v3SetupTimer) written() error {
 
 // Poll before every read, including after receiving unrelated traffic
 // or an obsolete wakeup. After the final send keep waiting for a reply.
-func (x *v3SetupTimer) poll() ([][]byte, time.Time, error) {
+func (x *setupTimer) poll() ([][]byte, time.Time, error) {
 	s := x.attempt.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
 		return nil, time.Time{}, err
 	}
-	if x.writing || x.paused || s.expect == v3Complete {
-		return nil, time.Time{}, errV3Flight
+	if x.writing || x.paused || s.expect == complete {
+		return nil, time.Time{}, errFlight
 	}
 	next := s.cutoff()
 	if !x.retryAt.IsZero() && x.retryAt.Before(next) {
@@ -105,11 +105,11 @@ func (x *v3SetupTimer) poll() ([][]byte, time.Time, error) {
 
 // A malformed envelope and a terminal assembly failure may return
 // the same error. Only a surviving attempt can ignore the former.
-func (x *v3SetupTimer) accept(
-	route v3Route, raw []byte,
-) (v3Result, bool, error) {
+func (x *setupTimer) accept(
+	route wireRoute, raw []byte,
+) (setupResult, bool, error) {
 	if x.writing || x.paused || x.ready {
-		return v3Result{}, false, errV3Flight
+		return setupResult{}, false, errFlight
 	}
 	out, err := x.attempt.feed(route, raw)
 	s := x.attempt.state
@@ -118,16 +118,16 @@ func (x *v3SetupTimer) accept(
 	if s.expect == 0 {
 		return out, false, err
 	}
-	if s.expect == v3Paused {
+	if s.expect == paused {
 		x.paused, x.retryAt = true, time.Time{}
-		return v3Result{}, false, nil
+		return setupResult{}, false, nil
 	}
-	if s.expect == v3Complete {
+	if s.expect == complete {
 		x.ready, x.retryAt = true, time.Time{}
-		return v3Result{}, true, nil
+		return setupResult{}, true, nil
 	}
 	if err != nil {
-		return v3Result{}, false, nil
+		return setupResult{}, false, nil
 	}
 	if len(out.wire) > 0 {
 		x.writing, x.retryAt = true, time.Time{}

@@ -8,84 +8,84 @@ import (
 // Separate meters from setup and independent input and output costs.
 // Unauthenticated candidates spend only the first allowance.
 const (
-	v3CandidateWork = iota
-	v3RegisterWork
-	v3MutationWork
-	v3PayloadBytes
-	v3OrdinaryBytes
+	candidateWork = iota
+	registerWork
+	mutationWork
+	payloadBytes
+	ordinaryBytes
 )
 
 const (
-	v3WorkPerCreate = 16
-	v3QueuePerClass = 2
+	workPerCreate = 16
+	queuePerClass = 2
 )
 
-type v3RequestLimits struct {
-	v3RateLimits
-	channel v3Cost
+type requestLimits struct {
+	rateLimits
+	channel setupCost
 }
 
-func requestCapsV3() v3RequestLimits {
-	return v3RequestLimits{
-		v3RateLimits: v3RateLimits{
-			global: v3Cost{65536, 32768, 32768, 16 << 20, 8 << 20},
-			ip:     v3Cost{2048, 1024, 1024, 512 << 10, 256 << 10},
-			subnet: v3Cost{8192, 4096, 4096, 2 << 20, 1 << 20},
+func requestCaps() requestLimits {
+	return requestLimits{
+		rateLimits: rateLimits{
+			global: setupCost{65536, 32768, 32768, 16 << 20, 8 << 20},
+			ip:     setupCost{2048, 1024, 1024, 512 << 10, 256 << 10},
+			subnet: setupCost{8192, 4096, 4096, 2 << 20, 1 << 20},
 		},
-		channel: v3Cost{0, 512, 512, 128 << 10, 64 << 10},
+		channel: setupCost{0, 512, 512, 128 << 10, 64 << 10},
 	}
 }
 
 // Acknowledgments share the mutation allowance. They have no reply.
 // Both recipients of a match, scheduled notices and explicit pulls
 // use the ordinary queue and byte allowance.
-type v3OpClass uint8
+type opClass uint8
 
 const (
-	v3Ordinary v3OpClass = iota
-	v3Maintenance
+	ordinary opClass = iota
+	maintenance
 )
 
-func classV3(op v3Operation) v3OpClass {
-	if op.kind == v3Register {
-		return v3Ordinary
+func class(op operation) opClass {
+	if op.kind == opRegister {
+		return ordinary
 	}
-	return v3Maintenance
+	return maintenance
 }
 
-type v3ClassCounts [2]uint8
+type classCounts [2]uint8
 
-func (r *v3Registry) advanceWindow(a *v3Account, now time.Time) {
+func (r *registry) advanceWindow(a *account, now time.Time) {
 	window := now.Sub(r.rates.start) / time.Second
 	if window > a.meter.window {
-		a.meter = v3Meter{window: window}
+		a.meter = rateMeter{window: window}
 		a.work = nil
 	}
 }
 
 // A failed clock at either accounting boundary poisons the same
 // history. Returning to a later time cannot restart this service.
-func (r *v3Registry) spend(
-	now time.Time, ip netip.Addr, cost v3Cost,
+func (r *registry) spend(
+	now time.Time, ip netip.Addr, cost setupCost,
 ) error {
 	if r.history.failed || now.IsZero() || now.Before(r.history.last) ||
 		now.Before(r.rates.last) {
 		r.history.failed = true
-		return errV3Clock
+		return errClock
 	}
-	return r.rates.charge(now, ip, &r.limits.requests.v3RateLimits, cost)
+	return r.rates.charge(now, ip, &r.limits.requests.rateLimits, cost)
 }
 
 // The registry lock covers every tier. Check the most specific
 // allowance first. A full creation or channel cannot spend the
 // remaining shared authenticated capacity.
-func (r *v3Registry) charge(
-	a *v3Account, now time.Time, cost v3Cost,
+func (r *registry) charge(
+	a *account, now time.Time, cost setupCost,
 ) error {
 	l := &r.limits.requests
 	r.advanceWindow(a, now)
 	if !a.meter.fits(a.meter.window, l.channel, cost) {
-		return errV3Limit
+		return errLimit
 	}
 	err := r.spend(now, a.addr.Addr(), cost)
 	if err != nil {
@@ -95,53 +95,53 @@ func (r *v3Registry) charge(
 	return nil
 }
 
-func (r *v3Registry) admit(
-	a *v3Account, now time.Time, op v3Operation,
+func (r *registry) admit(
+	a *account, now time.Time, op operation,
 ) error {
 	r.advanceWindow(a, now)
-	class := classV3(op)
+	class := class(op)
 	work := a.work[op.create]
-	if work[class] >= v3WorkPerCreate {
-		return errV3Limit
+	if work[class] >= workPerCreate {
+		return errLimit
 	}
-	cost := v3Cost{v3RegisterWork: 1}
-	if class == v3Maintenance {
-		cost = v3Cost{v3MutationWork: 1}
+	cost := setupCost{registerWork: 1}
+	if class == maintenance {
+		cost = setupCost{mutationWork: 1}
 	}
 	if err := r.charge(a, now, cost); err != nil {
 		return err
 	}
 	// At most 512 + 512 authenticated creations in a window.
 	if a.work == nil {
-		a.work = make(map[uint64]v3ClassCounts)
+		a.work = make(map[uint64]classCounts)
 	}
 	work[class]++
 	a.work[op.create] = work
 	return nil
 }
 
-func (r *v3Registry) payReply(
-	p *v3Dispatch, now time.Time, size int,
+func (r *registry) payReply(
+	p *dispatch, now time.Time, size int,
 ) error {
-	cost := v3Cost{v3PayloadBytes: uint32(size)}
-	if p.reply.class == v3Ordinary {
-		cost[v3OrdinaryBytes] = uint32(size)
+	cost := setupCost{payloadBytes: uint32(size)}
+	if p.reply.class == ordinary {
+		cost[ordinaryBytes] = uint32(size)
 	}
 	return r.charge(p.owner, now, cost)
 }
 
 // Tickets outlive rate-window changes. Count them until actual
 // release. Never use a per-second counter for pending memory.
-func (r *v3Registry) takeRoom(
-	a *v3Account, create uint64, class v3OpClass,
+func (r *registry) takeRoom(
+	a *account, create uint64, class opClass,
 ) bool {
 	l := &r.limits
 	count := a.queued[create]
-	if count[class] >= v3QueuePerClass || len(a.pending) >= l.channelQueue ||
+	if count[class] >= queuePerClass || len(a.pending) >= l.channelQueue ||
 		r.outbound.Len() >= l.outbound {
 		return false
 	}
-	if class == v3Ordinary {
+	if class == ordinary {
 		if a.ordinary >= l.channelQueue/2 || r.ordinary >= l.outbound/2 {
 			return false
 		}
@@ -153,16 +153,16 @@ func (r *v3Registry) takeRoom(
 	return true
 }
 
-func (r *v3Registry) giveRoom(p *v3Dispatch) {
+func (r *registry) giveRoom(p *dispatch) {
 	a, create := p.owner, p.reply.result.body.create
 	count := a.queued[create]
 	count[p.reply.class]--
-	if count == (v3ClassCounts{}) {
+	if count == (classCounts{}) {
 		delete(a.queued, create)
 	} else {
 		a.queued[create] = count
 	}
-	if p.reply.class == v3Ordinary {
+	if p.reply.class == ordinary {
 		a.ordinary--
 		r.ordinary--
 	}

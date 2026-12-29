@@ -20,24 +20,24 @@ import (
 )
 
 const (
-	v3VectorDir    = "../../../docs/rfc/testdata/v3/"
-	v3VectorFormat = "kamune-vectors/1"
+	vectorDir    = "../../../docs/rfc/testdata/v3/"
+	vectorFormat = "kamune-vectors/1"
 )
 
-var writeV3 = flag.String("write-v3-vectors", "", "create a missing broker fixture by group")
+var write = flag.String("write-v3-vectors", "", "create a missing broker fixture by group")
 
-type v3Vectors[T any] struct {
+type vectors[T any] struct {
 	Format string `json:"format"`
 	Cases  []T    `json:"cases"`
 }
 
-func loadV3[T any](t testing.TB, group string, capture func() []T) []T {
+func load[T any](t testing.TB, group string, capture func() []T) []T {
 	t.Helper()
 	a := require.New(t)
-	file := v3VectorDir + "broker-" + group + ".json"
+	file := vectorDir + "broker-" + group + ".json"
 	// Only an explicitly requested, missing group can be created.
-	if capture != nil && *writeV3 == "broker-"+group {
-		data := v3Vectors[T]{v3VectorFormat, capture()}
+	if capture != nil && *write == "broker-"+group {
+		data := vectors[T]{vectorFormat, capture()}
 		b, err := json.Marshal(data, json.Deterministic(true), jsontext.WithIndent("  "))
 		a.NoError(err)
 		f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0644)
@@ -48,13 +48,13 @@ func loadV3[T any](t testing.TB, group string, capture func() []T) []T {
 	}
 	b, err := os.ReadFile(file)
 	a.NoError(err)
-	var data v3Vectors[T]
+	var data vectors[T]
 	a.NoError(json.Unmarshal(b, &data, json.RejectUnknownMembers(true)))
-	a.Equal(v3VectorFormat, data.Format)
+	a.Equal(vectorFormat, data.Format)
 	return data.Cases
 }
 
-func hexV3(t testing.TB, s string) []byte {
+func decodeHex(t testing.TB, s string) []byte {
 	t.Helper()
 	a := require.New(t)
 	raw, err := hex.DecodeString(s)
@@ -63,7 +63,7 @@ func hexV3(t testing.TB, s string) []byte {
 	return raw
 }
 
-type v3Rejection struct {
+type rejection struct {
 	Packet string `json:"packet"`
 	Offset int    `json:"offset"`
 	Xor    byte   `json:"xor"`
@@ -71,7 +71,7 @@ type v3Rejection struct {
 	Retire bool   `json:"retire"`
 }
 
-type v3SetupVector struct {
+type setupVector struct {
 	ID    string `json:"id"`
 	Input struct {
 		Deployment  string    `json:"deployment_source"`
@@ -89,10 +89,10 @@ type v3SetupVector struct {
 		Limits      [4]uint64 `json:"limits"`
 	} `json:"input"`
 	Expected map[string]string `json:"expected"`
-	Reject   []v3Rejection     `json:"reject"`
+	Reject   []rejection       `json:"reject"`
 }
 
-func logicalV3(flight [][]byte, offset int) []byte {
+func logical(flight [][]byte, offset int) []byte {
 	var out []byte
 	for _, raw := range flight {
 		out = append(out, raw[offset:]...)
@@ -100,25 +100,25 @@ func logicalV3(flight [][]byte, offset int) []byte {
 	return out
 }
 
-func captureSetupV3(t testing.TB) v3SetupVector {
+func captureSetup(t testing.TB) setupVector {
 	t.Helper()
-	return freezeSetupV3(t, newSetupV3(t), "broker.setup")
+	return freezeSetup(t, newSetup(t), "broker.setup")
 }
 
-func freezeSetupV3(t testing.TB, x *setupV3, name string) v3SetupVector {
+func freezeSetup(t testing.TB, x *setupFixture, name string) setupVector {
 	t.Helper()
 	a := require.New(t)
 	sk, err := x.c.state.clientKey.Bytes()
 	a.NoError(err)
 	defer clear(sk)
-	x.s.state.limits = v3Limits{3599, 119, 1000000, 1000000000}
+	x.s.state.limits = channelLimits{3599, 119, 1000000, 1000000000}
 	x.complete(t)
-	c, s := logicalV3(x.client, 128), logicalV3(x.server, 26)
-	v := v3SetupVector{ID: name, Expected: map[string]string{}, Reject: rejectSetupV3()}
+	c, s := logical(x.client, 128), logical(x.server, 26)
+	v := setupVector{ID: name, Expected: map[string]string{}, Reject: rejectSetup()}
 	in := &v.Input
 	in.Deployment = "core.identity"
 	in.Observed = x.c.state.route.local.String()
-	in.Broker = serverAddrV3.String()
+	in.Broker = serverAddr.String()
 	in.Stamp = x.now.Now().Unix()
 	in.CookieKey = hex.EncodeToString(x.cookies.keys[in.Stamp/60%2].secret[:])
 	in.Attempt = hex.EncodeToString(x.p[6:22])
@@ -149,58 +149,58 @@ func freezeSetupV3(t testing.TB, x *setupV3, name string) v3SetupVector {
 // An independent Go broker can answer the recorded client flight with
 // new randomness. The recorded response and signatures are inputs to
 // the opposite replay direction.
-func (v v3SetupVector) start(t testing.TB) *setupV3 {
+func (v setupVector) start(t testing.TB) *setupFixture {
 	t.Helper()
 	a := require.New(t)
 	in := v.Input
 	a.Equal("core.identity", in.Deployment)
-	client, service := clientRouteV3, serverRouteV3
+	client, service := clientRoute, serverRoute
 	if v.ID == "broker.setup.dialer" {
-		client = dialRouteV3()
+		client = dialRoute()
 		service.remote = client.local
 	}
 	a.Equal(client.local, netip.MustParseAddrPort(in.Observed))
-	a.Equal(serverAddrV3, netip.MustParseAddrPort(in.Broker))
-	now := &clockV3{now: time.Unix(in.Stamp, 0).UTC()}
-	d := deploymentV3(t)
-	r := &v3Cookies{clock: now}
+	a.Equal(serverAddr, netip.MustParseAddrPort(in.Broker))
+	now := &testClock{now: time.Unix(in.Stamp, 0).UTC()}
+	d := testDeployment(t)
+	r := &cookieKeys{clock: now}
 	epoch := in.Stamp / 60
-	key := hexV3(t, in.CookieKey)
+	key := decodeHex(t, in.CookieKey)
 	a.Len(key, 32)
-	r.keys[epoch%2] = v3CookieKey{secret: [32]byte(key), born: now.Now(), epoch: epoch}
-	c, err := reserveV3(now, client).reserve()
+	r.keys[epoch%2] = cookieKey{secret: [32]byte(key), born: now.Now(), epoch: epoch}
+	c, err := reserve(now, client).reserve()
 	a.NoError(err)
-	c.approval = v3Approval{route: client, pin: d.Identity()}
-	attempt := hexV3(t, in.Attempt)
+	c.approval = setupApproval{route: client, pin: d.Identity()}
+	attempt := decodeHex(t, in.Attempt)
 	a.Len(attempt, 16)
-	c.id = v3ID(attempt)
-	c.clientKey, err = hpke.MLKEM768X25519().NewPrivateKey(hexV3(t, in.Private))
+	c.id = wireID(attempt)
+	c.clientKey, err = hpke.MLKEM768X25519().NewPrivateKey(decodeHex(t, in.Private))
 	a.NoError(err)
 	a.EqualValues(0x647a, c.clientKey.KEM().ID())
 	a.EqualValues(3, hpke.HKDFSHA512().ID())
 	a.EqualValues(0xffff, hpke.ExportOnly().ID())
-	nonce := hexV3(t, in.ClientNonce)
+	nonce := decodeHex(t, in.ClientNonce)
 	a.Len(nonce, 32)
 	c.client = append([]byte{2}, attempt...)
 	c.client = append(c.client, nonce...)
 	c.client = append(c.client, c.clientKey.PublicKey().Bytes()...)
 	a.Len(c.client, 1265)
-	p := probeV3(c.id, commitmentV3(c.client))
-	c.in = v3Assembly{kind: v3Server, id: c.id, source: serverAddrV3, challenge: v3Challenge{p: p}}
-	c.setFlight(v3Cookie, [][]byte{p[:]})
-	channel := hexV3(t, in.Channel)
+	p := encodeProbe(c.id, commitment(c.client))
+	c.in = assembly{kind: kindServer, id: c.id, source: serverAddr, challenge: setupChallenge{p: p}}
+	c.setFlight(kindCookie, [][]byte{p[:]})
+	channel := decodeHex(t, in.Channel)
 	a.Len(channel, 16)
-	sr := reserveV3(now, service)
+	sr := reserve(now, service)
 	l := in.Limits
-	sr.limits = v3Limits{l[0], l[1], l[2], l[3]}
-	server, err := awaitV3(sr, c.id, v3ID(channel), r, d.Broker())
+	sr.limits = channelLimits{l[0], l[1], l[2], l[3]}
+	server, err := await(sr, c.id, wireID(channel), r, d.Broker())
 	a.NoError(err)
-	x := &setupV3{now: now, cookies: r, d: d, c: v3Attempt{state: c}, s: server, p: p[:]}
+	x := &setupFixture{now: now, cookies: r, d: d, c: setupAttempt{state: c}, s: server, p: p[:]}
 	t.Cleanup(x.close)
 	return x
 }
 
-func (v v3SetupVector) replay(t testing.TB, capture bool) {
+func (v setupVector) replay(t testing.TB, capture bool) {
 	t.Helper()
 	a := require.New(t)
 	n := 0
@@ -232,13 +232,13 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	check("probe", x.p)
 	check("cookie", x.b)
 	check("cookie_mac", h.b[36:])
-	a.Equal(c, logicalV3(x.client, 128))
+	a.Equal(c, logical(x.client, 128))
 	for i, raw := range x.client {
 		check(fmt.Sprintf("client_fragment_%d", i), raw)
 	}
 	s := append([]byte{2}, h.p[6:22]...)
-	nonce := hexV3(t, v.Input.ServerNonce)
-	enc := hexV3(t, v.Input.Response)
+	nonce := decodeHex(t, v.Input.ServerNonce)
+	enc := decodeHex(t, v.Input.Response)
 	a.Len(nonce, 32)
 	a.Len(enc, 1120)
 	s = append(s, nonce...)
@@ -252,14 +252,14 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	a.NoError(err)
 	check("ss", ss)
 	clear(ss)
-	hs, err := extractV3(recipient)
+	hs, err := extract(recipient)
 	a.NoError(err)
 	defer clear(hs)
 	check("hs", hs)
 	proofHash := h.transcript(c, s, nil)
 	check("proof_hash", proofHash[:])
 	check("sign_input", append(domain.BrokerServerSign.Prefix(), proofHash[:]...))
-	proof := hexV3(t, v.Input.Proof)
+	proof := decodeHex(t, v.Input.Proof)
 	a.Len(proof, 3373)
 	a.NoError(peercred.VerifyBroker(id, proofHash, proof))
 	a.ErrorIs(peercred.VerifyRelay(id, proofHash, proof), peercred.ErrProof)
@@ -267,13 +267,13 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	a.Len(s, 6528)
 	finishHash := h.transcript(c, s, nil)
 	check("server_finished_hash", finishHash[:])
-	finished, err := finishedV3(hs, domain.BrokerServerFinished.Prefix(), finishHash)
+	finished, err := computeFinished(hs, domain.BrokerServerFinished.Prefix(), finishHash)
 	a.NoError(err)
 	check("server_finished", finished)
 	s = append(s, finished...)
 	a.Len(s, 6592)
 	check("broker_hello", s)
-	flight, err := h.fragments(v3Server, s)
+	flight, err := h.fragments(kindServer, s)
 	a.NoError(err)
 	a.Len(flight, 7)
 	for i, raw := range flight {
@@ -286,18 +286,18 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	defer p.discard()
 	check("client_finished", p.f[22:])
 	check("confirmation", p.f[:])
-	out, err := deliverV3(t, x.c, flight)
+	out, err := deliver(t, x.c, flight)
 	a.NoError(err)
 	a.Equal([][]byte{p.f[:]}, out.wire)
 	final := h.transcript(c, s, p.f[:])
 	check("tfinal", final[:])
 	a.Equal(final, p.keys.final)
-	root, err := expandV3(hs, domain.BrokerTrafficSecret.Prefix(), final[:], 64)
+	root, err := expand(hs, domain.BrokerTrafficSecret.Prefix(), final[:], 64)
 	a.NoError(err)
 	check("traffic_secret", root)
 	clear(root)
 	a.Equal(p, x.c.state.pending)
-	for name, dir := range map[string]v3Direction{"c2s": p.keys.c2s, "s2c": p.keys.s2c} {
+	for name, dir := range map[string]direction{"c2s": p.keys.c2s, "s2c": p.keys.s2c} {
 		check(name+"_key", dir.key[:])
 		check(name+"_nonce_base", dir.base[:])
 	}
@@ -305,7 +305,7 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	plain := x.s.state.limits.wire()
 	check("ready_plaintext", plain[:])
 	x.s.state.pending = p
-	x.s.state.setFlight(v3Confirm, flight)
+	x.s.state.setFlight(kindConfirm, flight)
 	x.f = out.wire[0]
 	x.issueReady(t)
 	check("ready_ad", x.ready[:38])
@@ -323,13 +323,13 @@ func (v v3SetupVector) replay(t testing.TB, capture bool) {
 	y := v.start(t)
 	y.complete(t)
 	a.Equal(x.client, y.client)
-	a.False(bytes.Equal(s, logicalV3(y.server, 26)))
+	a.False(bytes.Equal(s, logical(y.server, 26)))
 	a.NotEqual(final, y.s.state.pending.keys.final)
 	a.Equal(y.s.state.pending.keys, y.c.state.pending.keys)
 }
 
-func rejectSetupV3() []v3Rejection {
-	return []v3Rejection{
+func rejectSetup() []rejection {
+	return []rejection{
 		{"probe", 4, 1, "version", false},
 		{"probe", 22, 3, "wire", false},
 		{"cookie", 6, 1, "flight", false},
@@ -353,28 +353,28 @@ func rejectSetupV3() []v3Rejection {
 	}
 }
 
-func (v v3SetupVector) raw(t testing.TB, name string) []byte {
+func (v setupVector) raw(t testing.TB, name string) []byte {
 	t.Helper()
 	s, ok := v.Expected[name+"_hex"]
 	require.New(t).True(ok)
-	return hexV3(t, s)
+	return decodeHex(t, s)
 }
 
-func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
+func (v setupVector) reject(t testing.TB, tc rejection) {
 	t.Helper()
 	a := require.New(t)
 	x := v.start(t)
 	wire := v.raw(t, tc.Packet)
 	wire[tc.Offset] ^= tc.Xor
 	want := map[string]error{
-		"wire": errV3Wire, "version": errV3Version, "source": errV3Source,
-		"cookie": errV3Cookie, "flight": errV3Flight, "commitment": errV3Commitment,
-		"identity": errV3Identity, "proof": errV3Proof, "finished": errV3Finished, "ready": errV3Ready,
+		"wire": errWire, "version": errVersion, "source": errSource,
+		"cookie": errCookie, "flight": errFlight, "commitment": errCommitment,
+		"identity": errIdentity, "proof": errProof, "finished": errFinished, "ready": errReady,
 	}[tc.Reason]
 	a.Error(want)
-	var out v3Result
+	var out setupResult
 	var err error
-	var receiver v3Attempt
+	var receiver setupAttempt
 	switch tc.Packet {
 	case "probe":
 		reply, e := x.cookies.issue(x.s.state.route.remote, wire)
@@ -398,7 +398,7 @@ func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
 				x.client[i] = wire
 			}
 		}
-		out, err = deliverV3(t, x.s, x.client)
+		out, err = deliver(t, x.s, x.client)
 	default:
 		x.toClientHello(t)
 		receiver = x.c
@@ -410,7 +410,7 @@ func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
 				flight[i] = wire
 			}
 		}
-		out, err = deliverV3(t, x.c, flight)
+		out, err = deliver(t, x.c, flight)
 		if tc.Packet == "confirmation" || tc.Packet == "ready" {
 			a.NoError(err)
 			a.Equal([][]byte{v.raw(t, "confirmation")}, out.wire)
@@ -420,7 +420,7 @@ func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
 				// without performing a second signing exchange.
 				x.s.state.pending = x.c.state.pending
 				x.c.state.pending = nil
-				x.s.state.setFlight(v3Confirm, flight)
+				x.s.state.setFlight(kindConfirm, flight)
 			}
 			out, err = receiver.feed(receiver.state.route, wire)
 		}
@@ -428,21 +428,21 @@ func (v v3SetupVector) reject(t testing.TB, tc v3Rejection) {
 	a.ErrorIs(err, want)
 	a.Zero(out)
 	if tc.Retire {
-		checkDisposedV3(t, receiver)
+		checkDisposed(t, receiver)
 	} else {
 		a.NotZero(receiver.state.expect)
 		a.Nil(receiver.state.pending)
 	}
 }
 
-func TestV3SetupVectors(t *testing.T) {
-	cases := loadV3(t, "setup", func() []v3SetupVector { return []v3SetupVector{captureSetupV3(t)} })
+func TestSetupVectors(t *testing.T) {
+	cases := load(t, "setup", func() []setupVector { return []setupVector{captureSetup(t)} })
 	a := require.New(t)
 	a.Len(cases, 1)
 	v := cases[0]
 	a.Equal("broker.setup", v.ID)
 	v.replay(t, false)
-	a.Equal(rejectSetupV3(), v.Reject)
+	a.Equal(rejectSetup(), v.Reject)
 	for _, tc := range v.Reject {
 		t.Run(fmt.Sprintf("%s-%d", tc.Packet, tc.Offset), func(t *testing.T) {
 			v.reject(t, tc)

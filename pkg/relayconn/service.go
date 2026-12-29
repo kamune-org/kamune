@@ -19,7 +19,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-var errV3Admission = errors.New("relay setup refused locally")
+var errAdmission = errors.New("relay setup refused locally")
 
 // Service accepts all four carriers into the same switch. Rate and
 // pending setup slots are shared across endpoints. The caller owns
@@ -40,7 +40,7 @@ func NewService(
 	if hub == nil || access.Check() != nil || pending < 1 ||
 		pending > 1024 ||
 		rate.Validate() != nil || rate.PerSecond <= 0 {
-		return nil, errV3Admission
+		return nil, errAdmission
 	}
 	if _, err := signer.Identity().RelayServiceID(); err != nil {
 		return nil, err
@@ -83,7 +83,7 @@ func (s *Service) ConnContext(ctx context.Context, _ net.Conn) context.Context {
 func (s *Service) Serve(ctx context.Context, c net.Conn) error {
 	defer func() { _ = c.Close() }()
 	if !s.admit(c.RemoteAddr()) {
-		return errV3Admission
+		return errAdmission
 	}
 	setup, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
@@ -94,7 +94,7 @@ func (s *Service) Serve(ctx context.Context, c net.Conn) error {
 		}
 		if t.ConnectionState().Version < tls.VersionTLS13 {
 			<-s.pending
-			return errV3Admission
+			return errAdmission
 		}
 	}
 	return s.serve(ctx, setup, relayleg.StreamCarrier(c))
@@ -132,7 +132,7 @@ func (s *Service) WebSocket(ctx context.Context) http.Handler {
 	})
 }
 
-func writeV3(
+func writeFrame(
 	ctx context.Context, r relayleg.ServiceRecords, f relaywire.Frame,
 ) error {
 	raw, err := relaywire.Marshal(f)
@@ -143,7 +143,7 @@ func writeV3(
 	return r.Send(ctx, raw)
 }
 
-func readV3(
+func readFrame(
 	ctx context.Context, r relayleg.ServiceRecords,
 ) (relaywire.Frame, error) {
 	raw, err := r.Receive(ctx)
@@ -157,7 +157,7 @@ func readV3(
 func (s *Service) register(
 	ctx context.Context, r relayleg.ServiceRecords,
 ) (*relayhub.Leg, error) {
-	frame, err := readV3(ctx, r)
+	frame, err := readFrame(ctx, r)
 	if err != nil && !errors.Is(err, relaywire.ErrFrame) {
 		return nil, err
 	}
@@ -166,7 +166,7 @@ func (s *Service) register(
 	if err != nil {
 		return nil, err
 	}
-	if err = writeV3(ctx, r, reply); leg == nil {
+	if err = writeFrame(ctx, r, reply); leg == nil {
 		return nil, err
 	}
 	if err == nil {
@@ -212,7 +212,7 @@ func (s *Service) serve(
 	go func() {
 		defer leg.Close()
 		for {
-			f, err := readV3(ctx, r)
+			f, err := readFrame(ctx, r)
 			if err == nil {
 				err = leg.Submit(f)
 			}
@@ -225,7 +225,7 @@ func (s *Service) serve(
 	for {
 		f, err := leg.Next(ctx)
 		if err == nil {
-			err = writeV3(ctx, r, f)
+			err = writeFrame(ctx, r, f)
 		}
 		if err != nil {
 			leg.Close()

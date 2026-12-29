@@ -14,29 +14,29 @@ import (
 // A local decision to retire a still-validated signaling channel.
 // No read error, timeout, broker message or opaque owner shutdown
 // triggers this operation. Copies share one setup opportunity.
-type pinLossV3 struct {
-	v3Redacted
-	request *pinLostChannelV3
+type pinLoss struct {
+	redacted
+	request *pinLostChannel
 }
 
-type pinLostChannelV3 struct {
-	v3Redacted
-	old        *pinnedV3
+type pinLostChannel struct {
+	redacted
+	old        *pinned
 	restart    engine.V3BrokerRestart
 	generation <-chan struct{}
-	eligible   map[*pinStandingControlV3]uint64
+	eligible   map[*pinStandingControl]uint64
 	used       atomic.Bool
 }
 
-func (p *pinnedV3) signalLoss() (pinLossV3, error) {
-	var zero pinLossV3
+func (p *pinned) signalLoss() (pinLoss, error) {
+	var zero pinLoss
 	d, o := p.driver, p.owner
 	d.mu.Lock()
 	valid := d.active == p && !d.stopped && d.role == engine.V3Listen
 	gen := d.generation
 	d.mu.Unlock()
 	if !valid || gen == nil {
-		return zero, errV3Association
+		return zero, errAssociation
 	}
 	o.c.mu.Lock()
 	defer o.c.mu.Unlock()
@@ -44,17 +44,17 @@ func (p *pinnedV3) signalLoss() (pinLossV3, error) {
 	if err != nil {
 		return zero, err
 	}
-	if p.run == nil || !o.running || o.results == nil || o.role != v3Listen {
-		return zero, errV3Association
+	if p.run == nil || !o.running || o.results == nil || o.role != roleListen {
+		return zero, errAssociation
 	}
 	restart, err := a.auth.SignalLoss(p.channel, o.service)
 	if err != nil {
 		return zero, err
 	}
 	defer o.c.retire()
-	q := &pinLostChannelV3{
+	q := &pinLostChannel{
 		old: p, restart: restart, generation: gen,
-		eligible: make(map[*pinStandingControlV3]uint64),
+		eligible: make(map[*pinStandingControl]uint64),
 	}
 	// Capture at loss, never from later settlement or identity equality.
 	// Only an acknowledged live lease with no mutation in flight can
@@ -67,22 +67,22 @@ func (p *pinnedV3) signalLoss() (pinLossV3, error) {
 			!m.reg.lease.After(now) || m.check(now) != nil || h.pair.check(o, now) != nil {
 			continue
 		}
-		path, ok := h.pair.path.(*pinRoutePathV3)
+		path, ok := h.pair.path.(*pinRoutePath)
 		if !ok || path.seat == nil {
 			continue
 		}
 		c := path.seat.control
 		if c != nil && !c.departed && !c.finished.Load() && c.offer == nil {
-			c.offer = &pinStandingOfferV3{done: make(chan struct{}), superseded: gen}
+			c.offer = &pinStandingOffer{done: make(chan struct{}), superseded: gen}
 			q.eligible[c] = h.create
 		}
 	}
-	return pinLossV3{request: q}, nil
+	return pinLoss{request: q}, nil
 }
 
 // The driver rechecks the setup generation while reserving connect.
 // A different attempt, even one that failed before Ready, prevails.
-func (q *pinLostChannelV3) current() error {
+func (q *pinLostChannel) current() error {
 	p := q.old
 	d := p.driver
 	d.mu.Lock()
@@ -90,49 +90,49 @@ func (q *pinLostChannelV3) current() error {
 	if d.stopped || d.generation != q.generation || d.paths == nil ||
 		d.active != nil || d.busy || d.role != engine.V3Listen ||
 		d.endpoint.route != p.owner.route {
-		return errV3Closed
+		return errClosed
 	}
 	return q.checkPolicy(d.policy)
 }
 
-func (q *pinLostChannelV3) checkPolicy(a v3AddressPolicy) error {
+func (q *pinLostChannel) checkPolicy(a addressPolicy) error {
 	b := q.old.owner.policy
 	if a.broker != b.broker || a.private != b.private || a.broadcasts == nil ||
 		!maps.Equal(a.broadcasts, b.broadcasts) {
-		return errV3Trust
+		return errTrust
 	}
 	return nil
 }
 
-type pinRestoreItemV3 struct {
-	v3Redacted
-	prior    *pinStandingV3
+type pinRestoreItem struct {
+	redacted
+	prior    *pinStanding
 	route    peer.V3BrokerRestore
 	lost     chan struct{}
 	at       time.Time
-	transfer pinStandingTransferV3
+	transfer pinStandingTransfer
 	index    int
 }
 
 // Only after the old channel has joined all registration jobs. Leave
 // the old reports, queued results and transferred verifier untouched.
-func (q *pinLostChannelV3) item(
-	batch pinStandingTransferV3, old *pinStandingV3, index int,
-) (pinRestoreItemV3, error) {
-	var item pinRestoreItemV3
+func (q *pinLostChannel) item(
+	batch pinStandingTransfer, old *pinStanding, index int,
+) (pinRestoreItem, error) {
+	var item pinRestoreItem
 	if old == nil || old.self != old || old.control == nil {
-		return item, errV3Association
+		return item, errAssociation
 	}
 	id := q.eligible[old.control]
 	if id == 0 {
-		return item, errV3Association
+		return item, errAssociation
 	}
 	q.eligible[old.control] = 0 // Keep the offer until the batch settles.
 	if old.published.create != id {
-		return item, errV3Association
+		return item, errAssociation
 	}
 	batch.from = old.control
-	item = pinRestoreItemV3{prior: old, index: index, transfer: batch}
+	item = pinRestoreItem{prior: old, index: index, transfer: batch}
 	if err := item.transfer.check(time.Now()); err != nil {
 		return item, err
 	}
@@ -144,7 +144,7 @@ func (q *pinLostChannelV3) item(
 	return item, err
 }
 
-func (i *pinRestoreItemV3) check() error {
+func (i *pinRestoreItem) check() error {
 	now := time.Now()
 	if err := i.transfer.check(now); err != nil {
 		return err
@@ -154,13 +154,13 @@ func (i *pinRestoreItemV3) check() error {
 
 // Abandoning a validated loss spends the same single-use decision as
 // restore. The old registration may still be retiring on its own.
-func (r pinLossV3) discard() {
+func (r pinLoss) discard() {
 	if q := r.request; q != nil && q.used.CompareAndSwap(false, true) {
 		q.resolve()
 	}
 }
 
-func (q *pinLostChannelV3) resolve() {
+func (q *pinLostChannel) resolve() {
 	for c := range q.eligible {
 		close(c.offer.done)
 	}

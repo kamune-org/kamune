@@ -26,7 +26,7 @@ type V3Application struct {
 
 func V3OpenApplication(
 	ctx context.Context, o engine.V3Owner,
-	client relayconn.V3Client,
+	client relayconn.Client,
 ) (*V3Application, error) {
 	prompts, err := peerprompt.New(ctx, o.Key.Identity())
 	if err != nil {

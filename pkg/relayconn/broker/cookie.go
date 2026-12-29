@@ -13,60 +13,60 @@ import (
 	"github.com/kamune-org/kamune/internal/domain"
 )
 
-const v3CookieSeconds = 60
+const cookieSeconds = 60
 
-func commitmentV3(hello []byte) [sha512.Size]byte {
+func commitment(hello []byte) [sha512.Size]byte {
 	h := sha512.New()
 	h.Write(domain.BrokerHelloCommitment.Prefix())
-	h.Write([]byte{v3Version})
+	h.Write([]byte{wireVersion})
 	h.Write(hello)
 	return [sha512.Size]byte(h.Sum(nil))
 }
 
-func probeV3(id v3ID, digest [sha512.Size]byte) [v3ProbeLen]byte {
-	var p [v3ProbeLen]byte
-	putHeaderV3(p[:], v3Probe, id)
-	p[v3Header] = v3Role
-	copy(p[v3Header+1:], digest[:])
+func encodeProbe(id wireID, digest [sha512.Size]byte) [probeLen]byte {
+	var p [probeLen]byte
+	putHeader(p[:], kindProbe, id)
+	p[headerSize] = brokerRole
+	copy(p[headerSize+1:], digest[:])
 	return p
 }
 
 // A cookie key belongs to one broker service and one UTC minute.
 // Empty or skipped epochs have no key. Validation never creates one.
-type v3CookieKey struct {
-	v3Redacted
+type cookieKey struct {
+	redacted
 	born   time.Time
 	secret [32]byte
 	epoch  int64
 }
 
-type v3Cookies struct {
-	v3Redacted
+type cookieKeys struct {
+	redacted
 	clock clock.Clock
-	keys  [2]v3CookieKey
+	keys  [2]cookieKey
 	last  int64
 	mu    sync.Mutex
 }
 
-func (r *v3Cookies) close() {
+func (r *cookieKeys) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.clock = nil
 	clear(r.keys[:])
 }
 
-func (r *v3Cookies) advanceLocked() (time.Time, error) {
+func (r *cookieKeys) advanceLocked() (time.Time, error) {
 	if r.clock == nil {
-		return time.Time{}, errV3Closed
+		return time.Time{}, errClosed
 	}
 	now := r.clock.Now()
 	sec := now.Unix()
 	if sec < r.last {
 		clear(r.keys[:])
-		return time.Time{}, errV3Clock
+		return time.Time{}, errClock
 	}
 	r.last = sec
-	epoch := sec / v3CookieSeconds
+	epoch := sec / cookieSeconds
 	for i := range r.keys {
 		k := &r.keys[i]
 		if k.born.IsZero() {
@@ -74,37 +74,37 @@ func (r *v3Cookies) advanceLocked() (time.Time, error) {
 		}
 		// A stalled UTC clock cannot keep a key alive indefinitely.
 		age := now.Sub(k.born)
-		if age < 0 || age >= 2*v3CookieSeconds*time.Second ||
+		if age < 0 || age >= 2*cookieSeconds*time.Second ||
 			k.epoch < epoch-1 {
-			*k = v3CookieKey{}
+			*k = cookieKey{}
 		}
 	}
 	return now, nil
 }
 
-func (k *v3CookieKey) tag(p *[v3ProbeLen]byte, b *[v3CookieLen]byte) [24]byte {
+func (k *cookieKey) tag(p *[probeLen]byte, b *[cookieLen]byte) [24]byte {
 	mac := hmac.New(sha512.New, k.secret[:])
 	mac.Write(domain.BrokerCookie.Prefix())
 	mac.Write(p[:])
-	mac.Write(b[v3Header:36]) // observed address and stamp
+	mac.Write(b[headerSize:36]) // observed address and stamp
 	return [24]byte(mac.Sum(nil))
 }
 
 // issue requires a reply reservation from the service before use.
 // It creates no attempt, address entry or per-client state.
-func (r *v3Cookies) issue(
+func (r *cookieKeys) issue(
 	source netip.AddrPort, raw []byte,
 ) ([]byte, error) {
-	addr, err := addressV3(source)
+	addr, err := address(source)
 	if err != nil {
 		return nil, err
 	}
-	p, err := parseV3(raw)
+	p, err := parse(raw)
 	if err != nil {
 		return nil, err
 	}
-	if p.kind != v3Probe {
-		return nil, errV3Flight
+	if p.kind != kindProbe {
+		return nil, errFlight
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -112,59 +112,59 @@ func (r *v3Cookies) issue(
 	if err != nil {
 		return nil, err
 	}
-	epoch := now.Unix() / v3CookieSeconds
+	epoch := now.Unix() / cookieSeconds
 	k := &r.keys[epoch%2]
 	if k.born.IsZero() {
-		*k = v3CookieKey{born: now, epoch: epoch}
+		*k = cookieKey{born: now, epoch: epoch}
 		if _, err := rand.Read(k.secret[:]); err != nil {
-			*k = v3CookieKey{}
-			return nil, errV3Key
+			*k = cookieKey{}
+			return nil, errKey
 		}
 	}
-	var b [v3CookieLen]byte
-	putHeaderV3(b[:], v3Cookie, p.id)
-	copy(b[v3Header:28], addr[:])
+	var b [cookieLen]byte
+	putHeader(b[:], kindCookie, p.id)
+	copy(b[headerSize:28], addr[:])
 	binary.BigEndian.PutUint64(b[28:36], uint64(now.Unix()))
-	tag := k.tag((*[v3ProbeLen]byte)(raw), &b)
+	tag := k.tag((*[probeLen]byte)(raw), &b)
 	copy(b[36:], tag[:])
 	return b[:], nil
 }
 
 // authenticate accepts a parsed ClientHello fragment only. Reconstruct
 // both complete wire events before validating each individual fragment.
-func (r *v3Cookies) authenticate(
-	source netip.AddrPort, fragment v3Packet,
-) (v3Challenge, error) {
-	if fragment.kind != v3Client {
-		return v3Challenge{}, errV3Flight
+func (r *cookieKeys) authenticate(
+	source netip.AddrPort, fragment wirePacket,
+) (setupChallenge, error) {
+	if fragment.kind != kindClient {
+		return setupChallenge{}, errFlight
 	}
 	raw := fragment.raw
-	if source != readAddressV3(raw[v3Header:]) {
-		return v3Challenge{}, errV3Source
+	if source != readAddress(raw[headerSize:]) {
+		return setupChallenge{}, errSource
 	}
-	var c v3Challenge
-	c.p = probeV3(fragment.id, [sha512.Size]byte(raw[v3CookieLen:]))
-	putHeaderV3(c.b[:], v3Cookie, fragment.id)
-	copy(c.b[v3Header:], raw[v3Header:v3CookieLen])
+	var c setupChallenge
+	c.p = encodeProbe(fragment.id, [sha512.Size]byte(raw[cookieLen:]))
+	putHeader(c.b[:], kindCookie, fragment.id)
+	copy(c.b[headerSize:], raw[headerSize:cookieLen])
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now, err := r.advanceLocked()
 	if err != nil {
-		return v3Challenge{}, err
+		return setupChallenge{}, err
 	}
 	sec := uint64(now.Unix())
 	stamp := binary.BigEndian.Uint64(c.b[28:36])
-	if stamp > sec || sec-stamp >= v3CookieSeconds {
-		return v3Challenge{}, errV3Cookie
+	if stamp > sec || sec-stamp >= cookieSeconds {
+		return setupChallenge{}, errCookie
 	}
-	epoch := int64(stamp / v3CookieSeconds)
+	epoch := int64(stamp / cookieSeconds)
 	k := &r.keys[epoch%2]
 	if k.born.IsZero() || k.epoch != epoch {
-		return v3Challenge{}, errV3Cookie
+		return setupChallenge{}, errCookie
 	}
 	want := k.tag(&c.p, &c.b)
 	if !hmac.Equal(c.b[36:], want[:]) {
-		return v3Challenge{}, errV3Cookie
+		return setupChallenge{}, errCookie
 	}
 	return c, nil
 }

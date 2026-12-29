@@ -11,115 +11,115 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 )
 
-func TestV3SetupServiceConfiguration(t *testing.T) {
+func TestSetupServiceConfiguration(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	key := deploymentV3(t).Broker()
-	l := setupCapsV3()
-	_, err := newSetupServiceV3(now, serverAddrV3, 0, key, l)
-	a.ErrorIs(err, errV3Source)
-	_, err = newSetupServiceV3(now, serverAddrV3, 1, peercred.BrokerSigner{}, l)
-	a.ErrorIs(err, errV3Identity)
-	_, err = newSetupServiceV3(&clockV3{}, serverAddrV3, 1, key, l)
-	a.ErrorIs(err, errV3Clock)
+	now := newTestClock()
+	key := testDeployment(t).Broker()
+	l := setupCaps()
+	_, err := newSetupService(now, serverAddr, 0, key, l)
+	a.ErrorIs(err, errSource)
+	_, err = newSetupService(now, serverAddr, 1, peercred.BrokerSigner{}, l)
+	a.ErrorIs(err, errIdentity)
+	_, err = newSetupService(&testClock{}, serverAddr, 1, key, l)
+	a.ErrorIs(err, errClock)
 	l.service.channels++
-	_, err = newSetupServiceV3(now, serverAddrV3, 1, key, l)
-	a.ErrorIs(err, errV3Limit)
+	_, err = newSetupService(now, serverAddr, 1, key, l)
+	a.ErrorIs(err, errLimit)
 }
 
-func TestV3SetupServicePressure(t *testing.T) {
+func TestSetupServicePressure(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	l := setupCapsV3()
-	l.source = v3Counts{1, 1, 2}
-	l.ip[v3ProbeWork] = 3
-	l.ip[v3FragmentWork] = 4
-	s := serviceV3(t, now, l)
-	p := probePeerV3(t, s, clientAddrV3)
-	q := probePeerV3(t, s, otherAddrV3)
+	now := newTestClock()
+	l := setupCaps()
+	l.source = budgetCounts{1, 1, 2}
+	l.ip[probeWork] = 3
+	l.ip[fragmentWork] = 4
+	s := service(t, now, l)
+	p := probePeer(t, s, clientAddr)
+	q := probePeer(t, s, otherAddr)
 	p.challenge(t)
 	q.challenge(t)
 	p.send(t, p.c[1], 0)
-	q.reject(t, q.c[0], errV3Limit)
+	q.reject(t, q.c[0], errLimit)
 	a.Len(s.entries, 1)
-	a.EqualValues(0, s.quota.global.used[v3SignWork])
+	a.EqualValues(0, s.quota.global.used[signWork])
 	bad := bytes.Clone(p.c[0])
 	bad[49]++
-	p.reject(t, bad, errV3Cookie)
-	p.reject(t, bad, errV3Cookie)
-	p.reject(t, p.c[0], errV3Limit)
-	p.reject(t, p.probe, errV3Conflict)
-	q.reject(t, q.probe, errV3Limit)
-	a.EqualValues(0, s.quota.global.used[v3SignWork])
+	p.reject(t, bad, errCookie)
+	p.reject(t, bad, errCookie)
+	p.reject(t, p.c[0], errLimit)
+	p.reject(t, p.probe, errConflict)
+	q.reject(t, q.probe, errLimit)
+	a.EqualValues(0, s.quota.global.used[signWork])
 	now.move(time.Second)
 	p.flight = p.send(t, p.c[0], 7)
 	p.prove(t)
 	p.ready = p.send(t, p.confirm, 1)[0]
 	installed := p.install(t)
-	a.EqualValues(1, s.quota.global.used[v3SignWork])
-	q.reject(t, q.c[1], errV3Limit)
+	a.EqualValues(1, s.quota.global.used[signWork])
+	q.reject(t, q.c[1], errLimit)
 	s.registry.detach(installed.service.ch)
 	a.NoError(s.sweep())
 	q.send(t, q.c[1], 0)
-	a.Equal(v3Counts{1, 1, 2}, s.quota.total)
-	now.move(v3SetupBudget)
+	a.Equal(budgetCounts{1, 1, 2}, s.quota.total)
+	now.move(setupBudget)
 	a.NoError(s.sweep())
-	x := probePeerV3(t, s, clientAddrV3)
+	x := probePeer(t, s, clientAddr)
 	x.challenge(t)
-	x.reject(t, x.c[1], errV3Limit)
-	a.Equal(v3Counts{0, 0, 2}, s.quota.total)
+	x.reject(t, x.c[1], errLimit)
+	a.Equal(budgetCounts{0, 0, 2}, s.quota.total)
 	a.Empty(s.registry.byID)
 }
 
-func TestV3SetupServiceWorkBeforeOutput(t *testing.T) {
+func TestSetupServiceWorkBeforeOutput(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	l := setupCapsV3()
-	l.ip[v3ReplyBytes] = v3ServerFlight
-	l.ip[v3ConfirmWork] = 2
-	s := serviceV3(t, now, l)
-	p := probePeerV3(t, s, clientAddrV3)
+	now := newTestClock()
+	l := setupCaps()
+	l.ip[replyBytes] = serverFlight
+	l.ip[confirmWork] = 2
+	s := service(t, now, l)
+	p := probePeer(t, s, clientAddr)
 	p.challenge(t)
 	p.send(t, p.c[0], 0)
 	// The Cookie has consumed part of this window. Even the first
 	// proof must fit before any key exchange or signature work.
-	p.reject(t, p.c[1], errV3Limit)
+	p.reject(t, p.c[1], errLimit)
 	e := s.entries[p.id]
 	a.EqualValues(1, e.partial.attempt.state.in.seen)
 	a.Nil(e.partial.attempt.state.pending)
-	a.Zero(s.quota.global.used[v3SignWork])
+	a.Zero(s.quota.global.used[signWork])
 	now.move(time.Second)
 	p.flight = p.send(t, p.c[1], 7)
 	p.prove(t)
-	a.EqualValues(1, s.quota.global.used[v3SignWork])
+	a.EqualValues(1, s.quota.global.used[signWork])
 	now.move(250 * time.Millisecond)
-	p.reject(t, p.c[1], errV3Limit)
+	p.reject(t, p.c[1], errLimit)
 	a.Equal(1, e.partial.attempt.state.sends)
-	p.reject(t, p.confirm, errV3Limit)
+	p.reject(t, p.confirm, errLimit)
 	a.Empty(s.registry.byID)
 	a.NotNil(e.partial.attempt.state.pending.ready)
 	bad := bytes.Clone(p.confirm)
-	bad[v3Header]++
-	p.reject(t, bad, errV3Finished)
-	p.reject(t, p.confirm, errV3Limit)
+	bad[headerSize]++
+	p.reject(t, bad, errFinished)
+	p.reject(t, p.confirm, errLimit)
 	now.move(time.Second)
 	p.ready = p.send(t, p.confirm, 1)[0]
 	a.Len(s.registry.byID, 1)
-	a.EqualValues(0, s.quota.global.used[v3SignWork])
+	a.EqualValues(0, s.quota.global.used[signWork])
 	now.move(250 * time.Millisecond)
-	p.reject(t, bad, errV3Finished)
-	p.reject(t, p.confirm, errV3Limit)
+	p.reject(t, bad, errFinished)
+	p.reject(t, p.confirm, errLimit)
 	a.Equal(1, e.ready.sends)
 	now.move(time.Second)
 	a.Equal(p.ready, p.send(t, p.confirm, 1)[0])
 	a.Equal(2, e.ready.sends)
 }
 
-func TestV3SetupServiceRotationAndRestart(t *testing.T) {
+func TestSetupServiceRotationAndRestart(t *testing.T) {
 	a := require.New(t)
-	now := timeV3()
-	s := serviceV3(t, now, setupCapsV3())
-	p := probePeerV3(t, s, clientAddrV3)
+	now := newTestClock()
+	s := service(t, now, setupCaps())
+	p := probePeer(t, s, clientAddr)
 	p.challenge(t)
 	// Select one B. A newer challenge for this P cannot be mixed in.
 	now.move(time.Second)
@@ -130,44 +130,44 @@ func TestV3SetupServiceRotationAndRestart(t *testing.T) {
 	p.prove(t)
 	now.move(250 * time.Millisecond)
 	mixed := bytes.Clone(p.c[0])
-	copy(mixed[v3Header:v3CookieLen], second[v3Header:])
-	p.reject(t, mixed, errV3Conflict)
+	copy(mixed[headerSize:cookieLen], second[headerSize:])
+	p.reject(t, mixed, errConflict)
 	a.Equal(p.flight, p.send(t, p.c[0], 7))
 	s.close()
-	p.reject(t, p.probe, errV3Stopped)
-	s = serviceV3(t, now, setupCapsV3())
+	p.reject(t, p.probe, errStopped)
+	s = service(t, now, setupCaps())
 	p.s = s
-	p.reject(t, p.c[0], errV3Cookie)
-	p.reject(t, p.confirm, errV3Flight)
+	p.reject(t, p.c[0], errCookie)
+	p.reject(t, p.confirm, errFlight)
 	a.Empty(s.entries)
 	// Even a valid new challenge for the same P creates an
 	// independent S. The prior F cannot install anything.
 	b := p.send(t, p.probe, 1)[0]
 	for _, c := range p.c {
-		copy(c[v3Header:v3CookieLen], b[v3Header:])
+		copy(c[headerSize:cookieLen], b[headerSize:])
 	}
 	p.send(t, p.c[1], 0)
 	fresh := p.send(t, p.c[0], 7)
 	a.NotEqual(p.flight, fresh)
-	p.reject(t, p.confirm, errV3Finished)
+	p.reject(t, p.confirm, errFinished)
 	a.Empty(s.registry.byID)
 }
 
-func TestV3SetupServiceCommitCutoff(t *testing.T) {
+func TestSetupServiceCommitCutoff(t *testing.T) {
 	a := require.New(t)
 	for _, event := range []string{"setup", "idle", "failed"} {
-		now := timeV3()
-		s := serviceV3(t, now, setupCapsV3())
+		now := newTestClock()
+		s := service(t, now, setupCaps())
 		if event == "idle" {
 			s.limits.idle = 1
 		}
-		p := probePeerV3(t, s, clientAddrV3)
+		p := probePeer(t, s, clientAddr)
 		p.answer(t)
 		p.prove(t)
 		e := s.entries[p.id]
 		keys := e.partial.attempt.state.pending.keys
 		before := now.Now()
-		after := before.Add(v3SetupBudget)
+		after := before.Add(setupBudget)
 		if event == "idle" {
 			after = before.Add(time.Second)
 		}
@@ -183,9 +183,9 @@ func TestV3SetupServiceCommitCutoff(t *testing.T) {
 			return before
 		}
 		if event == "failed" {
-			p.reject(t, p.confirm, errV3Limit)
+			p.reject(t, p.confirm, errLimit)
 		} else {
-			p.reject(t, p.confirm, errV3Expired)
+			p.reject(t, p.confirm, errExpired)
 		}
 		a.Empty(s.registry.byID)
 		a.Empty(s.registry.history.channels)
@@ -193,31 +193,31 @@ func TestV3SetupServiceCommitCutoff(t *testing.T) {
 		a.Nil(e.channel)
 		a.Nil(e.partial)
 		a.Zero(*keys)
-		a.Equal(v3Counts{0, 0, 1}, s.quota.total)
+		a.Equal(budgetCounts{0, 0, 1}, s.quota.total)
 	}
 }
 
-func TestV3SetupServiceFatalFailure(t *testing.T) {
+func TestSetupServiceFatalFailure(t *testing.T) {
 	for _, phase := range []string{"rollback", "registry", "silent"} {
 		t.Run(phase, func(t *testing.T) {
 			a := require.New(t)
-			now := timeV3()
-			s := serviceV3(t, now, setupCapsV3())
-			p := probePeerV3(t, s, clientAddrV3)
+			now := newTestClock()
+			s := service(t, now, setupCaps())
+			p := probePeer(t, s, clientAddr)
 			peer := p.join(t)
-			q := probePeerV3(t, s, netip.AddrPortFrom(otherAddrV3.Addr(), 5001))
+			q := probePeer(t, s, netip.AddrPortFrom(otherAddr.Addr(), 5001))
 			q.answer(t)
 			keys := s.entries[q.id].partial.attempt.state.pending.keys
 			switch phase {
 			case "registry":
 				s.registry.shutdown()
-				q.reject(t, q.c[1], errV3Stopped)
+				q.reject(t, q.c[1], errStopped)
 			case "silent":
 				now.move(-time.Second)
-				a.ErrorIs(s.sweep(), errV3Clock)
+				a.ErrorIs(s.sweep(), errClock)
 			default:
 				now.move(-time.Nanosecond)
-				q.reject(t, q.c[1], errV3Clock)
+				q.reject(t, q.c[1], errClock)
 			}
 			a.Zero(*keys)
 			a.Nil(peer.service.ch.keys)

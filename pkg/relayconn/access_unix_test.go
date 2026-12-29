@@ -13,10 +13,10 @@ import (
 
 func secureKeyFile(*testing.T, string) {}
 
-func TestV3RelayKeyPipe(t *testing.T) {
+func TestRelayKeyPipe(t *testing.T) {
 	a := require.New(t)
 	p := filepath.Join(t.TempDir(), "pipe")
 	a.NoError(unix.Mkfifo(p, 0600))
-	_, err := LoadV3Relay("private", "tcp://localhost:80?dp=d1-"+strings.Repeat("a", 52), p)
-	a.ErrorIs(err, ErrV3AccessConfig)
+	_, err := LoadRelay("private", "tcp://localhost:80?dp=d1-"+strings.Repeat("a", 52), p)
+	a.ErrorIs(err, ErrAccessConfig)
 }
