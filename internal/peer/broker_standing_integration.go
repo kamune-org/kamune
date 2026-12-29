@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -13,7 +13,7 @@ import (
 // One explicit standing preference, independent of its registrations.
 // Retain no broker grant or authority. A new channel needs a validated
 // rebind of this exact selection to register on the same revision.
-type V3TestBrokerStanding struct {
+type V3BrokerStanding struct {
 	routingSecret
 	state *brokerStanding
 }
@@ -26,13 +26,13 @@ type brokerStanding struct {
 	binding    *byte
 	preference *brokerPreference
 	listener   *selectedListener
-	local      V3TestBrokerPeers
+	local      V3BrokerPeers
 }
 
-func (r V3TestBrokerRoute) Standing(
-	caller context.Context, local V3TestBrokerPeers,
-) (V3TestBrokerStanding, error) {
-	var zero V3TestBrokerStanding
+func (r V3BrokerRoute) Standing(
+	caller context.Context, local V3BrokerPeers,
+) (V3BrokerStanding, error) {
+	var zero V3BrokerStanding
 	if end, ok := caller.Deadline(); !ok || end.IsZero() {
 		return zero, ErrState
 	}
@@ -49,7 +49,7 @@ func (r V3TestBrokerRoute) Standing(
 		return zero, err
 	}
 	ctx, cancel := context.WithCancel(caller)
-	return V3TestBrokerStanding{state: &brokerStanding{
+	return V3BrokerStanding{state: &brokerStanding{
 		ctx: ctx, cancel: cancel, stop: context.AfterFunc(ctx, l.retire),
 		binding: new(byte), preference: r.choice.brokerPreference,
 		listener: l, local: local,
@@ -58,7 +58,7 @@ func (r V3TestBrokerRoute) Standing(
 
 // Explicit local stop affects waiting and provisional work. Retiring a
 // signaling channel alone must never close the peer selection.
-func (l V3TestBrokerStanding) Close() {
+func (l V3BrokerStanding) Close() {
 	if s := l.state; s != nil {
 		s.stop()
 		s.cancel()
@@ -66,10 +66,10 @@ func (l V3TestBrokerStanding) Close() {
 	}
 }
 
-func (l V3TestBrokerStanding) Order(
-	r V3TestBrokerRoute,
-) (V3TestBrokerRouteOrder, error) {
-	var zero V3TestBrokerRouteOrder
+func (l V3BrokerStanding) Order(
+	r V3BrokerRoute,
+) (V3BrokerRouteOrder, error) {
+	var zero V3BrokerRouteOrder
 	s, c := l.state, r.choice
 	if s == nil || c == nil || s.preference != c.brokerPreference {
 		return zero, ErrAssociation
@@ -82,7 +82,7 @@ func (l V3TestBrokerStanding) Order(
 	choice := &s.listener.choice
 	if c.peers != s.local.peers || c.ownerDone != choice.owner ||
 		c.pin != choice.pin || c.pair.Done() != choice.epoch ||
-		c.deployment != choice.deployment || c.role != engine.V3TestListen {
+		c.deployment != choice.deployment || c.role != engine.V3Listen {
 		return zero, ErrAssociation
 	}
 	order, err := r.Order(s.ctx)
@@ -95,7 +95,7 @@ func (l V3TestBrokerStanding) Order(
 
 // No chat ID, grant or reservation leaves the peer. One wait covers
 // all registrations and attempts within this original phase.
-type V3TestBrokerWait struct {
+type V3BrokerWait struct {
 	routingSecret
 	wait *listenerWait
 }
@@ -107,10 +107,10 @@ func (s *brokerStanding) live() error {
 	return peerpin.CheckContext(s.ctx)
 }
 
-func (l V3TestBrokerStanding) Wait(
-	ctx context.Context, previous V3TestBrokerChat, deny bool,
-) (V3TestBrokerWait, error) {
-	var zero V3TestBrokerWait
+func (l V3BrokerStanding) Wait(
+	ctx context.Context, previous V3BrokerChat, deny bool,
+) (V3BrokerWait, error) {
+	var zero V3BrokerWait
 	s := l.state
 	if err := s.live(); err != nil {
 		return zero, err
@@ -123,11 +123,11 @@ func (l V3TestBrokerStanding) Wait(
 		return zero, ErrState
 	}
 	go q.awaitShared()
-	return V3TestBrokerWait{wait: q.wait}, nil
+	return V3BrokerWait{wait: q.wait}, nil
 }
 
 // An observer may leave without canceling the original wait.
-func (w V3TestBrokerWait) Attached(ctx context.Context) (bool, error) {
+func (w V3BrokerWait) Attached(ctx context.Context) (bool, error) {
 	if w.wait == nil {
 		return false, ErrState
 	}
@@ -141,10 +141,10 @@ func (w V3TestBrokerWait) Attached(ctx context.Context) (bool, error) {
 
 // Standing listeners may also accept unrelated paired New. A prior
 // request must bind a timely window after independent verification.
-func (l V3TestBrokerStanding) Accept(
-	v V3TestBrokerPairPath, verify V3TestBrokerVerifier, open V3TestBrokerOpen,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+func (l V3BrokerStanding) Accept(
+	v V3BrokerPairPath, verify V3BrokerVerifier, open V3BrokerOpen,
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	s := l.state
 	if s == nil || open == nil {
 		return zero, ErrAssociation
@@ -155,7 +155,7 @@ func (l V3TestBrokerStanding) Accept(
 	defer func() { <-s.local.peers.pending }()
 	choice := s.listener.choice
 	end, _ := s.ctx.Deadline()
-	watch := V3TestBrokerRouteWatch{
+	watch := V3BrokerRouteWatch{
 		owner: choice.owner, pair: choice.epoch, disabled: choice.listen,
 		canceled: s.ctx.Done(), end: end,
 	}

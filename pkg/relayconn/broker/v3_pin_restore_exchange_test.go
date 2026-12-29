@@ -143,7 +143,7 @@ func TestV3PinnedRestoreNew(t *testing.T) {
 	defer cancel()
 	var calls, kicks atomic.Int32
 	entered, resume := make(chan struct{}), make(chan struct{})
-	verify := func(ctx context.Context, c peer.V3TestBrokerComparison) error {
+	verify := func(ctx context.Context, c peer.V3BrokerComparison) error {
 		if c != l.check.want {
 			return peer.ErrVerification
 		}
@@ -234,7 +234,7 @@ func TestV3PinnedRestoreNew(t *testing.T) {
 	a.Zero(f.l.service.counts().waiting)
 	a.Zero(l.local.state(t).Peers[d.local.id].Markers)
 	a.Zero(d.local.state(t).Peers[l.local.id].Markers)
-	newTrafficV3(t, ctx, prior.lo.V3TestBrokerChat, prior.hi.V3TestBrokerChat)
+	newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 	newTrafficV3(t, ctx, x.chat, y.chat)
 }
 

@@ -1,10 +1,9 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package invitation
 
 import (
 	"context"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/relaywire"
@@ -15,7 +14,7 @@ import (
 // A serialized relay client owns one link from import or issuance
 // through registration. Only the inviter retains the bearer to share.
 // Copies never fork the clock or permit another registration.
-type V3TestRelayLink struct {
+type V3RelayLink struct {
 	secret
 	state *relayLink
 }
@@ -28,12 +27,12 @@ type relayLink struct {
 
 // The caller has already checked both proofs and deployment trust.
 // Generate the entire route here, including on approved replacement.
-func V3TestIssueRelay(
+func V3IssueRelay(
 	now time.Time, expiry uint64, endpoint serviceaddr.Endpoint,
 	inviter [32]byte,
-) (V3TestRelayLink, error) {
-	var zero V3TestRelayLink
-	if !testing.Testing() || endpoint.Transport() == 0 ||
+) (V3RelayLink, error) {
+	var zero V3RelayLink
+	if endpoint.Transport() == 0 ||
 		endpoint.Transport() == serviceaddr.UDP {
 		return zero, ErrLink
 	}
@@ -47,36 +46,25 @@ func V3TestIssueRelay(
 		return zero, err
 	}
 	defer clear(ticket.raw[:])
-	return V3TestRelayLink{state: &relayLink{
+	return V3RelayLink{state: &relayLink{
 		clock: w, payload: payload{
 			window: l, endpoint: endpoint, inviter: inviter, ticket: ticket,
 		},
 	}}, nil
 }
 
-type V3TestRelayDestination struct {
+type V3RelayDestination struct {
 	secret
 	Until    time.Time
 	Endpoint serviceaddr.Endpoint
 	Inviter  [32]byte
 }
 
-// Parse once before setup. Do not expose the credential to endpoint
-// selection or use either fingerprint as approval.
-func V3TestParseRelay(
-	text string, now time.Time,
-) (V3TestRelayLink, V3TestRelayDestination, error) {
-	return V3TestImportRelay(context.Background(), text, now)
-}
-
-func V3TestImportRelay(
+func V3ImportRelay(
 	ctx context.Context, text string, now time.Time,
-) (V3TestRelayLink, V3TestRelayDestination, error) {
-	var zero V3TestRelayLink
-	var dest V3TestRelayDestination
-	if !testing.Testing() {
-		return zero, dest, ErrLink
-	}
+) (V3RelayLink, V3RelayDestination, error) {
+	var zero V3RelayLink
+	var dest V3RelayDestination
 	p, d, err := imported(ctx, text, now)
 	defer p.discard()
 	if err != nil {
@@ -90,13 +78,13 @@ func V3TestImportRelay(
 	if err != nil {
 		return zero, dest, err
 	}
-	dest = V3TestRelayDestination{
+	dest = V3RelayDestination{
 		Endpoint: p.endpoint, Inviter: p.inviter, Until: end,
 	}
-	return V3TestRelayLink{state: &relayLink{payload: p, clock: w}}, dest, nil
+	return V3RelayLink{state: &relayLink{payload: p, clock: w}}, dest, nil
 }
 
-func (b V3TestRelayLink) Open(
+func (b V3RelayLink) Open(
 	now time.Time, endpoint serviceaddr.Endpoint, id attest.PublicIdentity,
 	service [32]byte, mode relaywire.Mode,
 ) (relaywire.Register, Window, error) {
@@ -135,7 +123,7 @@ func (b V3TestRelayLink) Open(
 }
 
 // Only the registered listener can export its authenticated binding.
-func (b V3TestRelayLink) Share(
+func (b V3RelayLink) Share(
 	now time.Time, w Window, instance [16]byte, expiry uint64,
 ) (string, error) {
 	s := b.state
@@ -152,7 +140,7 @@ func (b V3TestRelayLink) Share(
 	return p.link()
 }
 
-func (b V3TestRelayLink) Discard() {
+func (b V3RelayLink) Discard() {
 	if s := b.state; s != nil {
 		*s = relayLink{opened: true}
 	}

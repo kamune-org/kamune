@@ -39,15 +39,15 @@ func (w *brokerPeerWire) Write(buf []byte) (int, error) {
 }
 
 type brokerResult struct {
-	chat V3TestBrokerChat
+	chat V3BrokerChat
 	err  error
 }
 
 type brokerPeerExchange struct {
 	left, right            brokerPeerFixture
-	dial, listen           V3TestPeerOrder
+	dial, listen           V3PeerOrder
 	client, server         *brokerPeerWire
-	initial, incoming      V3TestBrokerMatch
+	initial, incoming      V3BrokerMatch
 	dialCalls, listenCalls atomic.Int32
 }
 
@@ -83,9 +83,9 @@ func brokerStreamBetween(t *testing.T, variant string, left, right brokerPeerFix
 		a.NoError(err)
 		wantListener, wantDialer = attest.PublicIdentity{}, attest.PublicIdentity{}
 	}
-	x.dial, x.initial = x.left.ticket(t, ctx, dialer, wantListener, func(ctx context.Context, v V3TestBrokerComparison) error {
+	x.dial, x.initial = x.left.ticket(t, ctx, dialer, wantListener, func(ctx context.Context, v V3BrokerComparison) error {
 		x.dialCalls.Add(1)
-		if v.Local != x.left.id || v.Role != V3TestBrokerDial || v.Candidate != x.right.id || v.Pinned != (variant == "known") {
+		if v.Local != x.left.id || v.Role != V3BrokerDial || v.Candidate != x.right.id || v.Pinned != (variant == "known") {
 			return ErrVerification
 		}
 		switch variant {
@@ -107,9 +107,9 @@ func brokerStreamBetween(t *testing.T, variant string, left, right brokerPeerFix
 		}
 		return nil
 	})
-	x.listen, x.incoming = x.right.ticket(t, ctx, listener, wantDialer, func(ctx context.Context, v V3TestBrokerComparison) error {
+	x.listen, x.incoming = x.right.ticket(t, ctx, listener, wantDialer, func(ctx context.Context, v V3BrokerComparison) error {
 		x.listenCalls.Add(1)
-		if v.Local != x.right.id || v.Role != V3TestBrokerListen || v.Candidate != x.left.id || v.Pinned != (variant == "known") {
+		if v.Local != x.right.id || v.Role != V3BrokerListen || v.Candidate != x.left.id || v.Pinned != (variant == "known") {
 			return ErrVerification
 		}
 		switch variant {
@@ -125,7 +125,7 @@ func brokerStreamBetween(t *testing.T, variant string, left, right brokerPeerFix
 	return x
 }
 
-func testBrokerStream(m V3TestBrokerMatch, remote netip.AddrPort, wire net.Conn, handoff time.Time) (brokerStream, error) {
+func testBrokerStream(m V3BrokerMatch, remote netip.AddrPort, wire net.Conn, handoff time.Time) (brokerStream, error) {
 	a, err := m.association(role(m.Role))
 	if err != nil {
 		return brokerStream{}, err
@@ -157,8 +157,8 @@ func (x *brokerPeerExchange) exchange(t *testing.T, what string) (brokerResult, 
 	a := require.New(t)
 	server := x.startServer(t)
 	remote := netip.MustParseAddrPort("198.51.100.2:99")
-	var alias V3TestBrokerStream
-	open := func(_ context.Context, m V3TestBrokerMatch) (V3TestBrokerStream, error) {
+	var alias V3BrokerStream
+	open := func(_ context.Context, m V3BrokerMatch) (V3BrokerStream, error) {
 		handoff := time.Now()
 		switch what {
 		case "late":
@@ -172,9 +172,9 @@ func (x *brokerPeerExchange) exchange(t *testing.T, what string) (brokerResult, 
 		}
 		s, err := testBrokerStream(m, remote, x.client, handoff)
 		if err != nil {
-			return V3TestBrokerStream{}, err
+			return V3BrokerStream{}, err
 		}
-		alias = V3TestBrokerStream{stream: &s, spent: new(atomic.Bool)}
+		alias = V3BrokerStream{stream: &s, spent: new(atomic.Bool)}
 		a.ErrorIs(alias.Probe(true, time.Now().Add(time.Second)), ErrAssociation)
 		return alias, nil
 	}
@@ -214,7 +214,7 @@ func TestBrokerPeerStream(t *testing.T) {
 				a.Equal(int32(1), x.listenCalls.Load())
 				x.dial.Cancel()
 				x.listen.Cancel()
-				for _, v := range []V3TestBrokerChat{c.chat, s.chat} {
+				for _, v := range []V3BrokerChat{c.chat, s.chat} {
 					a.Nil(v.r.pair)
 					_, err := v.r.pair.ask(establishPair)
 					a.ErrorIs(err, ErrPairState)

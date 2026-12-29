@@ -33,9 +33,9 @@ type Relay struct {
 	live    map[net.Conn]struct{}
 	mu      sync.Mutex
 	sockets chan net.Conn
-	Client  relayconn.V3TestClient
+	Client  relayconn.V3Client
 	id      attest.PublicIdentity
-	target  engine.V3TestRelayTarget
+	target  engine.V3RelayTarget
 }
 
 func NewRelay(t *testing.T) *Relay {
@@ -80,8 +80,8 @@ func newRelay(t *testing.T, automatic bool, seed byte) *Relay {
 	a.NoError(err)
 	r := &Relay{id: d.Identity(), clients: make(map[string]*client.V3Client),
 		sockets: make(chan net.Conn, 32),
-		Client:  relayconn.V3TestClient{Access: access},
-		target: engine.V3TestRelayTarget{Address: addr, Mode: relaywire.Create,
+		Client:  relayconn.V3Client{Access: access},
+		target: engine.V3RelayTarget{Address: addr, Mode: relaywire.Create,
 			Installation: servicepin.Installation{1}}}
 	if automatic {
 		r.live = make(map[net.Conn]struct{})

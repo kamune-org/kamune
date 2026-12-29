@@ -34,8 +34,8 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 	t.Helper()
 	a := require.New(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	key := func() relayleg.V3TestAccess {
-		k, err := relayleg.V3TestPrivate("psk2-" + strings.Repeat("c", 51) + "a")
+	key := func() relayleg.ServiceAccess {
+		k, err := relayleg.PrivateAccess("psk2-" + strings.Repeat("c", 51) + "a")
 		a.NoError(err)
 		t.Cleanup(k.Close)
 		return k
@@ -49,7 +49,7 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 	service, err := relayconn.V3TestNewService(h, key(), d.Relay(), 16, admit.Rate{PerSecond: 1024, Burst: 1024})
 	a.NoError(err)
 	endpoint := func(secure bool) *liveRelay {
-		r := &liveRelay{id: d.Identity(), client: relayconn.V3TestClient{Access: key()}, sockets: make(chan net.Conn, 64)}
+		r := &liveRelay{id: d.Identity(), client: relayconn.V3Client{Access: key()}, sockets: make(chan net.Conn, 64)}
 		// httptest.Close does not join hijacked WebSocket handlers.
 		var handlers sync.WaitGroup
 		t.Cleanup(handlers.Wait)
@@ -78,7 +78,7 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 		a.NoError(err)
 		r.client.AccessEndpoint, err = address.Shared(digest)
 		a.NoError(err)
-		r.target = engine.V3TestRelayTarget{Address: address, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
+		r.target = engine.V3RelayTarget{Address: address, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 		return r
 	}
 	secure, plain := endpoint(true), endpoint(false)
@@ -86,8 +86,8 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 	return secure, plain
 }
 
-func (p *livePeer) pinned(other *livePeer) V3TestBrokerVerifier {
-	return func(ctx context.Context, c V3TestBrokerComparison) error {
+func (p *livePeer) pinned(other *livePeer) V3BrokerVerifier {
+	return func(ctx context.Context, c V3BrokerComparison) error {
 		if !c.Pinned {
 			return ErrVerification
 		}
@@ -95,7 +95,7 @@ func (p *livePeer) pinned(other *livePeer) V3TestBrokerVerifier {
 	}
 }
 
-func advertiseWS(t testing.TB, p *livePeer, ws *liveRelay, expiry uint64) engine.V3TestRelayOrigin {
+func advertiseWS(t testing.TB, p *livePeer, ws *liveRelay, expiry uint64) engine.V3RelayOrigin {
 	t.Helper()
 	a := require.New(t)
 	setup, err := p.services.Issue(t.Context(), ws.target, ws.id, expiry)
@@ -145,7 +145,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	a.True(before.Pool == relaySession(t, d, y).Pool)
 	third := ws.user(t)
 	_, err = third.redeem(ctx, ws.join(), ws.id, l.id(), link, third.verify(l))
-	var refusal *relayconn.V3TestRefusalError
+	var refusal *relayconn.V3RefusalError
 	a.ErrorAs(err, &refusal)
 	a.Equal(relaywire.NotFound, refusal.Reason)
 	a.Zero(third.verified.Load())
@@ -197,7 +197,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	waitRelayLoss(t, listen.chat, dial)
 	for _, side := range []struct {
 		route *relayRoute
-		chat  V3TestBrokerChat
+		chat  V3BrokerChat
 	}{{left, listen.chat}, {right, dial}} {
 		o := side.route.local.peers.owner
 		key := peerstate.ID(side.chat.id)

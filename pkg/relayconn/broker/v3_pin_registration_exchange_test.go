@@ -22,7 +22,7 @@ import (
 type registrationSideV3 struct {
 	v3Redacted
 	*pinnedV3
-	route peer.V3TestBrokerRoute
+	route peer.V3BrokerRoute
 	h     *v3Handle
 }
 
@@ -44,8 +44,8 @@ func (f pairFixtureV3) routes(t testing.TB, reverse bool) (*registrationSideV3, 
 	if reverse {
 		left, right = right, left
 	}
-	l := f.l.openRoute(t, left, engine.V3TestListen, "192.0.2.80:7410")
-	d := f.l.openRoute(t, right, engine.V3TestDial, "192.0.2.81:7411")
+	l := f.l.openRoute(t, left, engine.V3Listen, "192.0.2.80:7410")
+	d := f.l.openRoute(t, right, engine.V3Dial, "192.0.2.81:7411")
 	return &registrationSideV3{pinnedV3: l, route: l.routeFor(t, left, right)},
 		&registrationSideV3{pinnedV3: d, route: d.routeFor(t, right, left)}
 }

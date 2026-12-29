@@ -1,36 +1,27 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
 import (
-	"testing"
-
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Only the guarded integration build can attach the peer and service
+// The network client attaches the peer and service
 // ports to a validated store. The profile build never compiles them.
-type V3FileOwner = V3TestOwner
-
-func fileAccess() error {
-	if !testing.Testing() {
-		return ErrV3TestOnly
-	}
-	return nil
-}
+type V3FileOwner = V3Owner
 
 func fileOwner(s *v3Store, err error) (V3FileOwner, error) {
-	return v3TestOwner(s, err)
+	return newV3Owner(s, err)
 }
 
-func (o V3TestOwner) fileStore() (*v3Store, error) {
+func (o V3Owner) fileStore() (*v3Store, error) {
 	return o.Brokers.store, o.CheckBrokerOwner()
 }
 
-func (o V3TestOwner) Identity() attest.PublicIdentity {
+func (o V3Owner) Identity() attest.PublicIdentity {
 	return o.Key.Identity()
 }
 
 func NewV3Incognito() (V3FileOwner, error) {
-	return V3TestMemory()
+	return fileOwner(newV3Memory())
 }

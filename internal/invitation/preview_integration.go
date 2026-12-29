@@ -1,11 +1,10 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package invitation
 
 import (
 	"context"
 	"sync"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/serviceaddr"
@@ -13,27 +12,24 @@ import (
 
 // Keep the bearer and the original elapsed-time limit together across
 // a local approval dialog. The display value has no redemption rights.
-type V3TestPreview struct {
+type V3Preview struct {
 	secret
 	d  *deadline
 	p  payload
 	mu sync.Mutex
 }
 
-type V3TestSummary struct {
+type V3Summary struct {
 	Until    time.Time
 	Endpoint serviceaddr.Endpoint
 	Inviter  [32]byte
 	Expires  uint64
 }
 
-func V3TestInspect(text string, now time.Time) (
-	*V3TestPreview, V3TestSummary, error,
+func V3Inspect(text string, now time.Time) (
+	*V3Preview, V3Summary, error,
 ) {
-	var zero V3TestSummary
-	if !testing.Testing() {
-		return nil, zero, ErrLink
-	}
+	var zero V3Summary
 	c := &timeline{start: now}
 	p, d, err := parseLink(text, c.at(now))
 	defer p.discard()
@@ -44,7 +40,7 @@ func V3TestInspect(text string, now time.Time) (
 	if err != nil {
 		return nil, zero, err
 	}
-	return &V3TestPreview{p: p, d: d}, V3TestSummary{
+	return &V3Preview{p: p, d: d}, V3Summary{
 		Endpoint: p.endpoint, Inviter: p.inviter, Expires: p.window.expiry,
 		Until: end,
 	}, nil
@@ -52,11 +48,11 @@ func V3TestInspect(text string, now time.Time) (
 
 type previewKey struct{}
 
-func (v *V3TestPreview) Bind(ctx context.Context) context.Context {
+func (v *V3Preview) Bind(ctx context.Context) context.Context {
 	return context.WithValue(ctx, previewKey{}, v)
 }
 
-func (v *V3TestPreview) Discard() {
+func (v *V3Preview) Discard() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.p.discard()
@@ -66,7 +62,7 @@ func (v *V3TestPreview) Discard() {
 func imported(ctx context.Context, text string, now time.Time) (
 	payload, *deadline, error,
 ) {
-	v, _ := ctx.Value(previewKey{}).(*V3TestPreview)
+	v, _ := ctx.Value(previewKey{}).(*V3Preview)
 	if v == nil {
 		return parseLink(text, (&timeline{start: now}).at(now))
 	}

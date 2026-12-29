@@ -12,14 +12,14 @@ import (
 // It never guards retirement. Closing a chat, revoking and changing
 // profiles can all interrupt a blocked write without acquiring it.
 func (x *v3Chat) pairCommand(
-	chat peer.V3TestBrokerChat, r V3ChatCommand,
+	chat peer.V3BrokerChat, r V3ChatCommand,
 ) error {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
 	if x.ctx.Err() != nil {
 		return ErrV3Chat
 	}
-	var a peer.V3TestPairAction
+	var a peer.V3PairAction
 	var err error
 	switch r.Action {
 	case "pair":
@@ -35,7 +35,7 @@ func (x *v3Chat) pairCommand(
 			return ErrV3Selection
 		}
 		q := x.prompt
-		x.prompt, x.request = peer.V3TestPairPrompt{}, ""
+		x.prompt, x.request = peer.V3PairPrompt{}, ""
 		a, err = chat.DecidePair(q, r.Action == "approve_pair" ||
 			r.Action == "approve_replace")
 	case "cancel_pair":
@@ -69,7 +69,7 @@ func (x *v3Chat) pairCommand(
 }
 
 func (x *v3Chat) incoming(
-	chat peer.V3TestBrokerChat, a peer.V3TestPairAction,
+	chat peer.V3BrokerChat, a peer.V3PairAction,
 ) {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
@@ -88,12 +88,12 @@ func (x *v3Chat) incoming(
 }
 
 func (x *v3Chat) endPair(kind string) {
-	x.attempt = peer.V3TestPairAction{}
-	x.prompt, x.request = peer.V3TestPairPrompt{}, ""
+	x.attempt = peer.V3PairAction{}
+	x.prompt, x.request = peer.V3PairPrompt{}, ""
 	x.emit(V3ChatEvent{Kind: kind, Paired: kind == "paired"})
 }
 
-func (x *v3Chat) watchPair(a peer.V3TestPairAction) {
+func (x *v3Chat) watchPair(a peer.V3PairAction) {
 	select {
 	case <-a.Done():
 	case <-x.ctx.Done():
@@ -111,7 +111,7 @@ func (x *v3Chat) watchPair(a peer.V3TestPairAction) {
 // A valid peer proof can arrive before or after our write completes.
 // Drive only the next step the core reports ready, on both paths.
 func (x *v3Chat) drive(
-	chat peer.V3TestBrokerChat, a peer.V3TestPairAction,
+	chat peer.V3BrokerChat, a peer.V3PairAction,
 ) error {
 	if !a.HasAttempt() {
 		return peer.ErrPairState
@@ -121,7 +121,7 @@ func (x *v3Chat) drive(
 			return peer.ErrPairStale
 		}
 		x.attempt = a
-		x.prompt, x.request = peer.V3TestPairPrompt{}, ""
+		x.prompt, x.request = peer.V3PairPrompt{}, ""
 		go x.watchPair(a)
 	}
 	for {
@@ -158,7 +158,7 @@ func (x *v3Chat) drive(
 	}
 }
 
-func (x *v3Chat) commitPair(chat peer.V3TestBrokerChat) error {
+func (x *v3Chat) commitPair(chat peer.V3BrokerChat) error {
 	if err := chat.CommitPair(x.attempt); err != nil {
 		x.endPair("pair_failed")
 		return err
@@ -167,7 +167,7 @@ func (x *v3Chat) commitPair(chat peer.V3TestBrokerChat) error {
 	return nil
 }
 
-func (x *v3Chat) finishPair(chat peer.V3TestBrokerChat) {
+func (x *v3Chat) finishPair(chat peer.V3BrokerChat) {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
 	if !x.attempt.HasAttempt() {
@@ -190,7 +190,7 @@ type v3Revoke struct {
 	until   time.Time
 	id      string
 	contact string
-	action  peer.V3TestRevocation
+	action  peer.V3Revocation
 }
 
 // Select the exact pin and pairing revision, including while offline.
@@ -213,7 +213,7 @@ func (c *V3Client) BeginRevoke(
 	if err != nil {
 		return zero, err
 	}
-	app, err := p.ForContact(ref)
+	app, err := p.app.ForContact(ref)
 	if err != nil {
 		return zero, err
 	}

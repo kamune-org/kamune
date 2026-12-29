@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -28,16 +28,16 @@ type directSelection struct {
 	used                atomic.Bool
 }
 
-type V3TestDirectUDP struct {
+type V3DirectUDP struct {
 	routingSecret
 	order *directUDP
 }
 
-func (a *V3TestApplication) PrepareUDP(
+func (a *V3Application) PrepareUDP(
 	ctx context.Context, local, target netip.AddrPort, listen bool,
-	previous *V3TestBrokerChat,
-) (V3TestDirectUDP, error) {
-	var zero V3TestDirectUDP
+	previous *V3BrokerChat,
+) (V3DirectUDP, error) {
+	var zero V3DirectUDP
 	broadcast := netip.AddrFrom4([4]byte{255, 255, 255, 255})
 	ip := target.Addr()
 	if !local.IsValid() || !target.IsValid() || target.Port() == 0 ||
@@ -103,22 +103,17 @@ func (a *V3TestApplication) PrepareUDP(
 			_ = s.order.release()
 		}
 	})
-	return V3TestDirectUDP{order: d}, nil
+	return V3DirectUDP{order: d}, nil
 }
 
-func (u V3TestDirectUDP) Address() string {
+func (u V3DirectUDP) Address() string {
 	return u.order.selection.socket.LocalAddr().String()
 }
 
-// Exercise a real socket failure without sending an authenticated close.
-func (u V3TestDirectUDP) DropSocket() error {
-	return u.order.selection.socket.Close()
-}
-
-func (u V3TestDirectUDP) Open(
+func (u V3DirectUDP) Open(
 	parent context.Context,
-) (_ V3TestBrokerChat, err error) {
-	var zero V3TestBrokerChat
+) (_ V3BrokerChat, err error) {
+	var zero V3BrokerChat
 	d := u.order
 	if d == nil || !d.selection.used.CompareAndSwap(false, true) {
 		return zero, ErrRouting
@@ -140,8 +135,8 @@ func (u V3TestDirectUDP) Open(
 
 func (d *directUDP) openSelected(
 	ctx context.Context,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	s := d.selection
 	if !s.listen {
 		return d.dial(ctx, s.target, "")

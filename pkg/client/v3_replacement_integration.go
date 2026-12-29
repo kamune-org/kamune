@@ -35,7 +35,7 @@ type V3ReplacementQuestion struct {
 type replacement struct {
 	profile *V3Profile
 	contact string
-	action  peer.V3TestReplacement
+	action  peer.V3Replacement
 	until   time.Time
 	id      string
 }
@@ -88,7 +88,7 @@ func (c *V3Client) BeginReplacement(
 	if err != nil {
 		return zero, err
 	}
-	app, err := p.ForContact(ref)
+	app, err := p.app.ForContact(ref)
 	if err != nil {
 		return zero, err
 	}

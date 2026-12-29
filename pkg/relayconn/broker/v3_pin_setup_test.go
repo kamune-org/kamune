@@ -26,7 +26,7 @@ func testPinnedTransferV3(t *testing.T, canceled bool) {
 	b := pinPortV3(t)
 	n := udptest.New()
 	server := serveV3(t, socketV3(t, n, serverAddrV3))
-	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), server.local, engine.V3TestListen)
+	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), server.local, engine.V3Listen)
 	goal := pinTargetV3(t, server.local, d.role)
 	setup := pinBeginV3(t, b, goal, server.signer.Identity())
 	e := d.endpoint

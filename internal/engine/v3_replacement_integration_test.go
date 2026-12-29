@@ -58,7 +58,7 @@ func TestV3ReplacementUncertain(t *testing.T) {
 	for _, abort := range []bool{false, true} {
 		a := require.New(t)
 		s, path, pass := testV3Writer(t)
-		o, err := v3TestOwner(s, nil)
+		o, err := newV3Owner(s, nil)
 		a.NoError(err)
 		p := pairForBrokerV3(t, o)
 		before, _, err := p.Ledger.CaptureDirectPair(t.Context(), p.pin)

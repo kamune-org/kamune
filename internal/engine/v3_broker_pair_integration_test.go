@@ -20,13 +20,13 @@ import (
 )
 
 type brokerPairV3 struct {
-	V3TestOwner
+	V3Owner
 	live   activeBrokerV3
 	pin    peerpin.Revision
-	target V3TestBrokerTarget
+	target V3BrokerTarget
 }
 
-func pairForBrokerV3(t testing.TB, o V3TestOwner) brokerPairV3 {
+func pairForBrokerV3(t testing.TB, o V3Owner) brokerPairV3 {
 	t.Helper()
 	a := require.New(t)
 	pin, err := o.Pins.Snapshot(t.Context())
@@ -49,12 +49,12 @@ func pairForBrokerV3(t testing.TB, o V3TestOwner) brokerPairV3 {
 	return brokerPairV3{o, live, pin, target}
 }
 
-func (p brokerPairV3) capture(ctx context.Context) (V3TestBrokerPair, error) {
+func (p brokerPairV3) capture(ctx context.Context) (V3BrokerPair, error) {
 	b := p.live
 	return p.Ledger.CaptureBrokerPair(ctx, p.pin, p.target, b.owner, b.channel, b.service)
 }
 
-func (p brokerPairV3) check(w V3TestBrokerPair) error {
+func (p brokerPairV3) check(w V3BrokerPair) error {
 	b := p.live
 	_, err := w.Decide(b.owner, b.channel, b.service)
 	return err
@@ -73,7 +73,7 @@ func TestV3BrokerPairBinding(t *testing.T) {
 	w, err := p.capture(t.Context())
 	a.NoError(err)
 	a.NotNil(w.Done())
-	a.ErrorIs(p.check(V3TestBrokerPair{}), ErrV3Grant)
+	a.ErrorIs(p.check(V3BrokerPair{}), ErrV3Grant)
 	a.False(w.Automatic(nil))
 	a.ErrorIs(other.check(w), ErrV3Grant)
 	for _, v := range []any{w, &w} {
@@ -93,13 +93,13 @@ func TestV3BrokerPairBinding(t *testing.T) {
 	a.NoError(err)
 	for _, edit := range []func(*brokerPairV3){
 		func(q *brokerPairV3) { q.live = other.live },
-		func(q *brokerPairV3) { q.live.owner = V3TestBrokerAuthority{} },
+		func(q *brokerPairV3) { q.live.owner = V3BrokerAuthority{} },
 		func(q *brokerPairV3) { q.Ledger = other.Ledger },
-		func(q *brokerPairV3) { q.Ledger = V3TestLedger{} },
+		func(q *brokerPairV3) { q.Ledger = V3Ledger{} },
 		func(q *brokerPairV3) { q.target.Address = wrong },
 		func(q *brokerPairV3) { q.target.Address = invalid.Address() },
 		func(q *brokerPairV3) { q.target.Installation[0]++ },
-		func(q *brokerPairV3) { q.target.Role = V3TestDial },
+		func(q *brokerPairV3) { q.target.Role = V3Dial },
 		func(q *brokerPairV3) { q.live.channel.Channel[0]++ },
 		func(q *brokerPairV3) { q.live.channel.Attempt[0]++ },
 		func(q *brokerPairV3) { q.live.channel.Socket++ },
@@ -291,7 +291,7 @@ func TestV3BrokerPairStorageFailure(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
 			s, path, pass := testV3Writer(t)
-			o, err := v3TestOwner(s, nil)
+			o, err := newV3Owner(s, nil)
 			a.NoError(err)
 			p := pairForBrokerV3(t, o)
 			w, err := p.capture(t.Context())

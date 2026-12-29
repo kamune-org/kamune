@@ -15,12 +15,12 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func pinListenerV3(t testing.TB) (engine.V3TestBrokers, *udptest.Net, *pinnedV3) {
+func pinListenerV3(t testing.TB) (engine.V3Brokers, *udptest.Net, *pinnedV3) {
 	t.Helper()
 	b := pinPortV3(t)
 	n := udptest.New()
 	s := serveV3(t, socketV3(t, n, serverAddrV3))
-	goal := pinTargetV3(t, s.local, engine.V3TestListen)
+	goal := pinTargetV3(t, s.local, engine.V3Listen)
 	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 	return b, n, pinOpenV3(t, d, pinBeginV3(t, b, goal, s.signer.Identity()))
 }

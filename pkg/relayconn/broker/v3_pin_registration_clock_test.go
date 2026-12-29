@@ -59,7 +59,7 @@ func fixtureRegistrationV3(t testing.TB, f pairFixtureV3, listenerPin, dialerPin
 			return nil
 		}))
 	}
-	goal := pinTargetV3(t, f.l.service.local, engine.V3TestDial)
+	goal := pinTargetV3(t, f.l.service.local, engine.V3Dial)
 	pc := &earlyReplyV3{PacketConn: socketV3(t, f.l.n, otherAddrV3), release: early}
 	driver := pinEndpointV3(t, pc, f.l.service.local, goal.Role)
 	d := pinOpenV3(t, driver, pinBeginV3(t, f.dial.store.Brokers, goal, f.l.service.signer.Identity()))
@@ -205,7 +205,7 @@ func TestV3PinnedRegistrationLiveLoss(t *testing.T) {
 				case "channel":
 					l.grant.Close()
 				case "replacement":
-					f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3TestListen)
+					f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3Listen)
 				}
 				synctest.Wait()
 				s := statusV3(t, l.owner, l.h)

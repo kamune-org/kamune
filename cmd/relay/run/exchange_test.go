@@ -32,26 +32,26 @@ func TestRelayApplication(t *testing.T) {
 	a.NoError(err)
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	a.NoError(err)
-	user := func() engine.V3TestOwner {
+	user := func() engine.V3Owner {
 		o, err := engine.V3TestMemory()
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(o.Close()) })
 		return o
 	}
-	endpoint := func(scheme string, mode relaywire.Mode) (relayconn.V3TestClient, engine.V3TestRelayTarget) {
+	endpoint := func(scheme string, mode relaywire.Mode) (relayconn.V3Client, engine.V3RelayTarget) {
 		addr, err := serviceaddr.Parse(scheme+"://"+s.listeners[scheme].Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 		a.NoError(err)
 		digest, err := id.DeploymentFingerprint()
 		a.NoError(err)
 		scope, err := addr.Shared(digest)
 		a.NoError(err)
-		client := relayconn.V3TestClient{Access: c.Access, AccessEndpoint: scope}
+		client := relayconn.V3Client{Access: c.Access, AccessEndpoint: scope}
 		if scheme == "wss" || scheme == "tls" {
 			client.Certificate = leaf
 		}
-		return client, engine.V3TestRelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: mode}
+		return client, engine.V3RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: mode}
 	}
-	exchange := func(from, to *relayconn.V3TestConn, body string) {
+	exchange := func(from, to *relayconn.V3Conn, body string) {
 		t.Helper()
 		a.NoError(from.WriteBytes([]byte(body)))
 		a.NoError(to.SetDeadline(time.Now().Add(3 * time.Second)))
@@ -130,7 +130,7 @@ func TestRelayApplication(t *testing.T) {
 	text, err := l.Share()
 	a.NoError(err)
 	addr.Mode = relaywire.Join
-	redeem := func() (*relayconn.V3TestConn, error) {
+	redeem := func() (*relayconn.V3Conn, error) {
 		setup, err := two.Relays().Redeem(ctx, addr, id, one.Key.Identity(), text)
 		if err != nil {
 			return nil, err
@@ -145,7 +145,7 @@ func TestRelayApplication(t *testing.T) {
 	_, err = l.Accept(ctx)
 	a.NoError(err)
 	_, err = redeem()
-	var refusal *relayconn.V3TestRefusalError
+	var refusal *relayconn.V3RefusalError
 	a.ErrorAs(err, &refusal)
 	a.Equal(relaywire.NotFound, refusal.Reason)
 	exchange(l, r, "invitation accepted")

@@ -1,11 +1,10 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
 import (
 	"context"
 	"errors"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
@@ -15,7 +14,7 @@ import (
 
 // One explicitly enabled stable dial direction. This preference holds
 // neither a service grant nor a right to start a search on its own.
-type V3TestBrokerDialChoice struct {
+type V3BrokerDialChoice struct {
 	routingSecret
 	choice *brokerDialChoice
 }
@@ -23,26 +22,26 @@ type V3TestBrokerDialChoice struct {
 type brokerDialChoice struct {
 	routingSecret
 	*brokerPreference
-	local V3TestBrokerPeers
-	pref  engine.V3TestBrokerPreference
+	local V3BrokerPeers
+	pref  engine.V3BrokerPreference
 	route retrySelection
 }
 
-func (p V3TestBrokerPeers) SelectBrokerDial(
+func (p V3BrokerPeers) SelectBrokerDial(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3TestBrokerTarget,
-) (V3TestBrokerDialChoice, error) {
+	target engine.V3BrokerTarget,
+) (V3BrokerDialChoice, error) {
 	return p.brokerChoice(ctx, expected, target, nil, false)
 }
 
-func (p V3TestBrokerPeers) brokerChoice(
+func (p V3BrokerPeers) brokerChoice(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3TestBrokerTarget, origin *engine.V3TestBrokerOrigin,
+	target engine.V3BrokerTarget, origin *engine.V3BrokerOrigin,
 	listen bool,
-) (V3TestBrokerDialChoice, error) {
-	var zero V3TestBrokerDialChoice
+) (V3BrokerDialChoice, error) {
+	var zero V3BrokerDialChoice
 	b := p.peers
-	if !testing.Testing() || b == nil || !b.pairing ||
+	if b == nil || !b.pairing ||
 		expected == (attest.PublicIdentity{}) {
 		return zero, ErrRouting
 	}
@@ -56,9 +55,9 @@ func (p V3TestBrokerPeers) brokerChoice(
 	if err := o.checkBrokerPin(pin, expected); err != nil {
 		return zero, err
 	}
-	var pref engine.V3TestBrokerPreference
+	var pref engine.V3BrokerPreference
 	if origin == nil && listen {
-		if target.Role != engine.V3TestListen {
+		if target.Role != engine.V3Listen {
 			return zero, ErrRouting
 		}
 		pref, err = b.ledger.SelectPairedBroker(ctx, b.brokers, pin, target)
@@ -84,19 +83,19 @@ func (p V3TestBrokerPeers) brokerChoice(
 	if listen {
 		s.listen, s.dial = enabled.disabled, nil
 	}
-	return V3TestBrokerDialChoice{choice: &brokerDialChoice{
+	return V3BrokerDialChoice{choice: &brokerDialChoice{
 		brokerPreference: enabled, local: p, pref: pref, route: s,
 	}}, nil
 }
 
-func (r V3TestBrokerDialChoice) Close() {
+func (r V3BrokerDialChoice) Close() {
 	if c := r.choice; c != nil {
 		c.stop.Do(func() { close(c.disabled) })
 	}
 }
 
 // Counts describe the finished search. They cannot restart it.
-type V3TestBrokerDialReport struct {
+type V3BrokerDialReport struct {
 	Attempts, Busy, Transient int
 	Attached                  bool
 }
@@ -122,12 +121,12 @@ func (c *brokerDialChoice) enter(ctx context.Context, side role) error {
 
 // Only the peer owner retains the interrupted session, historical
 // role and fallback choice. Every service attempt gets a fresh setup.
-func (r V3TestBrokerDialChoice) Dial(
-	ctx context.Context, previous V3TestBrokerChat, deny bool,
-	verify V3TestBrokerVerifier, connect V3TestBrokerConnect,
-) (V3TestBrokerChat, V3TestBrokerDialReport, error) {
-	var zero V3TestBrokerChat
-	var report V3TestBrokerDialReport
+func (r V3BrokerDialChoice) Dial(
+	ctx context.Context, previous V3BrokerChat, deny bool,
+	verify V3BrokerVerifier, connect V3BrokerConnect,
+) (V3BrokerChat, V3BrokerDialReport, error) {
+	var zero V3BrokerChat
+	var report V3BrokerDialReport
 	c := r.choice
 	if c == nil || connect == nil {
 		return zero, report, ErrAssociation
@@ -173,7 +172,7 @@ func (r V3TestBrokerDialChoice) Dial(
 		}
 		report.Attempts++
 		driver := brokerReconnect{x: x, local: c.local, verify: verify}
-		var chat V3TestBrokerChat
+		var chat V3BrokerChat
 		chat, d, err = driver.run(func(ctx context.Context) (reconnectPath, error) {
 			return driver.trial(ctx, c, cutoff, connect)
 		})

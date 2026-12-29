@@ -64,12 +64,12 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 	next := netip.MustParseAddrPort("192.0.2.2:2901")
 	pcs := nativePeerSocketsV3(t, next)
 	service := serveV3(t, pcs[serverAddrV3])
-	l := newChannelV3(t, pcs[clientAddrV3], low, engine.V3TestListen).pairedContact(t, low, high)
+	l := newChannelV3(t, pcs[clientAddrV3], low, engine.V3Listen).pairedContact(t, low, high)
 	s := standingStartV3(t, ctx, l, l.check.verify)
 	standingLeaseV3(t, ctx, l, 1)
-	wait, err := s.wait(ctx, prior.lo.V3TestBrokerChat, false)
+	wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 	a.NoError(err)
-	target := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+	target := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 	target.Automatic = true
 	choice, err := high.peers.SelectBrokerDial(ctx, low.id, target)
 	a.NoError(err)
@@ -93,14 +93,14 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 		}
 		return nil, errV3Flight
 	}}
-	verify := &chatCheckV3{want: peer.V3TestBrokerComparison{
+	verify := &chatCheckV3{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
-		Local:   high.id, Candidate: low.id, Role: peer.V3TestBrokerDial, Pinned: true,
+		Local:   high.id, Candidate: low.id, Role: peer.V3BrokerDial, Pinned: true,
 	}}
-	x, report, err := choice.Dial(ctx, prior.hi.V3TestBrokerChat, true, verify.verify, d.connect)
+	x, report, err := choice.Dial(ctx, prior.hi.V3BrokerChat, true, verify.verify, d.connect)
 	a.NoError(err)
 	t.Cleanup(x.Interrupt)
-	a.Equal(peer.V3TestBrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
+	a.Equal(peer.V3BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
 	a.Equal(2, attempts)
 	a.Equal(3, pcs1.inits)
 	a.Positive(pcs2.inits)
@@ -112,7 +112,7 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 	a.NotZero(pcs2.cid)
 	a.True(pcs1.attempt != pcs2.attempt && pcs1.channel != pcs2.channel && pcs1.cid != pcs2.cid)
 	a.False(pcs2.closed.Load())
-	a.True(x.SameSession(prior.hi.V3TestBrokerChat))
+	a.True(x.SameSession(prior.hi.V3BrokerChat))
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok)

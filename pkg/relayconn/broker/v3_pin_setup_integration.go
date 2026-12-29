@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -13,7 +13,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// A single test owner drives one endpoint. No caller supplies proof
+// A single owner drives one endpoint. No caller supplies proof
 // or Ready fields. A successful dial and all failed dial attempts
 // consume their socket reservation. The path reader stays independent.
 type pinDriverV3 struct {
@@ -25,7 +25,7 @@ type pinDriverV3 struct {
 	paths         *pinPathsV3
 	policy        v3AddressPolicy
 	mu            sync.Mutex
-	role          engine.V3TestBrokerRole
+	role          engine.V3BrokerRole
 	busy, stopped bool
 	trial         bool // dedicated reconnect attempt
 }
@@ -40,20 +40,20 @@ func (d *pinDriverV3) release(p *pinnedV3) {
 	defer d.mu.Unlock()
 	if d.active == p {
 		d.active = nil
-		if d.starting == nil && d.role == engine.V3TestListen {
+		if d.starting == nil && d.role == engine.V3Listen {
 			d.busy = false
 		}
 	}
 }
 
-func (d *pinDriverV3) connect(caller context.Context, setup engine.V3TestBrokerSetup) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
+func (d *pinDriverV3) connect(caller context.Context, setup engine.V3BrokerSetup) (*pinnedV3, engine.V3BrokerQuestion, error) {
 	return d.connectAfter(caller, setup, nil)
 }
 
 func (d *pinDriverV3) connectAfter(
-	caller context.Context, setup engine.V3TestBrokerSetup, previous <-chan struct{},
-) (*pinnedV3, engine.V3TestBrokerQuestion, error) {
-	var none engine.V3TestBrokerQuestion
+	caller context.Context, setup engine.V3BrokerSetup, previous <-chan struct{},
+) (*pinnedV3, engine.V3BrokerQuestion, error) {
+	var none engine.V3BrokerQuestion
 	d.mu.Lock()
 	if d.busy || d.stopped || previous != nil && previous != d.generation {
 		d.mu.Unlock()
@@ -70,7 +70,7 @@ func (d *pinDriverV3) connectAfter(
 	defer func() {
 		cancel()
 		d.mu.Lock()
-		if d.active == nil && d.role == engine.V3TestListen {
+		if d.active == nil && d.role == engine.V3Listen {
 			d.busy = false
 		}
 		d.starting = nil
@@ -108,8 +108,8 @@ func (d *pinDriverV3) connectAfter(
 
 // Both the caller and the claimed ticket bound the wire work.
 // Adoption ends the ticket context even on success.
-func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3TestBrokerQuestion, error) {
-	var none engine.V3TestBrokerQuestion
+func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3BrokerQuestion, error) {
+	var none engine.V3BrokerQuestion
 	x, e := p.timer, p.driver.endpoint
 	s := x.attempt.state
 	ticket := p.exchange.WireContext()
@@ -146,8 +146,8 @@ func (p *pinFlightV3) flights(caller context.Context, probe [][]byte) (engine.V3
 	return none, nil
 }
 
-func pinAttemptV3(s *v3Setup, role engine.V3TestBrokerRole) engine.V3TestBrokerAttempt {
-	return engine.V3TestBrokerAttempt{
+func pinAttemptV3(s *v3Setup, role engine.V3BrokerRole) engine.V3BrokerAttempt {
+	return engine.V3BrokerAttempt{
 		Local: s.route.local, Remote: s.route.remote, Socket: s.route.socket,
 		Attempt: s.id, Role: role,
 	}
@@ -159,9 +159,9 @@ type pinFlightV3 struct {
 	v3Redacted
 	timer    *v3SetupTimer
 	driver   *pinDriverV3
-	exchange engine.V3TestBrokerExchange
-	attempt  engine.V3TestBrokerAttempt
-	permit   engine.V3TestBrokerConfirm
+	exchange engine.V3BrokerExchange
+	attempt  engine.V3BrokerAttempt
+	permit   engine.V3BrokerConfirm
 }
 
 type pinProofV3 struct {
@@ -199,8 +199,8 @@ func (p *pinFlightV3) paused() (pinProofV3, error) {
 	}, nil
 }
 
-func (p *pinFlightV3) confirm() ([][]byte, engine.V3TestBrokerQuestion, error) {
-	var none engine.V3TestBrokerQuestion
+func (p *pinFlightV3) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
+	var none engine.V3BrokerQuestion
 	proof, err := p.paused()
 	if err != nil {
 		return nil, none, err

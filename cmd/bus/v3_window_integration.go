@@ -14,7 +14,7 @@ import (
 // Keep the integration window separate from main's legacy App, menu,
 // assets and preferences. newV3Service refuses non-test processes.
 func v3Window(
-	ctx context.Context, bundle fs.FS, relay relayconn.V3TestClient,
+	ctx context.Context, bundle fs.FS, relay relayconn.V3Client,
 ) (application.Options, error) {
 	if err := relay.Check(); err != nil {
 		return application.Options{}, err

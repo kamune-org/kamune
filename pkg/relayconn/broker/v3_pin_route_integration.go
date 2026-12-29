@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -16,7 +16,7 @@ type pinRoutePrepV3 struct {
 	v3Redacted
 	p     *pinnedV3
 	trust *pinAuthorityV3
-	held  peer.V3TestBrokerRelease
+	held  peer.V3BrokerRelease
 	id    [32]byte
 	spent bool // this exact request committed its create
 }
@@ -85,10 +85,10 @@ func (r *pinRoutePrepV3) finish() {
 // Selection alone allocates no handle or operation, even on a
 // preapproved deployment. Recheck after waiting on the peer owner.
 func (p *pinnedV3) selectRoute(
-	ctx context.Context, peers peer.V3TestBrokerPeers,
-	expected attest.PublicIdentity, target engine.V3TestBrokerTarget,
-) (peer.V3TestBrokerRoute, error) {
-	var zero peer.V3TestBrokerRoute
+	ctx context.Context, peers peer.V3BrokerPeers,
+	expected attest.PublicIdentity, target engine.V3BrokerTarget,
+) (peer.V3BrokerRoute, error) {
+	var zero peer.V3BrokerRoute
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
@@ -118,12 +118,12 @@ func (p *pinnedV3) selectRoute(
 	return choice, nil
 }
 
-func (p *pinnedV3) prepareRoute(order peer.V3TestBrokerRouteOrder) (*pinRoutePrepV3, error) {
+func (p *pinnedV3) prepareRoute(order peer.V3BrokerRouteOrder) (*pinRoutePrepV3, error) {
 	return p.prepareFor(order, nil)
 }
 
 func (p *pinnedV3) prepareFor(
-	order peer.V3TestBrokerRouteOrder, seat *pinStandingSeatV3,
+	order peer.V3BrokerRouteOrder, seat *pinStandingSeatV3,
 ) (*pinRoutePrepV3, error) {
 	defer order.Discard()
 	r, err := seat.reserve(p)
@@ -141,8 +141,8 @@ func (p *pinnedV3) prepareFor(
 
 // A successful caller owns the short-lived RID, must clear it and
 // must keep the preparation reserved until handoff finishes.
-func (r *pinRoutePrepV3) take() (peer.V3TestBrokerRID, error) {
-	var zero peer.V3TestBrokerRID
+func (r *pinRoutePrepV3) take() (peer.V3BrokerRID, error) {
+	var zero peer.V3BrokerRID
 	c := r.p.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()

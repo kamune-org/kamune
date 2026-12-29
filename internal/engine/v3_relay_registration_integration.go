@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -13,32 +13,32 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Called only by the tagged relay client, after verifying the exact
+// Called only by the relay client, after verifying the exact
 // deployment, both signatures and Finished. The reusable credential
 // provider is a local route selection, never an approval callback.
-type V3TestRelayToken func(context.Context, [32]byte) (relaywire.Token, error)
+type V3RelayToken func(context.Context, [32]byte) (relaywire.Token, error)
 
-type V3TestRelayRegistration struct {
-	testBrokerSecret
+type V3RelayRegistration struct {
+	v3BrokerSecret
 	permit v3Permit
-	offer  testRelayOffer
-	x      V3TestRelayExchange
+	offer  v3RelayOffer
+	x      V3RelayExchange
 	order  relaywire.Register
 	sent   bool
 }
 
-type testRelayOffer struct {
-	link     invitation.V3TestRelayLink
+type v3RelayOffer struct {
+	link     invitation.V3RelayLink
 	window   invitation.Window
 	end      time.Time
 	expiry   uint64
 	instance [16]byte
 }
 
-func (x V3TestRelayExchange) Proof(
-	id attest.PublicIdentity, token V3TestRelayToken,
-) (*V3TestRelayRegistration, V3TestRelayQuestion, error) {
-	var none V3TestRelayQuestion
+func (x V3RelayExchange) Proof(
+	id attest.PublicIdentity, token V3RelayToken,
+) (*V3RelayRegistration, V3RelayQuestion, error) {
+	var none V3RelayQuestion
 	s := x.setup
 	if s == nil {
 		return nil, none, ErrV3Request
@@ -48,7 +48,7 @@ func (x V3TestRelayExchange) Proof(
 		setup: t, role: serviceaddr.Relay, identity: id,
 	})
 	if q.ticket != nil {
-		return nil, V3TestRelayQuestion{s.store, q, s.expiry}, err
+		return nil, V3RelayQuestion{s.store, q, s.expiry}, err
 	}
 	if err != nil {
 		return nil, none, err
@@ -67,7 +67,7 @@ func (x V3TestRelayExchange) Proof(
 	if err != nil {
 		return nil, none, err
 	}
-	p := &V3TestRelayRegistration{x: x, permit: permit}
+	p := &V3RelayRegistration{x: x, permit: permit}
 	if err = p.check(); err == nil {
 		if once {
 			err = p.invitation(id, service)
@@ -89,7 +89,7 @@ func (x V3TestRelayExchange) Proof(
 	return p, none, nil
 }
 
-func (p *V3TestRelayRegistration) invitation(
+func (p *V3RelayRegistration) invitation(
 	id attest.PublicIdentity, service [32]byte,
 ) error {
 	fp, err := id.DeploymentFingerprint()
@@ -117,7 +117,7 @@ func (p *V3TestRelayRegistration) invitation(
 		if err != nil {
 			return err
 		}
-		link, err = invitation.V3TestIssueRelay(time.Now(), s.expiry, ep, self)
+		link, err = invitation.V3IssueRelay(time.Now(), s.expiry, ep, self)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func (p *V3TestRelayRegistration) invitation(
 	return err
 }
 
-func (p *V3TestRelayRegistration) check() error {
+func (p *V3RelayRegistration) check() error {
 	x := p.x
 	s := x.setup.store
 	if err := s.checkRelease(x.wire, p.permit, serviceaddr.Relay); err != nil {
@@ -145,7 +145,7 @@ func (p *V3TestRelayRegistration) check() error {
 
 // One serialized record-zero owner. Recheck after any callback and
 // immediately before supplying the request to the record writer.
-func (p *V3TestRelayRegistration) Request() (relaywire.Register, error) {
+func (p *V3RelayRegistration) Request() (relaywire.Register, error) {
 	if p == nil || p.sent || !p.order.Valid() {
 		return relaywire.Register{}, ErrV3Request
 	}
@@ -156,7 +156,7 @@ func (p *V3TestRelayRegistration) Request() (relaywire.Register, error) {
 	return p.order, nil
 }
 
-func (p *V3TestRelayRegistration) Discard() {
+func (p *V3RelayRegistration) Discard() {
 	if p != nil && p.x.setup != nil {
 		p.x.setup.store.cancelRequest(p.x.setup.ticket)
 		p.offer.link.Discard()
@@ -166,9 +166,9 @@ func (p *V3TestRelayRegistration) Discard() {
 
 // Registered is the receipt time on the wire, before any pin write.
 // The same setup budget and invitation clocks run through adoption.
-func (p *V3TestRelayRegistration) Adopt(
+func (p *V3RelayRegistration) Adopt(
 	ack relaywire.Registered, at time.Time,
-) (*V3TestRelayGrant, error) {
+) (*V3RelayGrant, error) {
 	if p == nil || p.x.setup == nil {
 		return nil, ErrV3Request
 	}
@@ -207,43 +207,43 @@ func (p *V3TestRelayRegistration) Adopt(
 	}
 	rev := auth.current
 	s.mu.Lock()
-	s.origin = V3TestRelayOrigin{&rev}
+	s.origin = V3RelayOrigin{&rev}
 	s.mu.Unlock()
-	active := &V3TestRelayGrant{
+	active := &V3RelayGrant{
 		store: s.store, grant: g, lost: p.permit.pathDone, registered: at,
 		inviter: s.inviter, mode: p.order.Mode, use: p.order.Use,
 	}
 	if p.order.Mode == relaywire.Create && p.order.Use == relaywire.Once {
 		active.offer = p.offer
-		p.offer = testRelayOffer{}
+		p.offer = v3RelayOffer{}
 	}
 	return active, nil
 }
 
 // The live grant has its own cancellation signal. The setup context
 // terminates on successful adoption and is never used for traffic.
-type V3TestRelayGrant struct {
-	testBrokerSecret
+type V3RelayGrant struct {
+	v3BrokerSecret
 	store      *v3Store
 	grant      *v3Grant
 	lost       <-chan struct{}
 	registered time.Time
-	offer      testRelayOffer
+	offer      v3RelayOffer
 	inviter    [32]byte
 	mu         sync.Mutex
 	mode       relaywire.Mode
 	use        relaywire.Use
 }
 
-func (g *V3TestRelayGrant) Done() <-chan struct{} { return g.grant.done }
-func (g *V3TestRelayGrant) Registered() time.Time { return g.registered }
-func (g *V3TestRelayGrant) Mode() relaywire.Mode  { return g.mode }
-func (g *V3TestRelayGrant) Use() relaywire.Use    { return g.use }
-func (g *V3TestRelayGrant) Inviter() ([32]byte, bool) {
+func (g *V3RelayGrant) Done() <-chan struct{} { return g.grant.done }
+func (g *V3RelayGrant) Registered() time.Time { return g.registered }
+func (g *V3RelayGrant) Mode() relaywire.Mode  { return g.mode }
+func (g *V3RelayGrant) Use() relaywire.Use    { return g.use }
+func (g *V3RelayGrant) Inviter() ([32]byte, bool) {
 	return g.inviter, g.mode == relaywire.Join && g.use == relaywire.Once
 }
 
-func (g *V3TestRelayGrant) Check() (time.Time, error) {
+func (g *V3RelayGrant) Check() (time.Time, error) {
 	g.store.trust.gate.RLock()
 	defer g.store.trust.gate.RUnlock()
 	now := time.Now()
@@ -253,21 +253,21 @@ func (g *V3TestRelayGrant) Check() (time.Time, error) {
 	return now, nil
 }
 
-func (g *V3TestRelayGrant) Close() {
+func (g *V3RelayGrant) Close() {
 	g.store.dropGrant(g.grant)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.offer.link.Discard()
-	g.offer = testRelayOffer{}
+	g.offer = v3RelayOffer{}
 }
 
-func (g *V3TestRelayGrant) OfferEnd() time.Time {
+func (g *V3RelayGrant) OfferEnd() time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.offer.end
 }
 
-func (g *V3TestRelayGrant) Share() (string, error) {
+func (g *V3RelayGrant) Share() (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now, err := g.Check()
@@ -280,7 +280,7 @@ func (g *V3TestRelayGrant) Share() (string, error) {
 
 // Accept exactly one authenticated Matched on the waiting listener.
 // Its receipt immediately starts peer admission, even with no Message.
-func (g *V3TestRelayGrant) Matched(
+func (g *V3RelayGrant) Matched(
 	m relaywire.Matched,
 ) (time.Time, error) {
 	g.mu.Lock()
@@ -290,7 +290,7 @@ func (g *V3TestRelayGrant) Matched(
 		return time.Time{}, err
 	}
 	o := g.offer
-	g.offer = testRelayOffer{}
+	g.offer = v3RelayOffer{}
 	defer o.link.Discard()
 	if m.MatchID == [16]byte{} || m.Instance != o.instance ||
 		m.Expiry != o.expiry || o.end.IsZero() {

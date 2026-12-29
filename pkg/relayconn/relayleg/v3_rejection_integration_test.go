@@ -40,7 +40,7 @@ func TestV3HandshakeRejection(t *testing.T) {
 			}()
 			access := PublicAccess()
 			defer access.Close()
-			_, _, err := V3TestStream(local).Begin(ctx, access)
+			_, _, err := StreamCarrier(local).Begin(ctx, access)
 			a.ErrorIs(err, tc.want)
 			if tc.reply == nil {
 				a.NotErrorIs(err, ErrV3HandshakeRejected)

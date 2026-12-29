@@ -19,7 +19,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func (b brokerDrop) freshDial(t testing.TB) V3TestBrokerDialChoice {
+func (b brokerDrop) freshDial(t testing.TB) V3BrokerDialChoice {
 	t.Helper()
 	target := b.d.binding.target
 	target.Automatic = true
@@ -29,14 +29,14 @@ func (b brokerDrop) freshDial(t testing.TB) V3TestBrokerDialChoice {
 	return r
 }
 
-func (d *pairedSide) freshGrant(t testing.TB, ctx context.Context, setup engine.V3TestBrokerSetup, serial byte) routeBinding {
+func (d *pairedSide) freshGrant(t testing.TB, ctx context.Context, setup engine.V3BrokerSetup, serial byte) routeBinding {
 	t.Helper()
 	target := d.binding.target
 	target.Automatic = true
 	return grantBrokerSetup(t, ctx, setup, target, serial)
 }
 
-func (b brokerDrop) trial(t testing.TB, ctx context.Context, setup engine.V3TestBrokerSetup, bind V3TestBrokerBind, serial byte) V3TestBrokerRouteOrder {
+func (b brokerDrop) trial(t testing.TB, ctx context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, serial byte) V3BrokerRouteOrder {
 	t.Helper()
 	a := require.New(t)
 	d := b.d
@@ -78,7 +78,7 @@ func TestBrokerFreshDialSelection(t *testing.T) {
 	a.ErrorIs(err, ErrPeerKeyMismatch)
 	_, err = l.local.SelectBrokerDial(l.ctx, d.local.id, target)
 	a.ErrorIs(err, ErrRouting)
-	target.Role = engine.V3TestListen
+	target.Role = engine.V3Listen
 	_, err = d.local.SelectBrokerDial(d.ctx, l.local.id, target)
 	a.ErrorIs(err, engine.ErrV3ServiceTrust)
 	r := b.freshDial(t)
@@ -90,7 +90,7 @@ func TestBrokerFreshDialSelection(t *testing.T) {
 		a.Equal("\"[redacted]\"", string(raw))
 	}
 	calls := 0
-	connect := func(context.Context, engine.V3TestBrokerSetup, V3TestBrokerBind, V3TestBrokerConsume) error {
+	connect := func(context.Context, engine.V3BrokerSetup, V3BrokerBind, V3BrokerConsume) error {
 		calls++
 		return ErrState
 	}
@@ -145,11 +145,11 @@ func TestBrokerFreshDialRecovery(t *testing.T) {
 		hold, err := l.local.peers.owner.begin(ctx, dialer, b.listen.id, false)
 		a.NoError(err)
 		var previous routeBinding
-		var last V3TestBrokerRouteOrder
+		var last V3BrokerRouteOrder
 		var server <-chan brokerResult
 		var start time.Time
 		attempts := 0
-		verify := func(ctx context.Context, v V3TestBrokerComparison) error {
+		verify := func(ctx context.Context, v V3BrokerComparison) error {
 			select {
 			case <-d.binding.grant.Done():
 			default:
@@ -160,7 +160,7 @@ func TestBrokerFreshDialRecovery(t *testing.T) {
 			}
 			return d.verify(ctx, v)
 		}
-		x, report, err := choice.Dial(ctx, b.dial, false, verify, func(service context.Context, setup engine.V3TestBrokerSetup, bind V3TestBrokerBind, consume V3TestBrokerConsume) error {
+		x, report, err := choice.Dial(ctx, b.dial, false, verify, func(service context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, consume V3BrokerConsume) error {
 			attempts++
 			end, ok := service.Deadline()
 			a.True(ok)
@@ -199,8 +199,8 @@ func TestBrokerFreshDialRecovery(t *testing.T) {
 			}
 			d.matchOrder(t, order)
 			if attempts == 2 {
-				return consume(d.path, func(context.Context) (V3TestBrokerStream, error) {
-					return V3TestBrokerStream{}, ErrBrokerTransient
+				return consume(d.path, func(context.Context) (V3BrokerStream, error) {
+					return V3BrokerStream{}, ErrBrokerTransient
 				})
 			}
 			l.matched(t, standing)
@@ -214,7 +214,7 @@ func TestBrokerFreshDialRecovery(t *testing.T) {
 		y := <-server
 		t.Cleanup(func() { x.Interrupt(); y.chat.Interrupt() })
 		a.NoError(y.err)
-		a.Equal(V3TestBrokerDialReport{Attempts: 4, Busy: 1, Transient: 2, Attached: true}, report)
+		a.Equal(V3BrokerDialReport{Attempts: 4, Busy: 1, Transient: 2, Attached: true}, report)
 		a.True(time.Now().After(wait.wait.end))
 		a.True(x.SameSession(y.chat) && x.SameSession(b.dial))
 		ok, err := wait.Attached(ctx)
@@ -240,9 +240,9 @@ func TestBrokerFreshDialTerminal(t *testing.T) {
 			c := b.freshDial(t)
 			uncertain := errors.New("registration outcome unknown")
 			count := 0
-			verify := func(context.Context, V3TestBrokerComparison) error { return ErrBrokerTransient }
+			verify := func(context.Context, V3BrokerComparison) error { return ErrBrokerTransient }
 			var server <-chan brokerResult
-			_, report, err := c.Dial(d.ctx, b.dial, false, verify, func(ctx context.Context, setup engine.V3TestBrokerSetup, bind V3TestBrokerBind, consume V3TestBrokerConsume) error {
+			_, report, err := c.Dial(d.ctx, b.dial, false, verify, func(ctx context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, consume V3BrokerConsume) error {
 				count++
 				if count != 1 {
 					return ErrState
@@ -277,7 +277,7 @@ func TestBrokerFreshDialTerminal(t *testing.T) {
 				l.idle(t)
 			}
 			a.Equal(1, count)
-			a.Equal(V3TestBrokerDialReport{Attempts: 1}, report)
+			a.Equal(V3BrokerDialReport{Attempts: 1}, report)
 			d.idle(t)
 		})
 	}
@@ -292,7 +292,7 @@ func BenchmarkBrokerFreshDialSelection(b *testing.B) {
 		local, remote = remote, local
 	}
 	installPairs(b, local, remote, true)
-	service := routeGrant(b, local, engine.V3TestDial, 29)
+	service := routeGrant(b, local, engine.V3Dial, 29)
 	service.grant.Close()
 	target := service.target
 	target.Automatic = true

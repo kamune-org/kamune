@@ -38,7 +38,7 @@ func pinKickListenerV3(t testing.TB) (invitingV3, *blockedV3) {
 	owner, err := engine.V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
-	goal := pinTargetV3(t, s.local, engine.V3TestListen)
+	goal := pinTargetV3(t, s.local, engine.V3Listen)
 	d := pinEndpointV3(t, pinKickSocketV3{pc}, s.local, goal.Role)
 	p := pinOpenV3(t, d, pinBeginV3(t, owner.Brokers, goal, s.signer.Identity()))
 	a.NoError(p.automate())

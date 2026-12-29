@@ -17,7 +17,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func v3Owners(t testing.TB, persistent bool) func() engine.V3TestOwner {
+func v3Owners(t testing.TB, persistent bool) func() engine.V3Owner {
 	t.Helper()
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "store")
@@ -25,9 +25,9 @@ func v3Owners(t testing.TB, persistent bool) func() engine.V3TestOwner {
 	if persistent {
 		a.NoError(engine.V3TestCreate(path, pass))
 	}
-	return func() engine.V3TestOwner {
+	return func() engine.V3Owner {
 		t.Helper()
-		var o engine.V3TestOwner
+		var o engine.V3Owner
 		var err error
 		if persistent {
 			o, err = engine.V3TestReopen(path, pass)
@@ -40,13 +40,13 @@ func v3Owners(t testing.TB, persistent bool) func() engine.V3TestOwner {
 	}
 }
 
-func v3Policy(o engine.V3TestOwner, expected attest.PublicIdentity) policy {
+func v3Policy(o engine.V3Owner, expected attest.PublicIdentity) policy {
 	p := testPolicy(o.Key, expected)
 	p.pins = o.Pins
 	return p
 }
 
-func v3Current(t testing.TB, o engine.V3TestOwner) peerpin.Revision {
+func v3Current(t testing.TB, o engine.V3Owner) peerpin.Revision {
 	t.Helper()
 	a := require.New(t)
 	r, err := o.Pins.Snapshot(t.Context())
@@ -165,7 +165,7 @@ func TestV3StaleVerification(t *testing.T) {
 		a.ErrorIs(err, context.Canceled)
 		a.Nil(v)
 		a.Zero(v3Current(t, o).Identity)
-		var reopened engine.V3TestOwner
+		var reopened engine.V3Owner
 		p.verify = func(context.Context, comparison) error {
 			// This must not run under an engine lock.
 			a.NoError(o.Close())

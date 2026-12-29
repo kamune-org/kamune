@@ -21,7 +21,7 @@ import (
 
 // Synthetic acceptance only here. Broker integration tests use real
 // Records and the registry's randomly assigned registration instance.
-func testBrokerLink(t *testing.T, b V3TestBrokers, expiry uint64) (string, V3TestBrokerUse) {
+func testBrokerLink(t *testing.T, b V3Brokers, expiry uint64) (string, V3BrokerUse) {
 	t.Helper()
 	a := require.New(t)
 	l := activeBrokerTestV3(t, b, 1, 1)
@@ -40,11 +40,11 @@ func testBrokerLink(t *testing.T, b V3TestBrokers, expiry uint64) (string, V3Tes
 	return link, used
 }
 
-func testBrokerRedemption(t testing.TB, setup V3TestBrokerSetup, seq byte) activeBrokerV3 {
+func testBrokerRedemption(t testing.TB, setup V3BrokerSetup, seq byte) activeBrokerV3 {
 	t.Helper()
 	a := require.New(t)
 	_, path := brokerTestPath(t)
-	path.Role = V3TestDial
+	path.Role = V3Dial
 	path.Socket = uint64(seq)
 	path.Attempt[0] = seq
 	lost := make(chan struct{})
@@ -66,7 +66,7 @@ func TestV3BrokerInvitationOrdering(t *testing.T) {
 	fp, err := own.PeerFingerprint()
 	a.NoError(err)
 	goal, _ := brokerTestPath(t)
-	goal.Role = V3TestDial
+	goal.Role = V3Dial
 	pin := syntheticV3Peer(t, 1)
 	setup, order, err := receiver.Redeem(t.Context(), goal, pin, own, text)
 	a.NoError(err)
@@ -133,7 +133,7 @@ func TestV3BrokerInvitationPreflight(t *testing.T) {
 	issuer, receiver := portV3(t), portV3(t)
 	text, _ := testBrokerLink(t, issuer, uint64(time.Now().Unix()+60))
 	goal, _ := brokerTestPath(t)
-	goal.Role = V3TestDial
+	goal.Role = V3Dial
 	pin, empty := syntheticV3Peer(t, 1), attest.PublicIdentity{}
 	wrong := syntheticV3Peer(t, 9)
 	for _, what := range []string{"unknown", "self", "automatic", "role", "changed endpoint", "conflicting address", "malformed", "other deployment", "other peer", "canceled"} {
@@ -150,7 +150,7 @@ func TestV3BrokerInvitationPreflight(t *testing.T) {
 			case "automatic":
 				target.Automatic = true
 			case "role":
-				target.Role = V3TestListen
+				target.Role = V3Listen
 			case "changed endpoint":
 				address, err := serviceaddr.Parse("udp://192.0.2.1:9001", serviceaddr.Broker, serviceaddr.Manual)
 				a.NoError(err)
@@ -191,7 +191,7 @@ func TestV3BrokerInvitationRetirement(t *testing.T) {
 		expiry := uint64(time.Now().Unix() + 2)
 		text, _ := testBrokerLink(t, issuer, expiry)
 		goal, _ := brokerTestPath(t)
-		goal.Role = V3TestDial
+		goal.Role = V3Dial
 		dep := syntheticV3Peer(t, 1)
 		setup, cancelled, err := receiver.Redeem(t.Context(), goal, dep, attest.PublicIdentity{}, text)
 		a.NoError(err)
@@ -220,7 +220,7 @@ func TestV3BrokerInvitationTransferOnce(t *testing.T) {
 	b := portV3(t)
 	one := activeBrokerTestV3(t, b, 1, 1)
 	two := activeBrokerTestV3(t, b, 1, 2)
-	issue := func() V3TestBrokerOrder {
+	issue := func() V3BrokerOrder {
 		q, err := one.owner.Issue(one.channel, one.service, uint64(time.Now().Unix()+60))
 		a.NoError(err)
 		return q
@@ -233,7 +233,7 @@ func TestV3BrokerInvitationTransferOnce(t *testing.T) {
 	for range 12 {
 		q := issue()
 		var wg sync.WaitGroup
-		var result [2]V3TestBrokerUse
+		var result [2]V3BrokerUse
 		var errs [2]error
 		for i := range errs {
 			wg.Go(func() { result[i], errs[i] = one.owner.Use(one.channel, one.service, q) })

@@ -124,7 +124,7 @@ func TestV3PinnedChatPreflight(t *testing.T) {
 		}
 		return 1
 	})
-	goal := pinTargetV3(t, l.service.local, engine.V3TestDial)
+	goal := pinTargetV3(t, l.service.local, engine.V3Dial)
 	driver := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), l.service.local, goal.Role)
 	redeem := func(want attest.PublicIdentity) error {
 		k, err := driver.redeemChat(ctx, c.dial.peers, goal, l.service.signer.Identity(), want, link, c.right.verify)
@@ -233,7 +233,7 @@ func TestV3PinnedChatSpentInvitation(t *testing.T) {
 		c.join(t, ctx, otherAddrV3, link, c.listen.id)
 		// A second redemption can receive a refusal before the caller
 		// even asks for a path. Preserve the authenticated outcome.
-		goal := pinTargetV3(t, c.l.service.local, engine.V3TestDial)
+		goal := pinTargetV3(t, c.l.service.local, engine.V3Dial)
 		addr := netip.MustParseAddrPort("192.0.2.90:4509")
 		d := pinEndpointV3(t, socketV3(t, c.l.n, addr), c.l.service.local, goal.Role)
 		k, err := d.redeemChat(ctx, c.dial.peers, goal, c.l.service.signer.Identity(), c.listen.id, link, c.right.verify)

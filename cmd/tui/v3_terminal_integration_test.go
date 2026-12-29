@@ -35,7 +35,7 @@ type v3Terminal struct {
 	done   chan error
 }
 
-func startTerminal(t *testing.T, relay relayconn.V3TestClient, args ...string) *v3Terminal {
+func startTerminal(t *testing.T, relay relayconn.V3Client, args ...string) *v3Terminal {
 	t.Helper()
 	reader, writer := io.Pipe()
 	ui := &v3Terminal{t, writer, make(chan string, 1), make(chan string, 1), make(chan error, 1)}
@@ -234,7 +234,7 @@ func TestV3TerminalDaemon(t *testing.T) {
 
 	access := relayleg.PublicAccess()
 	t.Cleanup(access.Close)
-	relay := relayconn.V3TestClient{Access: access}
+	relay := relayconn.V3Client{Access: access}
 	path := filepath.Join(t.TempDir(), "profile")
 	ui := startTerminal(t, relay, "-mode", "create", "-db", path)
 	ui.line("/new")
@@ -435,7 +435,7 @@ func TestV3TerminalStartup(t *testing.T) {
 	a.NoError(os.WriteFile(path, []byte("legacy"), 0600))
 	access := relayleg.PublicAccess()
 	defer access.Close()
-	relay := relayconn.V3TestClient{Access: access}
+	relay := relayconn.V3Client{Access: access}
 	p := prompter{out: io.Discard, readSecret: func() ([]byte, error) {
 		t.Fatal("unexpected passphrase prompt")
 		return nil, nil
@@ -450,7 +450,7 @@ func TestV3TerminalStartup(t *testing.T) {
 	data, err := os.ReadFile(path)
 	a.NoError(err)
 	a.Equal("legacy", string(data))
-	a.Error(runV3Terminal(t.Context(), []string{"-mode", "incognito"}, p, nil, relayconn.V3TestClient{}))
+	a.Error(runV3Terminal(t.Context(), []string{"-mode", "incognito"}, p, nil, relayconn.V3Client{}))
 	f, err := os.CreateTemp(t.TempDir(), "closed")
 	a.NoError(err)
 	a.NoError(f.Close())

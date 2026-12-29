@@ -26,7 +26,7 @@ import (
 func testV3Service(t *testing.T, ctx context.Context) *v3Session {
 	t.Helper()
 	a := require.New(t)
-	v, err := newV3Service(ctx, relayconn.V3TestClient{})
+	v, err := newV3Service(ctx, relayconn.PublicV3Relay())
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	return v
@@ -81,7 +81,7 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	open := func(ref byte) (*v3Session, client.V3Ready, *peer.V3TestApplication) {
+	open := func(ref byte) (*v3Session, client.V3Ready, *peer.V3Application) {
 		v := testV3Service(t, ctx)
 		s, err := v.Select("incognito", "")
 		a.NoError(err)
@@ -97,7 +97,7 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.NoError(err)
 	addr := ln.Addr().String()
 	type result struct {
-		chat peer.V3TestBrokerChat
+		chat peer.V3BrokerChat
 		err  error
 	}
 	x, y := make(chan result, 1), make(chan result, 1)

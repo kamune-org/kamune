@@ -14,7 +14,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func openTestOwner(t testing.TB, store engine.V3TestOwner) *localOwner {
+func openTestOwner(t testing.TB, store engine.V3Owner) *localOwner {
 	t.Helper()
 	a := require.New(t)
 	o, err := newLocalOwner(t.Context(), store.Key, store.Pins, store.Ledger, time.Minute)

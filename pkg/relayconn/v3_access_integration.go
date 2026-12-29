@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package relayconn
 
@@ -18,7 +18,7 @@ var ErrV3AccessConfig = errors.New("invalid local relay access settings")
 // LocalV3Relay is for the application owner, before starting any client.
 // No secret, route or access mode is selected by a protocol message.
 // The caller must close Access after all the client's workers stop.
-func LocalV3Relay() (V3TestClient, error) {
+func LocalV3Relay() (V3Client, error) {
 	return LoadV3Relay(os.Getenv("KAMUNE_V3_RELAY_ACCESS"),
 		os.Getenv("KAMUNE_V3_RELAY_ENDPOINT"),
 		os.Getenv("KAMUNE_V3_RELAY_KEY_FILE"))
@@ -26,10 +26,10 @@ func LocalV3Relay() (V3TestClient, error) {
 
 // LoadV3Relay reads a separately provisioned key once. Never expose the
 // path, its contents or a partial configuration in a diagnostic.
-func LoadV3Relay(mode, endpoint, path string) (V3TestClient, error) {
-	var zero V3TestClient
+func LoadV3Relay(mode, endpoint, path string) (V3Client, error) {
+	var zero V3Client
 	if mode == "public" && endpoint == "" && path == "" {
-		return V3TestClient{Access: relayleg.PublicAccess()}, nil
+		return PublicV3Relay(), nil
 	}
 	if mode != "private" || path == "" {
 		return zero, ErrV3AccessConfig
@@ -38,7 +38,7 @@ func LoadV3Relay(mode, endpoint, path string) (V3TestClient, error) {
 	if err != nil || scope.Transport() == serviceaddr.UDP {
 		return zero, ErrV3AccessConfig
 	}
-	f, err := engine.V3TestOpenSecret(path)
+	f, err := engine.V3OpenSecret(path)
 	if err != nil {
 		return zero, ErrV3AccessConfig
 	}
@@ -61,5 +61,10 @@ func LoadV3Relay(mode, endpoint, path string) (V3TestClient, error) {
 	if err != nil {
 		return zero, ErrV3AccessConfig
 	}
-	return V3TestClient{Access: access, AccessEndpoint: scope}, nil
+	return V3Client{Access: access, AccessEndpoint: scope}, nil
+}
+
+// PublicV3Relay explicitly selects relays without an access key.
+func PublicV3Relay() V3Client {
+	return V3Client{Access: relayleg.PublicAccess()}
 }

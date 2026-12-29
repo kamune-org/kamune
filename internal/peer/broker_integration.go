@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/invitation"
@@ -16,17 +15,17 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Test-only bridge between the two private owners. The broker must
+// Bridge between the two private owners. The broker must
 // map its own role codes explicitly and only submit a first locally
 // accepted invitation match. No stream here authorizes peer traffic.
-type V3TestBrokerRole byte
+type V3BrokerRole byte
 
 const (
-	V3TestBrokerDial   V3TestBrokerRole = V3TestBrokerRole(dialer)
-	V3TestBrokerListen V3TestBrokerRole = V3TestBrokerRole(listener)
+	V3BrokerDial   V3BrokerRole = V3BrokerRole(dialer)
+	V3BrokerListen V3BrokerRole = V3BrokerRole(listener)
 )
 
-type V3TestBrokerMatch struct {
+type V3BrokerMatch struct {
 	routingSecret
 	owner                               *byte
 	Attempt                             invitation.Attempt
@@ -34,12 +33,12 @@ type V3TestBrokerMatch struct {
 	Create                              uint64
 	Channel, Reference, Match, Instance [16]byte
 	Inviter                             [32]byte
-	Role                                V3TestBrokerRole
+	Role                                V3BrokerRole
 	HasInviter                          bool
 }
 
-func (m V3TestBrokerMatch) association(side role) (association, error) {
-	if !testing.Testing() || m.Role != V3TestBrokerRole(side) ||
+func (m V3BrokerMatch) association(side role) (association, error) {
+	if m.Role != V3BrokerRole(side) ||
 		m.owner != nil && m.Attempt == (invitation.Attempt{}) ||
 		m.Create == 0 || m.Channel == [16]byte{} || m.Reference == [16]byte{} ||
 		m.Match == [16]byte{} || m.Instance == [16]byte{} {
@@ -81,29 +80,29 @@ func (m V3TestBrokerMatch) association(side role) (association, error) {
 	}, nil
 }
 
-// Keep the typed listener private even in the tagged broker driver.
-type V3TestBrokerListener struct {
+// Keep the typed listener private even in the broker driver.
+type V3BrokerListener struct {
 	routingSecret
 	listener *udppath.BrokerListener[association]
 	routes   *udppath.BrokerRoutes[brokerRouteKey]
 	dispatch *brokerDispatcher
 }
 
-func V3TestListenBroker(pc net.PacketConn) (V3TestBrokerListener, error) {
-	if !testing.Testing() || pc == nil {
-		return V3TestBrokerListener{}, ErrAssociation
+func V3ListenBroker(pc net.PacketConn) (V3BrokerListener, error) {
+	if pc == nil {
+		return V3BrokerListener{}, ErrAssociation
 	}
 	l, err := udppath.NewBrokerListener[association](pc, udppath.Config{})
 	if err != nil {
-		return V3TestBrokerListener{}, err
+		return V3BrokerListener{}, err
 	}
-	return V3TestBrokerListener{
+	return V3BrokerListener{
 		listener: l, routes: udppath.NewBrokerRoutes[brokerRouteKey](l),
 		dispatch: new(brokerDispatcher),
 	}, nil
 }
 
-func (l V3TestBrokerListener) Close() error {
+func (l V3BrokerListener) Close() error {
 	if l.listener == nil {
 		return ErrAssociation
 	}
@@ -120,8 +119,8 @@ func (l V3TestBrokerListener) Close() error {
 }
 
 // Each invitation is independent. There is no reusable route here.
-func (l V3TestBrokerListener) Install(
-	m V3TestBrokerMatch, peer netip.AddrPort, accepted, end time.Time,
+func (l V3BrokerListener) Install(
+	m V3BrokerMatch, peer netip.AddrPort, accepted, end time.Time,
 	lifetime udppath.BrokerLifetime,
 ) (udppath.BrokerSlot, error) {
 	if l.listener == nil {
@@ -139,79 +138,60 @@ func (l V3TestBrokerListener) Install(
 	return slot, nil
 }
 
-type V3TestBrokerStream struct {
+type V3BrokerStream struct {
 	routingSecret
 	stream *brokerStream
 	spent  *atomic.Bool
 }
 
-func (l V3TestBrokerListener) Accept() (V3TestBrokerStream, error) {
-	if l.listener == nil {
-		return V3TestBrokerStream{}, ErrAssociation
-	}
-	d := l.dispatch
-	d.mu.Lock()
-	if d.done != nil || d.managed {
-		d.mu.Unlock()
-		return V3TestBrokerStream{}, ErrAssociation
-	}
-	d.manual = true
-	d.mu.Unlock()
-	s, err := acceptBrokerKCP(l.listener)
-	if err != nil {
-		return V3TestBrokerStream{}, err
-	}
-	return V3TestBrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
-}
-
 // Validate constraints before starting any network work. This value
 // is private to the dial that owns the dedicated socket.
-type V3TestBrokerDialer struct {
+type V3BrokerDialer struct {
 	routingSecret
-	dial *v3TestBrokerDial
+	dial *v3BrokerDial
 }
 
-type v3TestBrokerDial struct {
+type v3BrokerDial struct {
 	peer  netip.AddrPort
 	match association
 	used  atomic.Bool
 }
 
-func (m V3TestBrokerMatch) Dialer(
+func (m V3BrokerMatch) Dialer(
 	peer netip.AddrPort,
-) (V3TestBrokerDialer, error) {
+) (V3BrokerDialer, error) {
 	if !peer.Addr().Is4() || peer.Port() == 0 {
-		return V3TestBrokerDialer{}, ErrAssociation
+		return V3BrokerDialer{}, ErrAssociation
 	}
 	a, err := m.association(dialer)
 	if err != nil {
-		return V3TestBrokerDialer{}, err
+		return V3BrokerDialer{}, err
 	}
-	return V3TestBrokerDialer{
-		dial: &v3TestBrokerDial{peer: peer, match: a},
+	return V3BrokerDialer{
+		dial: &v3BrokerDial{peer: peer, match: a},
 	}, nil
 }
 
 // On the first call ownership transfers even on error. A duplicate
 // call never touches an already transferred path.
-func (d V3TestBrokerDialer) Open(
+func (d V3BrokerDialer) Open(
 	p *udppath.Path,
-) (V3TestBrokerStream, error) {
+) (V3BrokerStream, error) {
 	if p == nil || d.dial == nil || !d.dial.used.CompareAndSwap(false, true) {
-		return V3TestBrokerStream{}, ErrAssociation
+		return V3BrokerStream{}, ErrAssociation
 	}
-	if !testing.Testing() || d.dial.match.side != dialer ||
+	if d.dial.match.side != dialer ||
 		p.RemoteAddr() != d.dial.peer {
-		return V3TestBrokerStream{}, errors.Join(ErrAssociation, p.Close())
+		return V3BrokerStream{}, errors.Join(ErrAssociation, p.Close())
 	}
 	s, err := openBrokerKCP(p, d.dial.match)
 	if err != nil {
-		return V3TestBrokerStream{}, err
+		return V3BrokerStream{}, err
 	}
-	return V3TestBrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
+	return V3BrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
 }
 
-func (s V3TestBrokerStream) Close() error {
+func (s V3BrokerStream) Close() error {
 	if s.stream == nil || s.spent == nil || !s.spent.CompareAndSwap(false, true) {
 		return ErrAssociation
 	}
@@ -220,8 +200,8 @@ func (s V3TestBrokerStream) Close() error {
 
 // Compare the actual captured value without exposing identity material
 // or giving the caller any lookup by IP or registration reference.
-func (s V3TestBrokerStream) Captured(
-	m V3TestBrokerMatch, actual netip.AddrPort,
+func (s V3BrokerStream) Captured(
+	m V3BrokerMatch, actual netip.AddrPort,
 ) bool {
 	if s.stream == nil || s.stream.path.match == nil {
 		return false
@@ -230,7 +210,7 @@ func (s V3TestBrokerStream) Captured(
 	return err == nil && s.captured(want, actual)
 }
 
-func (s V3TestBrokerStream) captured(
+func (s V3BrokerStream) captured(
 	want association, actual netip.AddrPort,
 ) bool {
 	if s.stream == nil || !want.bound(want.side) {
@@ -253,29 +233,4 @@ func (s V3TestBrokerStream) captured(
 			e.fingerprint == want.expected.fingerprint
 	}
 	return same(p.expected) && same(a.expected)
-}
-
-// A fixed transport test only. Do not expose the untrusted stream.
-func (s V3TestBrokerStream) Probe(write bool, deadline time.Time) error {
-	if s.stream == nil || s.spent == nil || s.spent.Load() ||
-		s.stream.path.match == nil || s.stream.path.match.origin.owner != nil ||
-		deadline.IsZero() {
-		return ErrAssociation
-	}
-	w := s.stream.wire
-	if err := w.SetDeadline(deadline); err != nil {
-		return err
-	}
-	if write {
-		_, err := w.writeFrame([]byte{1})
-		return err
-	}
-	frame, err := w.readFrame(func(n int) bool { return n == 1 })
-	if err != nil {
-		return err
-	}
-	if len(frame) != 1 || frame[0] != 1 {
-		return ErrFrame
-	}
-	return nil
 }

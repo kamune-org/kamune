@@ -148,7 +148,7 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 }
 
 func TestV3ChatCommandFields(t *testing.T) {
-	v := newV3App(t, relayconn.V3TestClient{})
+	v := newV3App(t, relayconn.PublicV3Relay())
 	a := require.New(t)
 	for _, extra := range []string{`"text":null`, `"text":"","text":""`, `"Text":""`, `"text":"","session_id":"injected"`} {
 		var failure MapS
@@ -159,7 +159,7 @@ func TestV3ChatCommandFields(t *testing.T) {
 }
 
 func TestV3RouteFields(t *testing.T) {
-	v := newV3App(t, relayconn.V3TestClient{})
+	v := newV3App(t, relayconn.PublicV3Relay())
 	a := require.New(t)
 	var ready client.V3Ready
 	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
@@ -183,7 +183,7 @@ func TestV3RouteFields(t *testing.T) {
 }
 
 func TestV3ExplicitPairingFields(t *testing.T) {
-	v := newV3App(t, relayconn.V3TestClient{})
+	v := newV3App(t, relayconn.PublicV3Relay())
 	a := require.New(t)
 	var ready client.V3Ready
 	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)

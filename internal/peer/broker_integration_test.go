@@ -17,9 +17,9 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func brokerMatchExample(side V3TestBrokerRole) V3TestBrokerMatch {
-	return V3TestBrokerMatch{
-		Role: side, HasInviter: side == V3TestBrokerDial, Create: 7,
+func brokerMatchExample(side V3BrokerRole) V3BrokerMatch {
+	return V3BrokerMatch{
+		Role: side, HasInviter: side == V3BrokerDial, Create: 7,
 		Channel: [16]byte{8}, Reference: [16]byte{9}, Match: [16]byte{10}, Instance: [16]byte{11},
 	}
 }
@@ -27,7 +27,7 @@ func brokerMatchExample(side V3TestBrokerRole) V3TestBrokerMatch {
 func TestBrokerInvitationAssociation(t *testing.T) {
 	a := require.New(t)
 	remote := netip.MustParseAddrPort("192.0.2.11:9200")
-	good := brokerMatchExample(V3TestBrokerDial)
+	good := brokerMatchExample(V3BrokerDial)
 	x, err := good.association(dialer)
 	a.NoError(err)
 	a.True(x.expected.hasDigest)
@@ -47,33 +47,33 @@ func TestBrokerInvitationAssociation(t *testing.T) {
 	a.False(d.dial.match.expected.accepts(freshKey(t).Identity()))
 	_, err = good.Dialer(netip.AddrPort{})
 	a.ErrorIs(err, ErrAssociation)
-	for _, edit := range []func(*V3TestBrokerMatch){
-		func(m *V3TestBrokerMatch) { m.Channel = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Create = 0 },
-		func(m *V3TestBrokerMatch) { m.Reference = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Match = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Instance = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Role = 0 },
-		func(m *V3TestBrokerMatch) { m.Role = V3TestBrokerListen },
-		func(m *V3TestBrokerMatch) { m.HasInviter = false },
+	for _, edit := range []func(*V3BrokerMatch){
+		func(m *V3BrokerMatch) { m.Channel = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Create = 0 },
+		func(m *V3BrokerMatch) { m.Reference = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Match = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Instance = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Role = 0 },
+		func(m *V3BrokerMatch) { m.Role = V3BrokerListen },
+		func(m *V3BrokerMatch) { m.HasInviter = false },
 	} {
 		bad := good
 		edit(&bad)
 		_, err = bad.Dialer(remote)
 		a.ErrorIs(err, ErrAssociation)
 	}
-	for _, edit := range []func(*V3TestBrokerMatch){
-		func(m *V3TestBrokerMatch) { m.HasInviter = true },
-		func(m *V3TestBrokerMatch) { m.Inviter[0] = 1 },
-		func(m *V3TestBrokerMatch) { m.Expected = good.Expected },
-		func(m *V3TestBrokerMatch) { m.Role = V3TestBrokerDial },
+	for _, edit := range []func(*V3BrokerMatch){
+		func(m *V3BrokerMatch) { m.HasInviter = true },
+		func(m *V3BrokerMatch) { m.Inviter[0] = 1 },
+		func(m *V3BrokerMatch) { m.Expected = good.Expected },
+		func(m *V3BrokerMatch) { m.Role = V3BrokerDial },
 	} {
-		bad := brokerMatchExample(V3TestBrokerListen)
+		bad := brokerMatchExample(V3BrokerListen)
 		edit(&bad)
 		_, err = bad.association(listener)
 		a.ErrorIs(err, ErrAssociation)
 	}
-	for _, v := range []any{good, d, V3TestBrokerListener{}, V3TestBrokerStream{}} {
+	for _, v := range []any{good, d, V3BrokerListener{}, V3BrokerStream{}} {
 		a.True(fmt.Sprintf("%#v", v) == "[redacted]")
 		raw, err := json.Marshal(v)
 		a.NoError(err)
@@ -93,7 +93,7 @@ func TestBrokerInvitationKCP(t *testing.T) {
 			client := netip.MustParseAddrPort("198.51.100.31:9101")
 			pc, err := n.Listen(server.String())
 			a.NoError(err)
-			l, err := V3TestListenBroker(pc)
+			l, err := V3ListenBroker(pc)
 			a.NoError(err)
 			defer l.Close()
 			stop := context.AfterFunc(ctx, func() { _ = l.Close() })
@@ -103,8 +103,8 @@ func TestBrokerInvitationKCP(t *testing.T) {
 			defer dc.Close()
 			channel := make(chan struct{})
 			grant := make(chan struct{})
-			listen := brokerMatchExample(V3TestBrokerListen)
-			dial := brokerMatchExample(V3TestBrokerDial)
+			listen := brokerMatchExample(V3BrokerListen)
+			dial := brokerMatchExample(V3BrokerDial)
 			dial.Channel[0]++
 			dial.Reference[0]++
 			dial.Expected = freshKey(t).Identity()
@@ -152,12 +152,12 @@ func TestBrokerInvitationKCP(t *testing.T) {
 			noPin := dial
 			noPin.Expected = attest.PublicIdentity{}
 			a.False(stream.Captured(noPin, server))
-			for _, edit := range []func(*V3TestBrokerMatch){
-				func(m *V3TestBrokerMatch) { m.Create++ },
-				func(m *V3TestBrokerMatch) { m.Channel[1]++ },
-				func(m *V3TestBrokerMatch) { m.Reference[1]++ },
-				func(m *V3TestBrokerMatch) { m.Instance[1]++ },
-				func(m *V3TestBrokerMatch) { m.Match[1]++ },
+			for _, edit := range []func(*V3BrokerMatch){
+				func(m *V3BrokerMatch) { m.Create++ },
+				func(m *V3BrokerMatch) { m.Channel[1]++ },
+				func(m *V3BrokerMatch) { m.Reference[1]++ },
+				func(m *V3BrokerMatch) { m.Instance[1]++ },
+				func(m *V3BrokerMatch) { m.Match[1]++ },
 			} {
 				changed := listen
 				edit(&changed)

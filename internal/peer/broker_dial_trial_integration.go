@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -20,19 +20,19 @@ var ErrBrokerTransient = errors.New("transient broker attempt failure")
 
 type brokerTrialError struct{ error }
 
-type V3TestBrokerBind func(
-	engine.V3TestBrokerAuthority, engine.V3TestBrokerChannel, [32]byte,
-) (V3TestBrokerRouteOrder, error)
+type V3BrokerBind func(
+	engine.V3BrokerAuthority, engine.V3BrokerChannel, [32]byte,
+) (V3BrokerRouteOrder, error)
 
-type V3TestBrokerConsume func(V3TestBrokerPairPath, V3TestBrokerOpen) error
+type V3BrokerConsume func(V3BrokerPairPath, V3BrokerOpen) error
 
 // Synchronous. Start a new dedicated socket, bind the authenticated
 // channel once, then pass the exact launch to consume. Resolve all jobs,
 // signaling and unused path resources before returning. No broker lock
 // may be held at either callback. Never send the peer a registration.
-type V3TestBrokerConnect func(
-	context.Context, engine.V3TestBrokerSetup, V3TestBrokerBind,
-	V3TestBrokerConsume,
+type V3BrokerConnect func(
+	context.Context, engine.V3BrokerSetup, V3BrokerBind,
+	V3BrokerConsume,
 ) error
 
 // Only the active setup can ask for or bind a service. Check again
@@ -65,12 +65,12 @@ func (d brokerReconnect) reserved(
 
 func (d brokerReconnect) startTrial(
 	ctx context.Context, c *brokerDialChoice,
-) (engine.V3TestBrokerTrial, engine.V3TestBrokerSetup, error) {
+) (engine.V3BrokerTrial, engine.V3BrokerSetup, error) {
 	x := d.x
 	x.owner.book.mu.Lock()
 	defer x.owner.book.mu.Unlock()
 	if err := d.reserved(ctx, c); err != nil {
-		return engine.V3TestBrokerTrial{}, engine.V3TestBrokerSetup{}, err
+		return engine.V3BrokerTrial{}, engine.V3BrokerSetup{}, err
 	}
 	q, setup, err := c.local.peers.ledger.BeginBrokerTrial(ctx, x.pin, c.pref)
 	if err == nil {
@@ -78,16 +78,16 @@ func (d brokerReconnect) startTrial(
 	}
 	if err != nil {
 		setup.Cancel()
-		return engine.V3TestBrokerTrial{}, engine.V3TestBrokerSetup{}, err
+		return engine.V3BrokerTrial{}, engine.V3BrokerSetup{}, err
 	}
 	return q, setup, nil
 }
 
 func (d brokerReconnect) bindTrial(
-	ctx context.Context, c *brokerDialChoice, q engine.V3TestBrokerTrial,
-	a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerRouteOrder, error) {
-	var zero V3TestBrokerRouteOrder
+	ctx context.Context, c *brokerDialChoice, q engine.V3BrokerTrial,
+	a engine.V3BrokerAuthority, ch engine.V3BrokerChannel, id [32]byte,
+) (V3BrokerRouteOrder, error) {
+	var zero V3BrokerRouteOrder
 	x := d.x
 	x.owner.book.mu.Lock()
 	defer x.owner.book.mu.Unlock()
@@ -106,17 +106,17 @@ func (d brokerReconnect) bindTrial(
 }
 
 func (c *brokerDialChoice) boundOrder(
-	ctx context.Context, pair engine.V3TestBrokerPair,
-	side engine.V3TestBrokerRole,
-) (V3TestBrokerRouteOrder, error) {
-	r := V3TestBrokerRoute{choice: &brokerRouteChoice{
+	ctx context.Context, pair engine.V3BrokerPair,
+	side engine.V3BrokerRole,
+) (V3BrokerRouteOrder, error) {
+	r := V3BrokerRoute{choice: &brokerRouteChoice{
 		peers: c.local.peers, ownerDone: c.route.owner,
 		brokerPreference: c.brokerPreference,
 		pin:              c.route.pin, pair: pair, deployment: c.route.deployment, role: side,
 	}}
 	order, err := r.Order(ctx)
 	if err != nil {
-		return V3TestBrokerRouteOrder{}, err
+		return V3BrokerRouteOrder{}, err
 	}
 	order.order.binding = new(byte)
 	return order, nil
@@ -128,7 +128,7 @@ func (c *brokerDialChoice) boundOrder(
 type brokerTrialScope struct {
 	routingSecret
 	cancel   context.CancelFunc
-	order    V3TestBrokerRouteOrder
+	order    V3BrokerRouteOrder
 	failure  error
 	path     reconnectPath
 	mu       sync.Mutex
@@ -156,7 +156,7 @@ func (s *brokerTrialScope) begin(binding bool) bool {
 
 func (d brokerReconnect) trial(
 	parent context.Context, c *brokerDialChoice, cutoff time.Time,
-	connect V3TestBrokerConnect,
+	connect V3BrokerConnect,
 ) (reconnectPath, error) {
 	ctx, cancel := context.WithDeadline(parent, cutoff)
 	defer cancel()
@@ -166,17 +166,17 @@ func (d brokerReconnect) trial(
 	}
 	defer setup.Cancel()
 	s := brokerTrialScope{cancel: cancel}
-	bind := func(a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel,
+	bind := func(a engine.V3BrokerAuthority, ch engine.V3BrokerChannel,
 		id [32]byte,
-	) (V3TestBrokerRouteOrder, error) {
+	) (V3BrokerRouteOrder, error) {
 		if !s.begin(true) {
-			return V3TestBrokerRouteOrder{}, ErrAssociation
+			return V3BrokerRouteOrder{}, ErrAssociation
 		}
 		defer s.mu.Unlock()
 		s.order, s.failure = d.bindTrial(ctx, c, q, a, ch, id)
 		return s.order, s.failure
 	}
-	consume := func(v V3TestBrokerPairPath, open V3TestBrokerOpen) error {
+	consume := func(v V3BrokerPairPath, open V3BrokerOpen) error {
 		if !s.begin(false) {
 			return ErrAssociation
 		}
@@ -208,7 +208,7 @@ func (s *brokerTrialScope) seal() {
 func (s *brokerTrialScope) finish(err error) (reconnectPath, error) {
 	s.seal()
 	path, failure := s.path, s.failure
-	s.path, s.order = reconnectPath{}, V3TestBrokerRouteOrder{}
+	s.path, s.order = reconnectPath{}, V3BrokerRouteOrder{}
 	invalid := s.invalid.Load()
 
 	switch {

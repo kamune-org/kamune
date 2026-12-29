@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"net"
 	"strings"
 	"time"
 
@@ -65,8 +64,8 @@ type V3InvitationQuestion struct {
 }
 
 type v3Invitation struct {
-	check      peer.V3TestPairCheck
-	preview    *invitation.V3TestPreview
+	check      peer.V3PairCheck
+	preview    *invitation.V3Preview
 	timer      *time.Timer
 	until      time.Time
 	approveBy  time.Time
@@ -89,15 +88,6 @@ func (p *V3Profile) clearInvitation() {
 		}
 		p.invite = nil
 	}
-}
-
-// Used by the guarded native UDP tests, never an application binding.
-func (c *V3Client) V3TestBrokerSocket(
-	socket func(context.Context) (net.PacketConn, error),
-) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.active.brokerSocket = socket
 }
 
 func (i *v3Invitation) destination(
@@ -124,7 +114,7 @@ func (i *v3Invitation) destination(
 	if r.Address != "" || r.Expires != 0 {
 		return ErrV3Request
 	}
-	v, info, err := invitation.V3TestInspect(link, now)
+	v, info, err := invitation.V3Inspect(link, now)
 	if err != nil {
 		return ErrV3Request
 	}
@@ -363,11 +353,11 @@ func (c *V3Client) confirmInvitation(
 	x.invitation = true
 	x.budget = time.Until(i.until) + 2*time.Minute
 	if udp {
-		x.route = new(broker.V3TestRoute)
+		x.route = new(broker.V3Route)
 	}
-	b := broker.V3TestClient{Socket: p.brokerSocket,
-		AllowPrivatePeers: i.q.AllowPrivatePeers}
-	c.launch(x, "", func(ctx context.Context) (peer.V3TestBrokerChat, error) {
+	b := p.broker
+	b.AllowPrivatePeers = i.q.AllowPrivatePeers
+	c.launch(x, "", func(ctx context.Context) (peer.V3BrokerChat, error) {
 		if i.preview != nil {
 			defer i.preview.Discard()
 			ctx = i.preview.Bind(ctx)
@@ -388,10 +378,10 @@ func (c *V3Client) confirmInvitation(
 		}
 		expiry := uint64(i.q.Expires)
 		if udp {
-			target := engine.V3TestBrokerTarget{Address: i.addr, Review: review,
-				Installation: i.ref, Role: engine.V3TestDial}
+			target := engine.V3BrokerTarget{Address: i.addr, Review: review,
+				Installation: i.ref, Role: engine.V3Dial}
 			if r.Listen {
-				target.Role = engine.V3TestListen
+				target.Role = engine.V3Listen
 			}
 			chat, route, err := b.Invite(
 				ctx, x.app, target, i.deployment, expiry, report, ready,
@@ -399,7 +389,7 @@ func (c *V3Client) confirmInvitation(
 			*x.route = route
 			return chat, err
 		}
-		target := engine.V3TestRelayTarget{Address: i.addr, Review: review,
+		target := engine.V3RelayTarget{Address: i.addr, Review: review,
 			Installation: i.ref, Mode: relaywire.Join}
 		if r.Listen {
 			target.Mode = relaywire.Create
@@ -450,7 +440,7 @@ func (c *V3Client) ResumeBroker(
 	x.route = old.route
 	c.launch(x, previous, func(
 		ctx context.Context,
-	) (peer.V3TestBrokerChat, error) {
+	) (peer.V3BrokerChat, error) {
 		return x.route.Resume(ctx, x.app, *prev, deny)
 	})
 	return x.handle, nil

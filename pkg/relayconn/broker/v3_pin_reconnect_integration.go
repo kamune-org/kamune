@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -15,8 +15,8 @@ import (
 // socket or a second registration on the channel.
 type pinReconnectV3 struct {
 	v3Redacted
-	chat   peer.V3TestBrokerChat
-	retry  peer.V3TestBrokerRetry
+	chat   peer.V3BrokerChat
+	retry  peer.V3BrokerRetry
 	handle *v3Handle
 	err    error
 }
@@ -33,8 +33,8 @@ type pinReconnectDialV3 struct {
 // exact interrupted ID before asking for a service operation. Its
 // original discovery cutoff binds the order, the match and RFC008.
 func (p *pinnedV3) reconnectDial(
-	ctx context.Context, route peer.V3TestBrokerRoute, local peer.V3TestBrokerPeers,
-	previous peer.V3TestBrokerChat, deny bool, verify peer.V3TestBrokerVerifier,
+	ctx context.Context, route peer.V3BrokerRoute, local peer.V3BrokerPeers,
+	previous peer.V3BrokerChat, deny bool, verify peer.V3BrokerVerifier,
 ) pinReconnectV3 {
 	var result pinReconnectV3
 	if p == nil || p.owner.role != v3Dial {
@@ -53,9 +53,9 @@ func (p *pinnedV3) reconnectDial(
 }
 
 func (d *pinReconnectDialV3) register(
-	ctx context.Context, order peer.V3TestBrokerRouteOrder,
-) (peer.V3TestBrokerPairPath, peer.V3TestBrokerOpen, error) {
-	var zero peer.V3TestBrokerPairPath
+	ctx context.Context, order peer.V3BrokerRouteOrder,
+) (peer.V3BrokerPairPath, peer.V3BrokerOpen, error) {
+	var zero peer.V3BrokerPairPath
 	p := d.p
 	prep, err := p.prepareRoute(order)
 	if err != nil {

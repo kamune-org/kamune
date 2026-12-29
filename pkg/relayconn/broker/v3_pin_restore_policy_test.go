@@ -104,7 +104,7 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 					}))
 					want = peerstate.ErrStale
 				case "service":
-					f.l.replaceGrant(t, l.local.store.Brokers, engine.V3TestListen)
+					f.l.replaceGrant(t, l.local.store.Brokers, engine.V3Listen)
 					want = engine.ErrV3ServiceTrust
 				case "policy":
 					l.driver.policy.private = !l.driver.policy.private
@@ -113,7 +113,7 @@ func TestV3PinnedRestorePolicy(t *testing.T) {
 					a.NoError(l.driver.paths.close(ctx))
 					want = errV3Closed
 				case "setup", "failed setup":
-					goal := pinTargetV3(t, serverAddrV3, engine.V3TestListen)
+					goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
 					goal.Automatic = true
 					pending := pinBeginV3(t, l.local.store.Brokers, goal, attest.PublicIdentity{})
 					if what == "setup" {

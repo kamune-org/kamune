@@ -49,9 +49,9 @@ func (c *V3Client) SetRoute(r V3Route) (V3RouteInfo, error) {
 
 func (c *V3Client) rendezvous(
 	profile, contact, service string, next *V3Route,
-) (V3RouteInfo, engine.V3TestRendezvous, error) {
+) (V3RouteInfo, engine.V3Rendezvous, error) {
 	var zero V3RouteInfo
-	var none engine.V3TestRendezvous
+	var none engine.V3Rendezvous
 	p := c.active
 	if p == nil || p.id != profile || c.application == Terminal ||
 		c.ctx.Err() != nil {
@@ -73,9 +73,9 @@ func (c *V3Client) rendezvous(
 	if err != nil {
 		return zero, none, err
 	}
-	var update *engine.V3TestEndpoint
+	var update *engine.V3Endpoint
 	if next != nil {
-		update = new(engine.V3TestEndpoint)
+		update = new(engine.V3Endpoint)
 		if next.Address != "" || next.Installation != "" || next.AllowPrivatePeers {
 			id, err := contactRef(next.Installation)
 			if err != nil {
@@ -120,11 +120,11 @@ func (c *V3Client) rendezvous(
 // local attachment reported by new/continued so delayed commands cannot
 // cross a reconnect. No callback or application supplies a session ID.
 type v3SavedChat struct {
-	client       broker.V3TestClient
+	client       broker.V3Client
 	disableSetup context.CancelFunc
 	service      string
 	attachment   string
-	selection    engine.V3TestRendezvous
+	selection    engine.V3Rendezvous
 	deny         bool
 }
 
@@ -156,9 +156,9 @@ func (c *V3Client) StartPaired(
 	x.saved = s
 	x.setup, s.disableSetup = context.WithCancel(x.ctx)
 	if udp {
-		x.route = new(broker.V3TestRoute)
-		s.client = broker.V3TestClient{Socket: p.brokerSocket,
-			AllowPrivatePeers: r.Endpoint.AllowPrivatePeers}
+		x.route = new(broker.V3Route)
+		s.client = p.broker
+		s.client.AllowPrivatePeers = r.Endpoint.AllowPrivatePeers
 	}
 	if p.chats == nil {
 		p.chats = make(map[string]*v3Chat)
@@ -169,8 +169,8 @@ func (c *V3Client) StartPaired(
 }
 
 func (x *v3Chat) openSaved(
-	prev *peer.V3TestBrokerChat,
-) (peer.V3TestBrokerChat, error) {
+	prev *peer.V3BrokerChat,
+) (peer.V3BrokerChat, error) {
 	s := x.saved
 	budget := 2 * time.Minute
 	if prev != nil {
@@ -197,7 +197,7 @@ func (x *v3Chat) openSaved(
 
 func (c *V3Client) runSaved(x *v3Chat) {
 	s := x.saved
-	var prev *peer.V3TestBrokerChat
+	var prev *peer.V3BrokerChat
 	for {
 		chat, err := x.openSaved(prev)
 		if err != nil {

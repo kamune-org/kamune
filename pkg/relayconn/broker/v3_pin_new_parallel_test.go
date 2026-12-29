@@ -55,7 +55,7 @@ func TestV3PinnedNewParallel(t *testing.T) {
 	a.False(x.chat.SameSession(left.chat))
 	newTrafficV3(t, ctx, x.chat, w.chat)
 	newTrafficV3(t, ctx, left.chat, right.chat)
-	newTrafficV3(t, ctx, prior.lo.V3TestBrokerChat, prior.hi.V3TestBrokerChat)
+	newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 	finalL, finalD := l.local.state(t), d.local.state(t)
 	a.Len(finalL.Sessions, 3)
 	a.Len(finalD.Sessions, 3)

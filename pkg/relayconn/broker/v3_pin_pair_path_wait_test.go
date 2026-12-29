@@ -132,7 +132,7 @@ func TestV3PinnedPairedEarlySuccessor(t *testing.T) {
 				server := f.l.service.local
 				local := netip.MustParseAddrPort("192.0.2.54:7590")
 				pc := &earlyReplyV3{PacketConn: socketV3(t, f.l.n, local)}
-				goal := pinTargetV3(t, server, engine.V3TestListen)
+				goal := pinTargetV3(t, server, engine.V3Listen)
 				goal.Automatic = true
 				driver := pinEndpointV3(t, pc, server, goal.Role)
 				p := pinOpenV3(t, driver, pinBeginV3(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
@@ -264,7 +264,7 @@ func TestV3PinnedPairedLostAccept(t *testing.T) {
 
 func (f pairFixtureV3) freshDial(t testing.TB, addr string) *registrationSideV3 {
 	t.Helper()
-	p := f.l.openRoute(t, f.dial, engine.V3TestDial, addr)
+	p := f.l.openRoute(t, f.dial, engine.V3Dial, addr)
 	return &registrationSideV3{pinnedV3: p, route: p.routeFor(t, f.dial, f.listen)}
 }
 

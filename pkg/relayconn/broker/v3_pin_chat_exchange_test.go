@@ -19,12 +19,12 @@ import (
 
 type chatLocalV3 struct {
 	v3Redacted
-	peers peer.V3TestBrokerPeers
-	store engine.V3TestOwner
+	peers peer.V3BrokerPeers
+	store engine.V3Owner
 	id    attest.PublicIdentity
 }
 
-func chatOwnerV3(t testing.TB, store engine.V3TestOwner) chatLocalV3 {
+func chatOwnerV3(t testing.TB, store engine.V3Owner) chatLocalV3 {
 	t.Helper()
 	a := require.New(t)
 	peers, err := peer.V3TestOpenBrokerPeers(t.Context(), store)
@@ -32,7 +32,7 @@ func chatOwnerV3(t testing.TB, store engine.V3TestOwner) chatLocalV3 {
 	return chatWithV3(t, store, peers)
 }
 
-func chatWithV3(t testing.TB, store engine.V3TestOwner, peers peer.V3TestBrokerPeers) chatLocalV3 {
+func chatWithV3(t testing.TB, store engine.V3Owner, peers peer.V3BrokerPeers) chatLocalV3 {
 	t.Helper()
 	a := require.New(t)
 	t.Cleanup(func() { a.NoError(peers.Close()) })
@@ -44,7 +44,7 @@ func chatMemoryV3(t testing.TB) chatLocalV3 {
 	return chatOwnerV3(t, newChatStoreV3(t))
 }
 
-func newChatStoreV3(t testing.TB) engine.V3TestOwner {
+func newChatStoreV3(t testing.TB) engine.V3Owner {
 	t.Helper()
 	a := require.New(t)
 	store, err := engine.V3TestMemory()
@@ -74,12 +74,12 @@ func (p chatLocalV3) state(t testing.TB) *peerstate.Ledger {
 
 type chatCheckV3 struct {
 	v3Redacted
-	want   peer.V3TestBrokerComparison
+	want   peer.V3BrokerComparison
 	calls  atomic.Int32
 	prompt func(context.Context) error
 }
 
-func (v *chatCheckV3) verify(ctx context.Context, c peer.V3TestBrokerComparison) error {
+func (v *chatCheckV3) verify(ctx context.Context, c peer.V3BrokerComparison) error {
 	if v.calls.Add(1) != 1 || c != v.want {
 		return peer.ErrVerification
 	}
@@ -101,13 +101,13 @@ type chatPairV3 struct {
 func newChatPairV3(t testing.TB, l invitingV3, listen, dial chatLocalV3) *chatPairV3 {
 	t.Helper()
 	c := &chatPairV3{l: l, paths: l.paths(t), listen: listen, dial: dial}
-	c.left = &chatCheckV3{want: peer.V3TestBrokerComparison{
+	c.left = &chatCheckV3{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
-		Local:   listen.id, Candidate: dial.id, Role: peer.V3TestBrokerListen, Pinned: listen.pin(t) == dial.id,
+		Local:   listen.id, Candidate: dial.id, Role: peer.V3BrokerListen, Pinned: listen.pin(t) == dial.id,
 	}}
-	c.right = &chatCheckV3{want: peer.V3TestBrokerComparison{
+	c.right = &chatCheckV3{want: peer.V3BrokerComparison{
 		Contact: [16]byte{1},
-		Local:   dial.id, Candidate: listen.id, Role: peer.V3TestBrokerDial, Pinned: dial.pin(t) == listen.id,
+		Local:   dial.id, Candidate: listen.id, Role: peer.V3BrokerDial, Pinned: dial.pin(t) == listen.id,
 	}}
 	return c
 }
@@ -131,7 +131,7 @@ func (c *chatPairV3) join(t testing.TB, ctx context.Context, addr netip.AddrPort
 	t.Helper()
 	a := require.New(t)
 	l := c.l
-	goal := pinTargetV3(t, l.service.local, engine.V3TestDial)
+	goal := pinTargetV3(t, l.service.local, engine.V3Dial)
 	d := pinEndpointV3(t, socketV3(t, l.n, addr), l.service.local, goal.Role)
 	k, err := d.redeemChat(ctx, c.dial.peers, goal, l.service.signer.Identity(), expected, link, c.right.verify)
 	a.NoError(err)
@@ -144,7 +144,7 @@ func (c *chatPairV3) join(t testing.TB, ctx context.Context, addr netip.AddrPort
 
 type chatResultV3 struct {
 	v3Redacted
-	chat peer.V3TestBrokerChat
+	chat peer.V3BrokerChat
 	err  error
 }
 
@@ -172,7 +172,7 @@ func (c *chatPairV3) exchange(t testing.TB, ctx context.Context) (chatResultV3, 
 	}
 }
 
-func chatTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3TestBrokerChat) {
+func chatTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	a.True(left.SameSession(right))
@@ -184,7 +184,7 @@ func chatTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3TestBro
 			err  error
 		}
 		done := make(chan received, 1)
-		go func(receiver peer.V3TestBrokerChat) {
+		go func(receiver peer.V3BrokerChat) {
 			data, err := receiver.Receive()
 			done <- received{data, err}
 		}(right)
@@ -242,7 +242,7 @@ func TestV3PinnedChatExchange(t *testing.T) {
 	a.ErrorIs(err, errV3Association)
 	issuer.cancel()
 	redeemer.cancel()
-	l.replaceGrant(t, listen.store.Brokers, engine.V3TestListen)
+	l.replaceGrant(t, listen.store.Brokers, engine.V3Listen)
 	<-l.done
 	redeemer.p.close()
 	a.NoError(c.paths.close(ctx))

@@ -20,7 +20,7 @@ func TestV3PinnedRegistrationBusy(t *testing.T) {
 		l.start(t, ctx)
 		a.NoError(l.await(ctx, l.h, true))
 		first := l.snapshot(t)
-		p := f.l.openRoute(t, f.listen, engine.V3TestListen, "192.0.2.45:7222")
+		p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.45:7222")
 		other := &registrationSideV3{pinnedV3: p, route: p.routeFor(t, f.listen, f.dial)}
 		other.start(t, ctx)
 		a.ErrorIs(<-other.h.settled, errV3Denied)

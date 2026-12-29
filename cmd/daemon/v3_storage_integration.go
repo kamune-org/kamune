@@ -18,7 +18,7 @@ type v3Workers struct {
 
 func (w *v3Workers) wait() { w.pumps.Wait() }
 
-func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
+func (d *Daemon) v3Client(relay relayconn.V3Client) (*v3Daemon, error) {
 	c, err := client.NewV3(d.ctx, client.Daemon, relay, v3Keys())
 	if err != nil {
 		return nil, err

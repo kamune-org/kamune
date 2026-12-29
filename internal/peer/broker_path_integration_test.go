@@ -32,15 +32,15 @@ func confirmedBrokerEndpoints(t *testing.T) (brokerPeerFixture, brokerPeerFixtur
 	return x.left, x.right
 }
 
-func (b routeBinding) pathFor(t testing.TB, r V3TestBrokerRoute) V3TestBrokerPathOrder {
+func (b routeBinding) pathFor(t testing.TB, r V3BrokerRoute) V3BrokerPathOrder {
 	t.Helper()
 	u := b.use(t, r)
 	clear(u.RID[:])
 	return u.Path
 }
 
-func (b routeBinding) reusable(side V3TestBrokerRole) V3TestBrokerMatch {
-	return V3TestBrokerMatch{
+func (b routeBinding) reusable(side V3BrokerRole) V3BrokerMatch {
+	return V3BrokerMatch{
 		Role: side, Channel: b.ch.Channel, Create: 7, Reference: [16]byte{9, byte(side)}, Match: [16]byte{10},
 	}
 }
@@ -55,7 +55,7 @@ func (b routeBinding) at() udppath.BrokerDecision {
 	}
 }
 
-func (b routeBinding) reserve(t testing.TB, r V3TestBrokerRoute, l V3TestBrokerListener, m V3TestBrokerMatch) V3TestBrokerPairSlot {
+func (b routeBinding) reserve(t testing.TB, r V3BrokerRoute, l V3BrokerListener, m V3BrokerMatch) V3BrokerPairSlot {
 	t.Helper()
 	a := require.New(t)
 	path := b.pathFor(t, r)
@@ -67,7 +67,7 @@ func (b routeBinding) reserve(t testing.TB, r V3TestBrokerRoute, l V3TestBrokerL
 	return slot
 }
 
-func (b routeBinding) deliver(t testing.TB, slot V3TestBrokerPairSlot, m V3TestBrokerMatch, addr netip.AddrPort) V3TestBrokerPairPath {
+func (b routeBinding) deliver(t testing.TB, slot V3BrokerPairSlot, m V3BrokerMatch, addr netip.AddrPort) V3BrokerPairPath {
 	t.Helper()
 	a := require.New(t)
 	now := time.Now()
@@ -84,9 +84,9 @@ func TestBrokerPairedAssociation(t *testing.T) {
 	a := require.New(t)
 	l := testBrokerDispatch(t)
 	self, other := confirmedBrokerEndpoints(t)
-	b := routeGrant(t, self, engine.V3TestListen, 1)
+	b := routeGrant(t, self, engine.V3Listen, 1)
 	r := b.selectFor(t, self, other.id)
-	m := b.reusable(V3TestBrokerListen)
+	m := b.reusable(V3BrokerListen)
 	peer := netip.MustParseAddrPort("192.0.2.11:9200")
 	slot := b.reserve(t, r, l, m)
 	_, err := l.Accept()
@@ -99,18 +99,18 @@ func TestBrokerPairedAssociation(t *testing.T) {
 	a.ErrorIs(err, ErrAssociation)
 	now := time.Now()
 	end := now.Add(time.Minute)
-	for _, edit := range []func(*V3TestBrokerMatch){
-		func(m *V3TestBrokerMatch) { m.owner = new(byte) },
-		func(m *V3TestBrokerMatch) { m.Attempt = brokerWitness(t) },
-		func(m *V3TestBrokerMatch) { m.Expected = other.id },
-		func(m *V3TestBrokerMatch) { m.Role = V3TestBrokerDial },
-		func(m *V3TestBrokerMatch) { m.Reference = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Match = [16]byte{} },
-		func(m *V3TestBrokerMatch) { m.Channel[0]++ },
-		func(m *V3TestBrokerMatch) { m.Create++ },
-		func(m *V3TestBrokerMatch) { m.Instance[0]++ },
-		func(m *V3TestBrokerMatch) { m.HasInviter = true },
-		func(m *V3TestBrokerMatch) { m.Inviter[0]++ },
+	for _, edit := range []func(*V3BrokerMatch){
+		func(m *V3BrokerMatch) { m.owner = new(byte) },
+		func(m *V3BrokerMatch) { m.Attempt = brokerWitness(t) },
+		func(m *V3BrokerMatch) { m.Expected = other.id },
+		func(m *V3BrokerMatch) { m.Role = V3BrokerDial },
+		func(m *V3BrokerMatch) { m.Reference = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Match = [16]byte{} },
+		func(m *V3BrokerMatch) { m.Channel[0]++ },
+		func(m *V3BrokerMatch) { m.Create++ },
+		func(m *V3BrokerMatch) { m.Instance[0]++ },
+		func(m *V3BrokerMatch) { m.HasInviter = true },
+		func(m *V3BrokerMatch) { m.Inviter[0]++ },
 	} {
 		bad := m
 		edit(&bad)
@@ -164,9 +164,9 @@ func TestBrokerPairedAssociation(t *testing.T) {
 func TestBrokerPairedListenerKey(t *testing.T) {
 	a := require.New(t)
 	x, y := confirmedBrokerEndpoints(t)
-	b := routeGrant(t, x, engine.V3TestListen, 1)
-	c := routeGrant(t, x, engine.V3TestListen, 2)
-	d := routeGrant(t, y, engine.V3TestDial, 3)
+	b := routeGrant(t, x, engine.V3Listen, 1)
+	c := routeGrant(t, x, engine.V3Listen, 2)
+	d := routeGrant(t, y, engine.V3Dial, 3)
 	path := b.pathFor(t, b.selectFor(t, x, y.id))
 	key, err := path.ListenerKey()
 	a.NoError(err)
@@ -181,11 +181,11 @@ func TestBrokerPairedListenerKey(t *testing.T) {
 	a.NoError(err)
 	a.Equal(`"[redacted]"`, string(raw))
 	l := testBrokerDispatch(t)
-	slot, err := path.Reserve(l, V3TestBrokerListen, b.id, b.ch.Channel, 1, b.at())
+	slot, err := path.Reserve(l, V3BrokerListen, b.id, b.ch.Channel, 1, b.at())
 	a.NoError(err)
 	defer slot.Retire()
 	a.True(key.brokerRouteKey == slot.ticket.origin.pair.listenerRoute())
-	for _, bad := range []V3TestBrokerPathOrder{{}, path, d.pathFor(t, d.selectFor(t, y, x.id))} {
+	for _, bad := range []V3BrokerPathOrder{{}, path, d.pathFor(t, d.selectFor(t, y, x.id))} {
 		rejected, err := bad.ListenerKey()
 		a.ErrorIs(err, ErrAssociation)
 		a.Zero(rejected)
@@ -196,10 +196,10 @@ func TestBrokerPairedRouteKey(t *testing.T) {
 	a := require.New(t)
 	l := testBrokerDispatch(t)
 	x, y := confirmedBrokerEndpoints(t)
-	b := routeGrant(t, x, engine.V3TestListen, 1)
-	c := routeGrant(t, x, engine.V3TestListen, 2)
+	b := routeGrant(t, x, engine.V3Listen, 1)
+	c := routeGrant(t, x, engine.V3Listen, 2)
 	r, q := b.selectFor(t, x, y.id), c.selectFor(t, x, y.id)
-	m, next := b.reusable(V3TestBrokerListen), c.reusable(V3TestBrokerListen)
+	m, next := b.reusable(V3BrokerListen), c.reusable(V3BrokerListen)
 	addr := netip.MustParseAddrPort("198.51.100.6:7101")
 	first := b.reserve(t, r, l, m)
 	key := first.ticket.origin.pair.listenerRoute()
@@ -252,20 +252,20 @@ func TestBrokerPairedKCP(t *testing.T) {
 	reported := netip.AddrPortFrom(client.Addr(), 9202)
 	pc, err := n.Listen(server.String())
 	a.NoError(err)
-	l, err := V3TestListenBroker(pc)
+	l, err := V3ListenBroker(pc)
 	a.NoError(err)
 	defer l.Close()
 	dc, err := n.Listen(client.String())
 	a.NoError(err)
 	defer dc.Close()
-	b := routeGrant(t, left, engine.V3TestListen, 1)
-	c := routeGrant(t, right, engine.V3TestDial, 2)
+	b := routeGrant(t, left, engine.V3Listen, 1)
+	c := routeGrant(t, right, engine.V3Dial, 2)
 	r := b.selectFor(t, left, right.id)
 	q := c.selectFor(t, right, left.id)
-	m := b.reusable(V3TestBrokerListen)
-	d := c.reusable(V3TestBrokerDial)
+	m := b.reusable(V3BrokerListen)
+	d := c.reusable(V3BrokerDial)
 	first := b.reserve(t, r, l, m)
-	second := c.reserve(t, q, V3TestBrokerListener{}, d)
+	second := c.reserve(t, q, V3BrokerListener{}, d)
 	listen := b.deliver(t, first, m, reported)
 	dial := c.deliver(t, second, d, server)
 	ctx := brokerPeerCtx(t)
@@ -274,8 +274,8 @@ func TestBrokerPairedKCP(t *testing.T) {
 	a.NoError(err)
 	_, err = dial.Dialer()
 	a.ErrorIs(err, ErrAssociation)
-	var outgoing V3TestBrokerStream
-	incoming, err := listen.Accept(ctx, l, end, func(install V3TestBrokerInstall) error {
+	var outgoing V3BrokerStream
+	incoming, err := listen.Accept(ctx, l, end, func(install V3BrokerInstall) error {
 		slot, err := install(end, ctx.Done())
 		if err != nil {
 			return err

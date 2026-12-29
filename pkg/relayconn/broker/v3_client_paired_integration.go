@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -12,14 +12,14 @@ import (
 
 // One protected reusable registration for one explicit paired New.
 // Keep only the authenticated origin and local policy for a later loss.
-func (c V3TestClient) Paired(
-	ctx context.Context, app *peer.V3TestApplication,
-	r engine.V3TestRendezvous, deny bool,
-) (peer.V3TestBrokerChat, V3TestRoute, error) {
-	var zero peer.V3TestBrokerChat
+func (c V3Client) Paired(
+	ctx context.Context, app *peer.V3Application,
+	r engine.V3Rendezvous, deny bool,
+) (peer.V3BrokerChat, V3Route, error) {
+	var zero peer.V3BrokerChat
 	listen, err := app.PairedListener(r)
 	if err != nil || c.AllowPrivatePeers != r.Endpoint.AllowPrivatePeers {
-		return zero, V3TestRoute{}, errV3Association
+		return zero, V3Route{}, errV3Association
 	}
 	connect := c.newDial
 	if listen {
@@ -27,20 +27,20 @@ func (c V3TestClient) Paired(
 	}
 	chat, origin, err := app.PairedBroker(ctx, r, deny, connect)
 	if err != nil {
-		return zero, V3TestRoute{}, err
+		return zero, V3Route{}, err
 	}
-	return chat, V3TestRoute{client: c, origin: origin}, nil
+	return chat, V3Route{client: c, origin: origin}, nil
 }
 
-func (c V3TestClient) newDial(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+func (c V3Client) newDial(
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {
 		return errors.Join(ErrV3Setup, err)
 	}
-	d, err := f.driver(ctx, engine.V3TestDial)
+	d, err := f.driver(ctx, engine.V3Dial)
 	if err != nil {
 		return errors.Join(ErrV3Setup, err)
 	}
@@ -72,9 +72,9 @@ func (c V3TestClient) newDial(
 	return errors.Join(err, call.release(ctx))
 }
 
-func (c V3TestClient) newListener(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+func (c V3Client) newListener(
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	return c.listenOnce(ctx, setup, bind, consume, false)
 }

@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -15,16 +15,16 @@ import (
 // separately. Never acquire a channel, path or peer lock under mu.
 type pinListenerBookV3 struct {
 	v3Redacted
-	standing map[peer.V3TestBrokerListenerKey]*pinStandingSeatV3
-	singles  map[*pinRoutePathV3]peer.V3TestBrokerListenerKey
+	standing map[peer.V3BrokerListenerKey]*pinStandingSeatV3
+	singles  map[*pinRoutePathV3]peer.V3BrokerListenerKey
 	credits  chan struct{}
 	mu       sync.Mutex
 }
 
 func newListenerBookV3() pinListenerBookV3 {
 	return pinListenerBookV3{
-		standing: make(map[peer.V3TestBrokerListenerKey]*pinStandingSeatV3),
-		singles:  make(map[*pinRoutePathV3]peer.V3TestBrokerListenerKey),
+		standing: make(map[peer.V3BrokerListenerKey]*pinStandingSeatV3),
+		singles:  make(map[*pinRoutePathV3]peer.V3BrokerListenerKey),
 		credits:  make(chan struct{}, v3HandleLimit),
 	}
 }
@@ -37,8 +37,8 @@ type pinStandingSeatV3 struct {
 	control *pinStandingControlV3
 	stopped chan struct{}
 	lost    chan struct{}
-	watch   peer.V3TestBrokerRouteWatch
-	key     peer.V3TestBrokerListenerKey
+	watch   peer.V3BrokerRouteWatch
+	key     peer.V3BrokerListenerKey
 }
 
 func (s *pinStandingSeatV3) check() error {
@@ -56,7 +56,7 @@ func (s *pinStandingSeatV3) check() error {
 // Wait only between successive orders. The first preparation and
 // individual registrations retain the original nonblocking API.
 func (s *pinStandingSeatV3) reserve(p *pinnedV3) (*pinRoutePrepV3, error) {
-	if s == nil || s.key == (peer.V3TestBrokerListenerKey{}) {
+	if s == nil || s.key == (peer.V3BrokerListenerKey{}) {
 		return p.reserveRoute()
 	}
 	c := p.owner.c
@@ -105,7 +105,7 @@ func (b *pinListenerBookV3) claim(path *pinRoutePathV3) error {
 	if s.book != b || s.watch != path.watch {
 		return errV3Association
 	}
-	if s.key != (peer.V3TestBrokerListenerKey{}) {
+	if s.key != (peer.V3BrokerListenerKey{}) {
 		if s.key != key || current != s {
 			return errV3Association
 		}

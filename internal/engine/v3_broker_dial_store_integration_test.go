@@ -16,7 +16,7 @@ import (
 
 func storedDialV3(t testing.TB, p brokerPairV3, ctx context.Context) trialFixtureV3 {
 	t.Helper()
-	p.target.Role, p.target.Automatic = V3TestDial, true
+	p.target.Role, p.target.Automatic = V3Dial, true
 	c, err := p.Ledger.SelectBrokerDial(ctx, p.Brokers, p.pin, p.target)
 	require.New(t).NoError(err)
 	return trialFixtureV3{p, c, ctx}
@@ -25,7 +25,7 @@ func storedDialV3(t testing.TB, p brokerPairV3, ctx context.Context) trialFixtur
 func TestV3BrokerDialReopen(t *testing.T) {
 	a := require.New(t)
 	store, path, pass := testV3Writer(t)
-	o, err := v3TestOwner(store, nil)
+	o, err := newV3Owner(store, nil)
 	a.NoError(err)
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -75,7 +75,7 @@ func TestV3BrokerDialStoreWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		store, _, _ := testV3Writer(t)
-		o, err := v3TestOwner(store, nil)
+		o, err := newV3Owner(store, nil)
 		a.NoError(err)
 		ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 		defer cancel()
@@ -106,7 +106,7 @@ func TestV3BrokerDialLostDuringRead(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			a := require.New(t)
 			store, _, _ := testV3Writer(t)
-			o, err := v3TestOwner(store, nil)
+			o, err := newV3Owner(store, nil)
 			a.NoError(err)
 			ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 			defer cancel()
@@ -116,8 +116,8 @@ func TestV3BrokerDialLostDuringRead(t *testing.T) {
 			reads := &slowTrialReadV3{v3Database: store.db}
 			store.db = reads
 			ch := p.live.channel
-			path := ch.V3TestBrokerAttempt
-			path.Role, path.Socket, path.Attempt[0] = V3TestDial, 6, 6
+			path := ch.V3BrokerAttempt
+			path.Role, path.Socket, path.Attempt[0] = V3Dial, 6, 6
 			x, err := setup.Claim(path, make(chan struct{}))
 			a.NoError(err)
 			if phase == "proof" {
@@ -138,7 +138,7 @@ func TestV3BrokerDialLostDuringRead(t *testing.T) {
 				a.NoError(err)
 				a.NoError(c.Check(ctx, path))
 				reads.before = store.stopPairUse
-				ch.V3TestBrokerAttempt, ch.First, ch.Channel[0] = path, c.First(), 6
+				ch.V3BrokerAttempt, ch.First, ch.Channel[0] = path, c.First(), 6
 				g, err := c.Ready(ch)
 				a.ErrorIs(err, peerstate.ErrStale)
 				a.Zero(g)

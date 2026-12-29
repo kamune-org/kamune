@@ -18,20 +18,20 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
 
-func testBrokerDispatch(t testing.TB) V3TestBrokerListener {
+func testBrokerDispatch(t testing.TB) V3BrokerListener {
 	t.Helper()
 	a := require.New(t)
 	pc, err := udptest.New().Listen("192.0.2.33:9432")
 	a.NoError(err)
-	l, err := V3TestListenBroker(pc)
+	l, err := V3ListenBroker(pc)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(l.Close()) })
 	return l
 }
 
-func testListeningMatch(t testing.TB) V3TestBrokerMatch {
+func testListeningMatch(t testing.TB) V3BrokerMatch {
 	t.Helper()
-	m := brokerMatchExample(V3TestBrokerListen)
+	m := brokerMatchExample(V3BrokerListen)
 	m.owner, m.Attempt = new(byte), brokerWitness(t)
 	return m
 }
@@ -42,7 +42,7 @@ func TestBrokerPeerDispatch(t *testing.T) {
 	d := l.dispatch
 	peer := netip.MustParseAddrPort("192.0.2.12:9472")
 	from := netip.AddrPortFrom(peer.Addr(), 9473)
-	pipe := func(m V3TestBrokerMatch, addr netip.AddrPort) (brokerStream, net.Conn) {
+	pipe := func(m V3BrokerMatch, addr netip.AddrPort) (brokerStream, net.Conn) {
 		c, s := net.Pipe()
 		t.Cleanup(func() { _ = c.Close(); _ = s.Close() })
 		stream, err := testBrokerStream(m, addr, s, time.Now())
@@ -164,12 +164,12 @@ func TestBrokerPeerCancelWait(t *testing.T) {
 		other := freshKey(t).Identity()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		startWait := func(source string) (V3TestPeerOrder, <-chan error) {
+		startWait := func(source string) (V3PeerOrder, <-chan error) {
 			peer := netip.MustParseAddrPort(source)
 			q, m := p.ticket(t, ctx, listener, other, refuseBrokerPeer)
 			done := make(chan error, 1)
 			go func() {
-				_, err := q.Accept(l, m, peer, end, func(ctx context.Context, frozen V3TestBrokerMatch) (udppath.BrokerSlot, error) {
+				_, err := q.Accept(l, m, peer, end, func(ctx context.Context, frozen V3BrokerMatch) (udppath.BrokerSlot, error) {
 					life := udppath.BrokerLifetime{Canceled: ctx.Done(), Channel: make(chan struct{}), Grant: make(chan struct{})}
 					return l.Install(frozen, peer, start, end, life)
 				})

@@ -30,8 +30,8 @@ import (
 // without telling either peer why its connection disappeared.
 type liveRelay struct {
 	id      attest.PublicIdentity
-	client  relayconn.V3TestClient
-	target  engine.V3TestRelayTarget
+	client  relayconn.V3Client
+	target  engine.V3RelayTarget
 	sockets chan net.Conn
 	initial [2]net.Conn
 }
@@ -44,7 +44,7 @@ func startLiveRelay(t testing.TB) *liveRelay {
 	t.Cleanup(d.Close)
 	h, err := relayhub.New(relayhub.Limits{Sessions: 32, Queue: 16, TTLSecs: 60, SessionSecs: 300})
 	a.NoError(err)
-	access := relayleg.V3TestPublic()
+	access := relayleg.PublicAccess()
 	t.Cleanup(access.Close)
 	service, err := relayconn.V3TestNewService(h, access, d.Relay(), 16, admit.Rate{PerSecond: 64, Burst: 64})
 	a.NoError(err)
@@ -53,8 +53,8 @@ func startLiveRelay(t testing.TB) *liveRelay {
 	a.NoError(err)
 	addr, err := serviceaddr.Parse("tcp://"+ln.Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
-	r := &liveRelay{id: d.Identity(), client: relayconn.V3TestClient{Access: access},
-		target: engine.V3TestRelayTarget{Installation: servicepin.Installation{1}, Address: addr, Mode: relaywire.Create}, sockets: make(chan net.Conn, 128)}
+	r := &liveRelay{id: d.Identity(), client: relayconn.V3Client{Access: access},
+		target: engine.V3RelayTarget{Installation: servicepin.Installation{1}, Address: addr, Mode: relaywire.Create}, sockets: make(chan net.Conn, 128)}
 	var group sync.WaitGroup
 	group.Go(func() {
 		for {
@@ -77,11 +77,11 @@ func startLiveRelay(t testing.TB) *liveRelay {
 
 type livePeer struct {
 	*relayPeers
-	store    engine.V3TestOwner
+	store    engine.V3Owner
 	verified atomic.Int32
 }
 
-func (r *liveRelay) open(t testing.TB, store engine.V3TestOwner) *livePeer {
+func (r *liveRelay) open(t testing.TB, store engine.V3Owner) *livePeer {
 	t.Helper()
 	a := require.New(t)
 	b, err := openRelayPeers(t.Context(), store, r.client)
@@ -101,8 +101,8 @@ func (r *liveRelay) user(t testing.TB) *livePeer {
 
 func (p *livePeer) id() attest.PublicIdentity { return p.store.Key.Identity() }
 
-func (p *livePeer) verify(other *livePeer) V3TestBrokerVerifier {
-	return func(ctx context.Context, c V3TestBrokerComparison) error {
+func (p *livePeer) verify(other *livePeer) V3BrokerVerifier {
+	return func(ctx context.Context, c V3BrokerComparison) error {
 		if c.Local != p.id() || c.Candidate != other.id() {
 			return ErrVerification
 		}
@@ -111,7 +111,7 @@ func (p *livePeer) verify(other *livePeer) V3TestBrokerVerifier {
 	}
 }
 
-func (r *liveRelay) join() engine.V3TestRelayTarget {
+func (r *liveRelay) join() engine.V3RelayTarget {
 	t := r.target
 	t.Mode = relaywire.Join
 	return t
@@ -128,7 +128,7 @@ func receiveRelay(t testing.TB, ch <-chan relayResult) relayResult {
 	return relayResult{}
 }
 
-func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (V3TestBrokerChat, V3TestBrokerChat) {
+func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (V3BrokerChat, V3BrokerChat) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -154,7 +154,7 @@ func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (V3TestBrokerChat, V3Test
 	return left.chat, right
 }
 
-func relaySession(t *testing.T, p *livePeer, c V3TestBrokerChat) peerstate.Entry {
+func relaySession(t *testing.T, p *livePeer, c V3BrokerChat) peerstate.Entry {
 	t.Helper()
 	a := require.New(t)
 	s := localState(t, p.peers.owner).Sessions[peerstate.ID(c.id)]
@@ -187,13 +187,13 @@ func TestRelayPeerReject(t *testing.T) {
 	a.ErrorIs(err, engine.ErrV3ServiceTrust)
 	a.Empty(d.peers.pending)
 	a.Zero(d.verified.Load())
-	deny := func(context.Context, V3TestBrokerComparison) error { return ErrVerification }
+	deny := func(context.Context, V3BrokerComparison) error { return ErrVerification }
 	_, err = d.redeem(ctx, r.join(), r.id, l.id(), link, deny)
 	a.ErrorIs(err, ErrVerification)
 	a.Error(receiveRelay(t, in).err)
 	a.Zero(l.verified.Load())
 	_, err = d.redeem(ctx, r.join(), r.id, l.id(), link, d.verify(l))
-	var refused *relayconn.V3TestRefusalError
+	var refused *relayconn.V3RefusalError
 	a.ErrorAs(err, &refused)
 	a.Equal(relaywire.NotFound, refused.Reason)
 	a.Empty(localState(t, d.peers.owner).Sessions)
@@ -257,7 +257,7 @@ func TestRelayPeerRenewWhileVerifying(t *testing.T) {
 	defer cancel()
 	var first atomic.Bool
 	blocked := make(chan struct{})
-	check := func(ctx context.Context, c V3TestBrokerComparison) error {
+	check := func(ctx context.Context, c V3BrokerComparison) error {
 		if first.CompareAndSwap(false, true) {
 			close(blocked)
 			<-ctx.Done()

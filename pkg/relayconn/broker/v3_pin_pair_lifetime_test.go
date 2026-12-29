@@ -63,7 +63,7 @@ func TestV3PinnedPairRefusal(t *testing.T) {
 			a.True(yes.transfer(t, yes.decide(t, true), no).SameAttempt(no.step))
 			refusal := no.decide(t, false)
 			a.False(refusal.HasAttempt())
-			a.Equal(peer.V3TestPairDeclined, no.transfer(t, refusal, yes).Result())
+			a.Equal(peer.V3PairDeclined, no.transfer(t, refusal, yes).Result())
 			for _, s := range []*pairingSideV3{yes, no} {
 				a.Error(s.CommitPair(s.step))
 				_, err := s.AskToPair()

@@ -36,7 +36,7 @@ func pairedFixtureV3(t testing.TB, lowListens, pairOnly bool) (pairFixtureV3, *p
 	return f, c
 }
 
-func (l invitingV3) openRoute(t testing.TB, local chatLocalV3, role engine.V3TestBrokerRole, addr string) *pinnedV3 {
+func (l invitingV3) openRoute(t testing.TB, local chatLocalV3, role engine.V3BrokerRole, addr string) *pinnedV3 {
 	t.Helper()
 	target := pinTargetV3(t, l.service.local, role)
 	target.Automatic = true
@@ -46,7 +46,7 @@ func (l invitingV3) openRoute(t testing.TB, local chatLocalV3, role engine.V3Tes
 	return p
 }
 
-func (p *pinnedV3) routeFor(t testing.TB, local, remote chatLocalV3) peer.V3TestBrokerRoute {
+func (p *pinnedV3) routeFor(t testing.TB, local, remote chatLocalV3) peer.V3BrokerRoute {
 	t.Helper()
 	target := pinTargetV3(t, p.owner.route.remote, p.driver.role)
 	q, err := p.selectRoute(t.Context(), local.peers, remote.id, target)
@@ -55,7 +55,7 @@ func (p *pinnedV3) routeFor(t testing.TB, local, remote chatLocalV3) peer.V3Test
 	return q
 }
 
-func routeOrderV3(t testing.TB, choice peer.V3TestBrokerRoute) peer.V3TestBrokerRouteOrder {
+func routeOrderV3(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRouteOrder {
 	t.Helper()
 	q, err := choice.Order(timedPairCtxV3(t))
 	require.New(t).NoError(err)
@@ -63,7 +63,7 @@ func routeOrderV3(t testing.TB, choice peer.V3TestBrokerRoute) peer.V3TestBroker
 	return q
 }
 
-func (p *pinnedV3) deriveRoute(t testing.TB, choice peer.V3TestBrokerRoute) peer.V3TestBrokerRID {
+func (p *pinnedV3) deriveRoute(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRID {
 	t.Helper()
 	a := require.New(t)
 	prep, err := p.prepareRoute(routeOrderV3(t, choice))
@@ -109,7 +109,7 @@ func TestV3PinnedRouteDirections(t *testing.T) {
 			a := require.New(t)
 			f, c := pairedFixtureV3(t, tc.lowListens, tc.pairOnly)
 			l, d := f.listen, f.dial
-			goal := pinTargetV3(t, f.l.service.local, engine.V3TestDial)
+			goal := pinTargetV3(t, f.l.service.local, engine.V3Dial)
 			want := errV3Limit
 			if tc.pairOnly {
 				// A closed peer stream releases its dedicated socket. Join
@@ -119,10 +119,10 @@ func TestV3PinnedRouteDirections(t *testing.T) {
 			}
 			_, err := c.redeemer.p.selectRoute(t.Context(), d.peers, l.id, goal)
 			a.ErrorIs(err, want)
-			listen := f.l.openRoute(t, l, engine.V3TestListen, "192.0.2.80:7410")
-			dial := f.l.openRoute(t, d, engine.V3TestDial, "192.0.2.81:7411")
-			back := f.l.openRoute(t, d, engine.V3TestListen, "192.0.2.82:7412")
-			returning := f.l.openRoute(t, l, engine.V3TestDial, "192.0.2.83:7413")
+			listen := f.l.openRoute(t, l, engine.V3Listen, "192.0.2.80:7410")
+			dial := f.l.openRoute(t, d, engine.V3Dial, "192.0.2.81:7411")
+			back := f.l.openRoute(t, d, engine.V3Listen, "192.0.2.82:7412")
+			returning := f.l.openRoute(t, l, engine.V3Dial, "192.0.2.83:7413")
 			first := listen.deriveRoute(t, listen.routeFor(t, l, d))
 			defer clear(first.RID[:])
 			second := dial.deriveRoute(t, dial.routeFor(t, d, l))
@@ -159,16 +159,16 @@ func TestV3PinnedRouteChoice(t *testing.T) {
 	a := require.New(t)
 	f, c := pairedFixtureV3(t, true, false)
 	l, d := f.listen, f.dial
-	p := f.l.openRoute(t, l, engine.V3TestListen, "192.0.2.80:7410")
-	goal := pinTargetV3(t, f.l.service.local, engine.V3TestListen)
+	p := f.l.openRoute(t, l, engine.V3Listen, "192.0.2.80:7410")
+	goal := pinTargetV3(t, f.l.service.local, engine.V3Listen)
 	_, err := p.selectRoute(t.Context(), d.peers, l.id, goal)
 	a.ErrorIs(err, engine.ErrV3Grant)
 	_, err = p.selectRoute(t.Context(), l.peers, l.id, goal)
 	a.ErrorIs(err, peer.ErrPeerKeyMismatch)
-	goal.Role = engine.V3TestDial
+	goal.Role = engine.V3Dial
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
 	a.ErrorIs(err, errV3Trust)
-	goal.Role = engine.V3TestListen
+	goal.Role = engine.V3Listen
 	goal.Installation[0]++
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
 	a.ErrorIs(err, engine.ErrV3Grant)
@@ -212,7 +212,7 @@ func TestV3PinnedRouteChoice(t *testing.T) {
 	prep.finish()
 	_, err = prep.take()
 	a.ErrorIs(err, errV3Flight)
-	f.l.replaceGrant(t, l.store.Brokers, engine.V3TestListen)
+	f.l.replaceGrant(t, l.store.Brokers, engine.V3Listen)
 	_, err = next.take()
 	a.Error(err)
 	next.finish()
@@ -255,7 +255,7 @@ func TestV3PinnedRouteCapacity(t *testing.T) {
 func TestV3PinnedRouteRecheck(t *testing.T) {
 	a := require.New(t)
 	f, _ := pairedFixtureV3(t, true, true)
-	p := f.l.openRoute(t, f.listen, engine.V3TestListen, "192.0.2.80:7410")
+	p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.80:7410")
 	choice := p.routeFor(t, f.listen, f.dial)
 	o := p.owner
 	c := o.c
@@ -318,7 +318,7 @@ func TestV3PinnedRouteRecheck(t *testing.T) {
 func TestV3PinnedRouteCopies(t *testing.T) {
 	a := require.New(t)
 	f, _ := pairedFixtureV3(t, true, true)
-	p := f.l.openRoute(t, f.dial, engine.V3TestDial, "192.0.2.81:7411")
+	p := f.l.openRoute(t, f.dial, engine.V3Dial, "192.0.2.81:7411")
 	choice := p.routeFor(t, f.dial, f.listen)
 	r, err := p.prepareRoute(routeOrderV3(t, choice))
 	a.NoError(err)
@@ -328,7 +328,7 @@ func TestV3PinnedRouteCopies(t *testing.T) {
 	_, err = stale.take()
 	a.ErrorIs(err, errV3Flight)
 	var wg sync.WaitGroup
-	var used [16]peer.V3TestBrokerRID
+	var used [16]peer.V3BrokerRID
 	for i := range used {
 		wg.Go(func() { used[i], _ = r.take() })
 	}
@@ -347,7 +347,7 @@ func TestV3PinnedRouteCopies(t *testing.T) {
 
 func BenchmarkV3PinnedRoute(b *testing.B) {
 	f, _ := pairedFixtureV3(b, true, true)
-	p := f.l.openRoute(b, f.listen, engine.V3TestListen, "192.0.2.80:7410")
+	p := f.l.openRoute(b, f.listen, engine.V3Listen, "192.0.2.80:7410")
 	choice := p.routeFor(b, f.listen, f.dial)
 	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)
 	defer cancel()

@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -15,8 +15,8 @@ import (
 
 // Resolve only the originally selected grant. The peer owner retains
 // the prior session, its local loss witness and all discovery clocks.
-func (r V3TestBrokerRoute) selection(
-	b V3TestBrokerPeers, side role,
+func (r V3BrokerRoute) selection(
+	b V3BrokerPeers, side role,
 ) (retrySelection, error) {
 	var s retrySelection
 	c := r.choice
@@ -25,9 +25,9 @@ func (r V3TestBrokerRoute) selection(
 		return s, ErrAssociation
 	}
 	switch {
-	case side == listener && c.role == engine.V3TestListen:
+	case side == listener && c.role == engine.V3Listen:
 		s.listen = c.disabled
-	case side == dialer && c.role == engine.V3TestDial:
+	case side == dialer && c.role == engine.V3Dial:
 		s.dial = c.disabled
 	default:
 		return s, ErrRouting
@@ -65,7 +65,7 @@ func (r V3TestBrokerRoute) selection(
 	return s, err
 }
 
-func (c V3TestBrokerChat) search(
+func (c V3BrokerChat) search(
 	ctx context.Context, o *localOwner, s retrySelection, deny bool,
 ) (*ownedSearch, retryDecision, error) {
 	if c.directUDP {
@@ -85,20 +85,20 @@ func (c V3TestBrokerChat) search(
 
 // The opener transfers one independently captured stream and releases
 // its broker job before returning. No broker job may span verification.
-type V3TestBrokerOpen func(context.Context) (V3TestBrokerStream, error)
+type V3BrokerOpen func(context.Context) (V3BrokerStream, error)
 
-type V3TestBrokerRegisterDial func(
-	context.Context, V3TestBrokerRouteOrder,
-) (V3TestBrokerPairPath, V3TestBrokerOpen, error)
+type V3BrokerRegisterDial func(
+	context.Context, V3BrokerRouteOrder,
+) (V3BrokerPairPath, V3BrokerOpen, error)
 
 // A report only. No ticket or registration is reusable by the caller.
-type V3TestBrokerRetry struct {
+type V3BrokerRetry struct {
 	Delay                     time.Duration
 	Busy, Transient, Attached bool
 }
 
-func brokerRetry(d retryDecision) V3TestBrokerRetry {
-	return V3TestBrokerRetry{
+func brokerRetry(d retryDecision) V3BrokerRetry {
+	return V3BrokerRetry{
 		Delay: d.delay, Busy: d.action == retryBusy,
 		Transient: d.action == retrySameRoute, Attached: d.action == retryAttached,
 	}
@@ -107,12 +107,12 @@ func brokerRetry(d retryDecision) V3TestBrokerRetry {
 // One already authenticated dedicated channel and one attempt. Never
 // turn a retry report into a new clock, registration or use of this
 // socket. The service deadline ends at handoff, not at verification.
-func (r V3TestBrokerRoute) DialInterrupted(
-	ctx context.Context, b V3TestBrokerPeers, previous V3TestBrokerChat,
-	deny bool, verify V3TestBrokerVerifier, register V3TestBrokerRegisterDial,
-) (V3TestBrokerChat, V3TestBrokerRetry, error) {
-	var zero V3TestBrokerChat
-	var stop V3TestBrokerRetry
+func (r V3BrokerRoute) DialInterrupted(
+	ctx context.Context, b V3BrokerPeers, previous V3BrokerChat,
+	deny bool, verify V3BrokerVerifier, register V3BrokerRegisterDial,
+) (V3BrokerChat, V3BrokerRetry, error) {
+	var zero V3BrokerChat
+	var stop V3BrokerRetry
 	if register == nil {
 		return zero, stop, ErrAssociation
 	}
@@ -142,13 +142,13 @@ func (r V3TestBrokerRoute) DialInterrupted(
 type brokerReconnect struct {
 	routingSecret
 	x      *setup
-	local  V3TestBrokerPeers
-	verify V3TestBrokerVerifier
+	local  V3BrokerPeers
+	verify V3BrokerVerifier
 }
 
 func (d brokerReconnect) dial(
-	parent context.Context, r V3TestBrokerRoute, cutoff time.Time,
-	register V3TestBrokerRegisterDial,
+	parent context.Context, r V3BrokerRoute, cutoff time.Time,
+	register V3BrokerRegisterDial,
 ) (reconnectPath, error) {
 	ctx, cancel := context.WithDeadline(parent, cutoff)
 	defer cancel()
@@ -166,8 +166,8 @@ func (d brokerReconnect) dial(
 }
 
 func (d brokerReconnect) open(
-	ctx context.Context, v V3TestBrokerPairPath, binding *byte,
-	watch V3TestBrokerRouteWatch, open V3TestBrokerOpen,
+	ctx context.Context, v V3BrokerPairPath, binding *byte,
+	watch V3BrokerRouteWatch, open V3BrokerOpen,
 ) (reconnectPath, error) {
 	var zero reconnectPath
 	x, p := d.x, v.bound
@@ -218,8 +218,8 @@ func (d brokerReconnect) open(
 // same setup. Only one reader can receive the verified shared window.
 func (d brokerReconnect) run(
 	acquire func(context.Context) (reconnectPath, error),
-) (V3TestBrokerChat, retryDecision, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, retryDecision, error) {
+	var zero V3BrokerChat
 	x := d.x
 	err := x.enter()
 	var path reconnectPath
@@ -242,7 +242,7 @@ func (d brokerReconnect) run(
 	if err != nil {
 		return zero, next, err
 	}
-	return V3TestBrokerChat{
+	return V3BrokerChat{
 		r: r.records, id: r.id, reading: new(atomic.Bool),
 	}, next, nil
 }

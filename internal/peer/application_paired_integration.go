@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -13,8 +13,8 @@ import (
 
 // One stable direction, determined by both complete identities. A
 // saved endpoint never authorizes an alternative direction or peer.
-func (a *V3TestApplication) PairedListener(
-	r engine.V3TestRendezvous,
+func (a *V3Application) PairedListener(
+	r engine.V3Rendezvous,
 ) (bool, error) {
 	o := a.relay.peers.owner
 	if r.Pin.Scope != o.book.scope || r.Pin.Number == 0 {
@@ -24,15 +24,15 @@ func (a *V3TestApplication) PairedListener(
 	return side == pairLo, err
 }
 
-func (a *V3TestApplication) pinnedVerifier(
+func (a *V3Application) pinnedVerifier(
 	pin peerpin.Revision, listen bool,
-) V3TestBrokerVerifier {
+) V3BrokerVerifier {
 	local := a.relay.peers.owner.book.key.Identity()
-	side := V3TestBrokerDial
+	side := V3BrokerDial
 	if listen {
-		side = V3TestBrokerListen
+		side = V3BrokerListen
 	}
-	return func(ctx context.Context, c V3TestBrokerComparison) error {
+	return func(ctx context.Context, c V3BrokerComparison) error {
 		if !c.Pinned || c.Local != local || c.Candidate != pin.Identity ||
 			c.Contact != pin.Contact || c.Role != side {
 			return ErrVerification
@@ -41,15 +41,15 @@ func (a *V3TestApplication) pinnedVerifier(
 	}
 }
 
-func (a *V3TestApplication) PairedRelay(
-	ctx context.Context, r engine.V3TestRendezvous,
-	previous *V3TestBrokerChat, deny bool, registered func(),
-) (V3TestBrokerChat, error) {
+func (a *V3Application) PairedRelay(
+	ctx context.Context, r engine.V3Rendezvous,
+	previous *V3BrokerChat, deny bool, registered func(),
+) (V3BrokerChat, error) {
 	listen, err := a.PairedListener(r)
 	if err != nil {
-		return V3TestBrokerChat{}, err
+		return V3BrokerChat{}, err
 	}
-	t := engine.V3TestRelayTarget{Address: r.Endpoint.Address,
+	t := engine.V3RelayTarget{Address: r.Endpoint.Address,
 		Installation: r.Endpoint.Installation, Mode: relaywire.Join}
 	if listen {
 		t.Mode = relaywire.Create
@@ -60,22 +60,22 @@ func (a *V3TestApplication) PairedRelay(
 // Fresh paired New owns no prior session, pool or discovery budget.
 // Bind a fresh authenticated channel to this exact selection and give
 // its single registration an unforgeable, attempt-local path binding.
-func (a *V3TestApplication) PairedBroker(
-	parent context.Context, r engine.V3TestRendezvous,
-	deny bool, connect V3TestBrokerConnect,
-) (V3TestBrokerChat, engine.V3TestBrokerOrigin, error) {
-	var zero V3TestBrokerChat
-	var origin engine.V3TestBrokerOrigin
+func (a *V3Application) PairedBroker(
+	parent context.Context, r engine.V3Rendezvous,
+	deny bool, connect V3BrokerConnect,
+) (V3BrokerChat, engine.V3BrokerOrigin, error) {
+	var zero V3BrokerChat
+	var origin engine.V3BrokerOrigin
 	listen, err := a.PairedListener(r)
 	if err != nil || connect == nil {
 		return zero, origin, ErrRouting
 	}
-	target := engine.V3TestBrokerTarget{Address: r.Endpoint.Address,
+	target := engine.V3BrokerTarget{Address: r.Endpoint.Address,
 		Installation: r.Endpoint.Installation, Automatic: true,
-		Role: engine.V3TestDial}
+		Role: engine.V3Dial}
 	side := dialer
 	if listen {
-		target.Role, side = engine.V3TestListen, listener
+		target.Role, side = engine.V3Listen, listener
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -108,11 +108,11 @@ func (a *V3TestApplication) PairedBroker(
 	}
 	defer setup.Cancel()
 	s := brokerTrialScope{cancel: cancel}
-	bind := func(auth engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel,
+	bind := func(auth engine.V3BrokerAuthority, ch engine.V3BrokerChannel,
 		id [32]byte,
-	) (V3TestBrokerRouteOrder, error) {
+	) (V3BrokerRouteOrder, error) {
 		if !s.begin(true) {
-			return V3TestBrokerRouteOrder{}, ErrAssociation
+			return V3BrokerRouteOrder{}, ErrAssociation
 		}
 		defer s.mu.Unlock()
 		pair, err := b.ledger.BindBrokerTrial(ctx, r.Pin, c.pref, q, auth, ch, id)
@@ -126,9 +126,9 @@ func (a *V3TestApplication) PairedBroker(
 		}
 		return s.order, s.failure
 	}
-	var chat V3TestBrokerChat
+	var chat V3BrokerChat
 	verify := a.pinnedVerifier(r.Pin, listen)
-	consume := func(v V3TestBrokerPairPath, open V3TestBrokerOpen) error {
+	consume := func(v V3BrokerPairPath, open V3BrokerOpen) error {
 		if !s.begin(false) {
 			return ErrAssociation
 		}
@@ -145,7 +145,7 @@ func (a *V3TestApplication) PairedBroker(
 	}
 	if err != nil || s.failure != nil {
 		chat.Interrupt()
-		return zero, engine.V3TestBrokerOrigin{}, errors.Join(err, s.failure)
+		return zero, engine.V3BrokerOrigin{}, errors.Join(err, s.failure)
 	}
 	return chat, origin, nil
 }

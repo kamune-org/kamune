@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -12,20 +12,20 @@ import (
 
 // Keep UDP orders on the same contact view, prompt scope and owner
 // as all other transports.
-func (a *V3TestApplication) Broker() (
-	V3TestBrokerPeers, engine.V3TestBrokers, V3TestBrokerVerifier,
+func (a *V3Application) Broker() (
+	V3BrokerPeers, engine.V3Brokers, V3BrokerVerifier,
 ) {
-	return a.relay.V3TestBrokerPeers, a.relay.peers.brokers, a.verify
+	return a.relay.V3BrokerPeers, a.relay.peers.brokers, a.verify
 }
 
 // The interrupted attachment selects the peer. Its complete identity
 // determines the stable direction regardless of who sent the invite.
-func (a *V3TestApplication) ResumeBroker(
-	ctx context.Context, previous V3TestBrokerChat,
-	origin engine.V3TestBrokerOrigin, deny bool,
-	listen, dial V3TestBrokerConnect,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+func (a *V3Application) ResumeBroker(
+	ctx context.Context, previous V3BrokerChat,
+	origin engine.V3BrokerOrigin, deny bool,
+	listen, dial V3BrokerConnect,
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	if previous.directUDP {
 		return zero, ErrRouting
 	}
@@ -40,7 +40,7 @@ func (a *V3TestApplication) ResumeBroker(
 		return zero, ErrRouting
 	}
 	r, err := a.relay.brokerChoice(ctx, pin.Identity,
-		engine.V3TestBrokerTarget{}, &origin, pos == pairLo)
+		engine.V3BrokerTarget{}, &origin, pos == pairLo)
 	if err != nil {
 		return zero, err
 	}
@@ -60,10 +60,10 @@ func (a *V3TestApplication) ResumeBroker(
 // attempts. The phase deadline limits service acquisition. A timely
 // ClientHello can finish under the independent peer deadline.
 func (c *brokerDialChoice) resumeListener(
-	parent context.Context, previous V3TestBrokerChat, deny bool,
-	verify V3TestBrokerVerifier, connect V3TestBrokerConnect,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+	parent context.Context, previous V3BrokerChat, deny bool,
+	verify V3BrokerVerifier, connect V3BrokerConnect,
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if err := c.local.acquire(ctx, verify); err != nil {

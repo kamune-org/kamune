@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -12,7 +12,7 @@ import (
 
 // One short-lived transfer. The driver must take or discard even if
 // its local capacity, policy or channel changes during preparation.
-type V3TestBrokerRelease struct {
+type V3BrokerRelease struct {
 	routingSecret
 	pending *brokerRelease
 }
@@ -25,7 +25,7 @@ type brokerRelease struct {
 	used   atomic.Bool
 }
 
-func (p V3TestBrokerRelease) Discard() {
+func (p V3BrokerRelease) Discard() {
 	if x := p.pending; x != nil && x.used.CompareAndSwap(false, true) {
 		x.rid.discard()
 	}
@@ -33,37 +33,37 @@ func (p V3TestBrokerRelease) Discard() {
 
 // Only the private broker driver may handle RID. Clear after use.
 // Retain the opaque decision separately through operation completion.
-type V3TestBrokerRID struct {
+type V3BrokerRID struct {
 	routingSecret
-	Life V3TestBrokerRouteLife
-	Path V3TestBrokerPathOrder
+	Life V3BrokerRouteLife
+	Path V3BrokerPathOrder
 	RID  [32]byte
 }
 
-type V3TestBrokerRouteLife struct {
+type V3BrokerRouteLife struct {
 	routingSecret
 	order *brokerRouteOrder
 }
 
-func (p V3TestBrokerRelease) Take(
-	a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerRID, error) {
-	var zero V3TestBrokerRID
+func (p V3BrokerRelease) Take(
+	a engine.V3BrokerAuthority, ch engine.V3BrokerChannel, id [32]byte,
+) (V3BrokerRID, error) {
+	var zero V3BrokerRID
 	x := p.pending
 	if x == nil || !x.used.CompareAndSwap(false, true) {
 		return zero, ErrRouting
 	}
 	defer x.rid.discard()
-	life := V3TestBrokerRouteLife{order: x.order}
+	life := V3BrokerRouteLife{order: x.order}
 	if _, err := life.Decide(a, ch, id); err != nil {
 		return zero, err
 	}
 	path := x.pathOrder(ch, id)
-	return V3TestBrokerRID{Life: life, Path: path, RID: x.rid.value}, nil
+	return V3BrokerRID{Life: life, Path: path, RID: x.rid.value}, nil
 }
 
-func (r V3TestBrokerRouteLife) Decide(
-	a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel, id [32]byte,
+func (r V3BrokerRouteLife) Decide(
+	a engine.V3BrokerAuthority, ch engine.V3BrokerChannel, id [32]byte,
 ) (time.Time, error) {
 	if r.order == nil {
 		return time.Time{}, ErrRouting

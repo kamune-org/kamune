@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -17,7 +17,7 @@ import (
 type pinPathsV3 struct {
 	v3Redacted
 	driver        *pinDriverV3
-	listener      peer.V3TestBrokerListener
+	listener      peer.V3BrokerListener
 	registrations pinListenerBookV3
 	life          context.Context
 	stop          context.CancelFunc
@@ -27,7 +27,7 @@ type pinPathsV3 struct {
 
 func (p *pinnedV3) listenPaths() (*pinPathsV3, error) {
 	d := p.driver
-	if d.role != engine.V3TestListen {
+	if d.role != engine.V3Listen {
 		return nil, errV3Association
 	}
 	o := p.owner
@@ -47,7 +47,7 @@ func (p *pinnedV3) listenPaths() (*pinPathsV3, error) {
 		return nil, errV3Closed
 	}
 	if d.paths == nil {
-		l, err := peer.V3TestListenBroker(d.endpoint.PacketConn())
+		l, err := peer.V3ListenBroker(d.endpoint.PacketConn())
 		if err != nil {
 			return nil, err
 		}

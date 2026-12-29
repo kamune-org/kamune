@@ -24,7 +24,7 @@ import (
 type invitingV3 struct {
 	v3Redacted
 	*pinnedV3
-	local   engine.V3TestOwner
+	local   engine.V3Owner
 	service *serviceDriverV3
 	n       *udptest.Net
 }
@@ -38,9 +38,9 @@ func invitationOwnerV3(t testing.TB, n *udptest.Net, s *serviceDriverV3) invitin
 	return invitationForV3(t, n, s, owner)
 }
 
-func invitationForV3(t testing.TB, n *udptest.Net, s *serviceDriverV3, owner engine.V3TestOwner) invitingV3 {
+func invitationForV3(t testing.TB, n *udptest.Net, s *serviceDriverV3, owner engine.V3Owner) invitingV3 {
 	t.Helper()
-	goal := pinTargetV3(t, s.local, engine.V3TestListen)
+	goal := pinTargetV3(t, s.local, engine.V3Listen)
 	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 	l := pinOpenV3(t, d, pinBeginV3(t, owner.Brokers, goal, s.signer.Identity()))
 	return invitingV3{pinnedV3: l, local: owner, service: s, n: n}
@@ -71,7 +71,7 @@ func (l invitingV3) create(t testing.TB, lifetime time.Duration) (*v3Handle, str
 func (l invitingV3) join(t testing.TB, text string, peer attest.PublicIdentity) (*pinnedV3, *v3Handle) {
 	t.Helper()
 	remote := l.service.local
-	goal := pinTargetV3(t, remote, engine.V3TestDial)
+	goal := pinTargetV3(t, remote, engine.V3Dial)
 	d := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), remote, goal.Role)
 	p, h, err := d.redeem(t.Context(), pinPortV3(t), goal, l.service.signer.Identity(), peer, text)
 	require.New(t).NoError(err)
@@ -170,7 +170,7 @@ func TestV3PinnedInvitationPreflight(t *testing.T) {
 		a := require.New(t)
 		l := invitingListenerV3(t)
 		h, text := l.create(t, 10*time.Second)
-		goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 		d := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), serverAddrV3, goal.Role)
 		var packets int
 		l.n.SetFilter(func(from, _ netip.AddrPort, _ []byte) int {
@@ -182,7 +182,7 @@ func TestV3PinnedInvitationPreflight(t *testing.T) {
 		b := pinPortV3(t)
 		empty, dep := attest.PublicIdentity{}, l.service.signer.Identity()
 		for _, bad := range []struct {
-			owner         engine.V3TestBrokers
+			owner         engine.V3Brokers
 			service, peer attest.PublicIdentity
 			text          string
 		}{
@@ -213,7 +213,7 @@ func TestV3PinnedInvitationCompetingDials(t *testing.T) {
 		a := require.New(t)
 		l := invitingListenerV3(t)
 		h, text := l.create(t, time.Minute)
-		goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 		type result struct {
 			p   *pinnedV3
 			h   *v3Handle
@@ -454,7 +454,7 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 				n := udptest.New()
 				s := serveV3(t, socketV3(t, n, serverAddrV3))
 				local := pinPortV3(t)
-				goal := pinTargetV3(t, s.local, engine.V3TestListen)
+				goal := pinTargetV3(t, s.local, engine.V3Listen)
 				pc := &earlyReplyV3{PacketConn: socketV3(t, n, clientAddrV3)}
 				driver := pinEndpointV3(t, pc, s.local, goal.Role)
 				p := pinOpenV3(t, driver, pinBeginV3(t, local, goal, s.signer.Identity()))
@@ -485,7 +485,7 @@ func TestV3PinnedInvitationWriterLoss(t *testing.T) {
 					fresh := otherDeploymentV3(t)
 					alt := netip.MustParseAddrPort("198.51.100.2:3001")
 					serveAsV3(t, socketV3(t, n, alt), fresh.Broker())
-					replace := pinTargetV3(t, alt, engine.V3TestListen)
+					replace := pinTargetV3(t, alt, engine.V3Listen)
 					q, err := local.Replace(t.Context(), replace, fresh.Identity())
 					a.NoError(err)
 					setup, err := local.Approve(q, fresh.Identity())

@@ -54,7 +54,7 @@ func standingCreatesV3(p *pinnedV3) uint64 {
 	return p.owner.ids.create
 }
 
-func standingStartV3(t testing.TB, ctx context.Context, l *newSideV3, verify peer.V3TestBrokerVerifier) *pinStandingV3 {
+func standingStartV3(t testing.TB, ctx context.Context, l *newSideV3, verify peer.V3BrokerVerifier) *pinStandingV3 {
 	t.Helper()
 	s, err := l.startStanding(ctx, l.route, l.local.peers, verify)
 	require.New(t).NoError(err)
@@ -94,7 +94,7 @@ func TestV3PinnedStandingBackoff(t *testing.T) {
 				l.start(t, registrationCtxV3(t))
 				synctest.Wait()
 				original := l.snapshot(t)
-				p := f.l.openRoute(t, f.listen, engine.V3TestListen, "192.0.2.45:7222")
+				p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.45:7222")
 				p.owner.c.mu.Lock()
 				p.owner.loss = 0
 				p.owner.c.mu.Unlock()

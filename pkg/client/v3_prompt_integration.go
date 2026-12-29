@@ -8,13 +8,6 @@ import (
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
 
-// Bind delivery to the original scope. A dialog cannot answer a later
-// profile's comparison even when the store and contact are identical.
-func (c *V3Client) Next(ctx context.Context) (peerprompt.Question, error) {
-	p := c.Active()
-	return c.next(ctx, p)
-}
-
 // A long-running dispatcher cannot consume the next profile's question.
 func (c *V3Client) NextFor(
 	ctx context.Context, profile string,
@@ -32,17 +25,17 @@ func (c *V3Client) next(
 	if p == nil {
 		return peerprompt.Question{}, peerprompt.ErrStale
 	}
-	q, err := p.Prompts().Next(ctx)
+	q, err := p.app.Prompts().Next(ctx)
 	if err != nil {
 		return peerprompt.Question{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active != p || ctx.Err() != nil {
-		_ = p.Prompts().Answer(q.ID, false)
+		_ = p.app.Prompts().Answer(q.ID, false)
 		return peerprompt.Question{}, peerprompt.ErrStale
 	}
-	c.answer = p.Prompts()
+	c.answer = p.app.Prompts()
 	return q, nil
 }
 

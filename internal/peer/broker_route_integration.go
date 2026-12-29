@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -7,7 +7,6 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
@@ -19,7 +18,7 @@ import (
 // A local choice for one verified contact and one selected service
 // direction. A fresh channel needs fresh selection or an explicitly
 // rebound choice. An old order is never valid on the new grant.
-type V3TestBrokerRoute struct {
+type V3BrokerRoute struct {
 	routingSecret
 	choice *brokerRouteChoice
 }
@@ -29,10 +28,10 @@ type brokerRouteChoice struct {
 	peers     *brokerPeers
 	ownerDone <-chan struct{}
 	*brokerPreference
-	pair       engine.V3TestBrokerPair
+	pair       engine.V3BrokerPair
 	pin        peerpin.Revision
 	deployment attest.PublicIdentity
-	role       engine.V3TestBrokerRole
+	role       engine.V3BrokerRole
 }
 
 // A change of channel cannot turn registration back on. All successors
@@ -45,14 +44,14 @@ type brokerPreference struct {
 // SelectBrokerRoute is an explicit local action. The context bounds
 // selection only. Close disables all orders of this exact choice.
 // No service ID, address or channel alone selects a peer.
-func (p V3TestBrokerPeers) SelectBrokerRoute(
+func (p V3BrokerPeers) SelectBrokerRoute(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3TestBrokerTarget, a engine.V3TestBrokerAuthority,
-	ch engine.V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerRoute, error) {
-	var zero V3TestBrokerRoute
+	target engine.V3BrokerTarget, a engine.V3BrokerAuthority,
+	ch engine.V3BrokerChannel, id [32]byte,
+) (V3BrokerRoute, error) {
+	var zero V3BrokerRoute
 	b := p.peers
-	if !testing.Testing() || b == nil || !b.pairing ||
+	if b == nil || !b.pairing ||
 		expected == (attest.PublicIdentity{}) {
 		return zero, ErrRouting
 	}
@@ -70,7 +69,7 @@ func (p V3TestBrokerPeers) SelectBrokerRoute(
 	if err != nil {
 		return zero, err
 	}
-	return V3TestBrokerRoute{choice: &brokerRouteChoice{
+	return V3BrokerRoute{choice: &brokerRouteChoice{
 		peers: b, ownerDone: o.brokerStop(),
 		brokerPreference: &brokerPreference{disabled: make(chan struct{})},
 		pin:              pin, pair: pair, deployment: ch.Identity, role: ch.Role,
@@ -101,7 +100,7 @@ func (o *localOwner) brokerStop() <-chan struct{} {
 	return o.routeStop
 }
 
-func (r V3TestBrokerRoute) Close() {
+func (r V3BrokerRoute) Close() {
 	if c := r.choice; c != nil {
 		c.stop.Do(func() { close(c.disabled) })
 	}
@@ -110,7 +109,7 @@ func (r V3TestBrokerRoute) Close() {
 // The order is one bounded local preparation, separate from the
 // user selection and any future channel registration. Even a failed
 // preparation spends it. No retry can replenish its caller's clock.
-type V3TestBrokerRouteOrder struct {
+type V3BrokerRouteOrder struct {
 	routingSecret
 	order *brokerRouteOrder
 }
@@ -124,10 +123,10 @@ type brokerRouteOrder struct {
 	spent    atomic.Bool
 }
 
-func (r V3TestBrokerRoute) Order(
+func (r V3BrokerRoute) Order(
 	ctx context.Context,
-) (V3TestBrokerRouteOrder, error) {
-	var zero V3TestBrokerRouteOrder
+) (V3BrokerRouteOrder, error) {
+	var zero V3BrokerRouteOrder
 	end, ok := ctx.Deadline()
 	done := ctx.Done()
 	if r.choice == nil || !ok || end.IsZero() || done == nil {
@@ -141,10 +140,10 @@ func (r V3TestBrokerRoute) Order(
 	if err := q.watch().CheckAt(at); err != nil {
 		return zero, err
 	}
-	return V3TestBrokerRouteOrder{order: q}, nil
+	return V3BrokerRouteOrder{order: q}, nil
 }
 
-func (o V3TestBrokerRouteOrder) Discard() {
+func (o V3BrokerRouteOrder) Discard() {
 	if q := o.order; q != nil {
 		q.spent.Store(true)
 	}
@@ -154,7 +153,7 @@ func (o V3TestBrokerRouteOrder) Discard() {
 // Read only immutable values and close-only signals here. Never call
 // the owner, ledger or caller context from the channel lock.
 func (q *brokerRouteOrder) decide(
-	a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel, id [32]byte,
+	a engine.V3BrokerAuthority, ch engine.V3BrokerChannel, id [32]byte,
 ) (time.Time, error) {
 	at, err := q.choice.pair.Decide(a, ch, id)
 	if err != nil {
@@ -171,13 +170,13 @@ func (q *brokerRouteOrder) decide(
 // again from its complete authenticated deployment identity.
 func pairedBrokerRID(
 	local, remote attest.PublicIdentity, root *peerstate.Root,
-	ch engine.V3TestBrokerChannel, id [32]byte,
+	ch engine.V3BrokerChannel, id [32]byte,
 ) (brokerRID, error) {
 	var side role
 	switch ch.Role {
-	case engine.V3TestListen:
+	case engine.V3Listen:
 		side = listener
-	case engine.V3TestDial:
+	case engine.V3Dial:
 		side = dialer
 	default:
 		return brokerRID{}, ErrRouting
@@ -200,10 +199,10 @@ func pairedBrokerRID(
 
 // Prepare only after the broker driver reserves preparation capacity.
 // Do not hold channel locks while checking the pin or reading the store.
-func (o V3TestBrokerRouteOrder) Prepare(
-	a engine.V3TestBrokerAuthority, ch engine.V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerRelease, error) {
-	var zero V3TestBrokerRelease
+func (o V3BrokerRouteOrder) Prepare(
+	a engine.V3BrokerAuthority, ch engine.V3BrokerChannel, id [32]byte,
+) (V3BrokerRelease, error) {
+	var zero V3BrokerRelease
 	q := o.order
 	if q == nil || !q.spent.CompareAndSwap(false, true) {
 		return zero, ErrRouting
@@ -250,7 +249,7 @@ func (o V3TestBrokerRouteOrder) Prepare(
 	if _, err := q.decide(a, ch, id); err != nil {
 		return zero, err
 	}
-	return V3TestBrokerRelease{pending: &brokerRelease{
+	return V3BrokerRelease{pending: &brokerRelease{
 		order: q, rid: rid, before: before,
 	}}, nil
 }

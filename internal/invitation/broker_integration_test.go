@@ -43,7 +43,7 @@ func TestV3PreviewOneUse(t *testing.T) {
 	for _, id := range []string{"invite.tcp", "invite.udp"} {
 		var v example
 		a.NoError(json.Unmarshal(source(t, "invitations.json", id), &v))
-		preview, summary, err := V3TestInspect(v.Expected.Link, now)
+		preview, summary, err := V3Inspect(v.Expected.Link, now)
 		a.NoError(err)
 		a.Equal(v.Expected.Expiry, summary.Expires)
 		a.Equal(v.Input.Endpoint, summary.Endpoint.String())
@@ -55,7 +55,7 @@ func TestV3PreviewOneUse(t *testing.T) {
 		_, _, err = imported(ctx, "", now)
 		a.ErrorIs(err, ErrLink)
 		for _, decline := range []bool{true, false} {
-			p, info, err := V3TestInspect(v.Expected.Link, now)
+			p, info, err := V3Inspect(v.Expected.Link, now)
 			a.NoError(err)
 			if decline {
 				p.Discard()
@@ -129,12 +129,12 @@ func TestV3BrokerShare(t *testing.T) {
 	now := testTime().start.Add(800 * time.Millisecond)
 	hard := now.Add(3599 * time.Second)
 	for _, expiry := range []uint64{0, epoch, epoch + 86401, ^uint64(0)} {
-		_, err := V3TestIssueBroker(now, hard, expiry, endpoint, [32]byte{})
+		_, err := V3IssueBroker(now, hard, expiry, endpoint, [32]byte{})
 		a.ErrorIs(err, ErrLifetime)
 	}
-	_, err := V3TestIssueBroker(now, now.Add(100*time.Millisecond), epoch+100, endpoint, [32]byte{})
+	_, err := V3IssueBroker(now, now.Add(100*time.Millisecond), epoch+100, endpoint, [32]byte{})
 	a.ErrorIs(err, ErrExpired)
-	offer, err := V3TestIssueBroker(now, hard, epoch+86400, endpoint, [32]byte{})
+	offer, err := V3IssueBroker(now, hard, epoch+86400, endpoint, [32]byte{})
 	a.NoError(err)
 	copyOfOffer := offer
 	defer offer.Discard()
@@ -207,7 +207,7 @@ func TestV3BrokerInvitationFailure(t *testing.T) {
 	a.NoError(err)
 	_, err = V3TestParseBroker(s, now)
 	a.ErrorIs(err, ErrLink)
-	_, err = V3TestIssueBroker(now, now.Add(time.Minute), epoch+120, relay.endpoint, [32]byte{})
+	_, err = V3IssueBroker(now, now.Add(time.Minute), epoch+120, relay.endpoint, [32]byte{})
 	a.ErrorIs(err, ErrLink)
 	link := testPayload(t, "udp://broker.example:2555")
 	s, err = link.link()

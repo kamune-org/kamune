@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -18,21 +18,21 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// One explicit peer choice on the same tagged owner as TCP, relay and
+// One explicit peer choice on the same owner as TCP, relay and
 // broker chats. No service grant, route search, or stored knock key.
 type directUDP struct {
 	routingSecret
 	selection    *directSelection
-	peers        V3TestBrokerPeers
-	verify       V3TestBrokerVerifier
+	peers        V3BrokerPeers
+	verify       V3BrokerVerifier
 	owner, epoch <-chan struct{}
 	pin          peerpin.Revision
 	before       peerstate.PairRevision
 }
 
-func (p V3TestBrokerPeers) selectUDP(
+func (p V3BrokerPeers) selectUDP(
 	ctx context.Context, expected attest.PublicIdentity,
-	verify V3TestBrokerVerifier,
+	verify V3BrokerVerifier,
 ) (*directUDP, error) {
 	if p.peers == nil || verify == nil {
 		return nil, ErrState
@@ -145,8 +145,8 @@ func (q *brokerPeerOrder) directPolicy(addr netip.AddrPort) policy {
 
 func (d *directUDP) dial(
 	ctx context.Context, target netip.AddrPort, prior sessionID,
-) (_ V3TestBrokerChat, err error) {
-	var zero V3TestBrokerChat
+) (_ V3BrokerChat, err error) {
+	var zero V3BrokerChat
 	q, err := d.begin(ctx, dialer, prior, directPairPath{})
 	if err != nil {
 		return zero, err
@@ -160,8 +160,8 @@ func (d *directUDP) dial(
 
 func (q *brokerPeerOrder) dialUDP(
 	d *directUDP, target netip.AddrPort,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	x := q.x
 	ctx := x.ctx
 	pending, first, err := q.directPolicy(target).start(ctx)
@@ -267,18 +267,18 @@ func (l *udpListener) close() {
 	<-l.stopped
 }
 
-func (l *udpListener) accept() (V3TestBrokerChat, error) {
+func (l *udpListener) accept() (V3BrokerChat, error) {
 	p, err := l.server.Accept()
 	if err != nil {
-		return V3TestBrokerChat{}, err
+		return V3BrokerChat{}, err
 	}
 	return l.acceptPath(p, time.Now())
 }
 
 func (l *udpListener) acceptPath(
 	p *udppath.Path, at time.Time,
-) (_ V3TestBrokerChat, err error) {
-	var zero V3TestBrokerChat
+) (_ V3BrokerChat, err error) {
+	var zero V3BrokerChat
 	path := directPairPath{original: l.revision, path: p}
 	q, err := l.begin(l.ctx, listener, "", path)
 	if err != nil {
@@ -309,7 +309,7 @@ func (l *udpListener) acceptPath(
 
 func finishDirectUDP(
 	ctx context.Context, w stream, r directResult, err error,
-) (V3TestBrokerChat, error) {
+) (V3BrokerChat, error) {
 	if err == nil {
 		err = peerpin.CheckContext(ctx)
 	}
@@ -320,8 +320,8 @@ func finishDirectUDP(
 		if r.recordState != nil {
 			r.interrupt()
 		}
-		return V3TestBrokerChat{}, errors.Join(err, w.Close())
+		return V3BrokerChat{}, errors.Join(err, w.Close())
 	}
-	return V3TestBrokerChat{r: r.records, id: r.id,
+	return V3BrokerChat{r: r.records, id: r.id,
 		reading: new(atomic.Bool), directUDP: true}, nil
 }

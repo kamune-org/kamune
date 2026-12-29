@@ -75,7 +75,7 @@ func (saved savedNewPeerV3) reopen(t *testing.T) chatLocalV3 {
 }
 
 // Open a fresh protected channel using only the saved deployment pin.
-func newChannelV3(t *testing.T, pc net.PacketConn, local chatLocalV3, role engine.V3TestBrokerRole) *pinnedV3 {
+func newChannelV3(t *testing.T, pc net.PacketConn, local chatLocalV3, role engine.V3BrokerRole) *pinnedV3 {
 	t.Helper()
 	target := pinTargetV3(t, serverAddrV3, role)
 	target.Automatic = true
@@ -93,8 +93,8 @@ func TestV3PinnedNewNativeReopen(t *testing.T) {
 	_, err := pcs[clientAddrV3].WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.3:4000")))
 	a.ErrorIs(err, errV3Destination)
 	service := serveV3(t, pcs[serverAddrV3])
-	lp := newChannelV3(t, pcs[clientAddrV3], left, engine.V3TestListen)
-	dp := newChannelV3(t, pcs[otherAddrV3], right, engine.V3TestDial)
+	lp := newChannelV3(t, pcs[clientAddrV3], left, engine.V3Listen)
+	dp := newChannelV3(t, pcs[otherAddrV3], right, engine.V3Dial)
 	l, d := lp.pairedContact(t, left, right), dp.pairedContact(t, right, left)
 	beforeL, beforeD := left.state(t), right.state(t)
 	ctx := timedPairCtxV3(t)

@@ -28,7 +28,7 @@ type newSideV3 struct {
 func newContactV3(s *registrationSideV3, local, other chatLocalV3) *newSideV3 {
 	return &newSideV3{
 		registrationSideV3: s, local: local,
-		check: &chatCheckV3{want: peer.V3TestBrokerComparison{
+		check: &chatCheckV3{want: peer.V3BrokerComparison{
 			Contact: [16]byte{1},
 			Local:   local.id, Candidate: other.id, Role: pinSideV3(s.owner.role), Pinned: true,
 		}},
@@ -129,16 +129,16 @@ func (s *newSideV3) attached(t testing.TB, before *peerstate.Ledger) *peerstate.
 	return fresh
 }
 
-func newTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3TestBrokerChat) {
+func newTrafficV3(t testing.TB, ctx context.Context, left, right peer.V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	a.True(left.SameSession(right))
 	for i := range 2 {
 		msg := []byte{0, 3, byte(i)}
 		a.NoError(left.Send(msg))
-		got := make(chan peer.V3TestBrokerEvent, 1)
+		got := make(chan peer.V3BrokerEvent, 1)
 		readErr := make(chan error, 1)
-		go func(c peer.V3TestBrokerChat) {
+		go func(c peer.V3BrokerChat) {
 			ev, err := c.Next()
 			if err != nil {
 				readErr <- err
@@ -212,7 +212,7 @@ func TestV3PinnedNewExchange(t *testing.T) {
 			a.NoError(left.err)
 			a.NoError(right.err)
 			a.True(left.chat.SameSession(right.chat))
-			a.False(left.chat.SameSession(prior.lo.V3TestBrokerChat))
+			a.False(left.chat.SameSession(prior.lo.V3BrokerChat))
 			le, re := l.attached(t, leftBefore), d.attached(t, rightBefore)
 			a.True(le.ID == re.ID && le.Pool == re.Pool)
 			a.Equal(peerstate.Listener, le.LastRole)
@@ -231,11 +231,11 @@ func TestV3PinnedNewExchange(t *testing.T) {
 			}
 			stop()
 			newTrafficV3(t, ctx, left.chat, right.chat)
-			newTrafficV3(t, ctx, prior.lo.V3TestBrokerChat, prior.hi.V3TestBrokerChat)
-			for _, c := range []peer.V3TestBrokerChat{left.chat, right.chat} {
+			newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+			for _, c := range []peer.V3BrokerChat{left.chat, right.chat} {
 				action, err := c.AskToPair()
 				a.NoError(err)
-				a.Equal(peer.V3TestPairAlready, action.Result())
+				a.Equal(peer.V3PairAlready, action.Result())
 				a.False(action.HasAttempt() || action.HasWrite())
 			}
 			a.True(l.attached(t, leftBefore).Pool == le.Pool && d.attached(t, rightBefore).Pool == re.Pool)

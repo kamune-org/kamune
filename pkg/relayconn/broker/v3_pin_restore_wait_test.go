@@ -128,7 +128,7 @@ func TestV3PinnedRestoreWait(t *testing.T) {
 					case "disabled":
 						l.route.Close()
 					case "service":
-						f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3TestListen)
+						f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3Listen)
 					case "owner":
 						a.NoError(f.listen.peers.Close())
 					case "socket":

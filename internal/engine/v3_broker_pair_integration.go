@@ -1,10 +1,9 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
 import (
 	"context"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peerpin"
@@ -14,18 +13,18 @@ import (
 // Opaque evidence of the originally selected relationship and grant.
 // No root, service operation, registration ID or session eligibility.
 // The store invalidates all copies of this contact revision together.
-type V3TestBrokerPair struct {
-	testBrokerSecret
+type V3BrokerPair struct {
+	v3BrokerSecret
 	epoch     *v3PairEpoch
-	limit     *testBrokerTrialLimit
-	authority V3TestBrokerAuthority
+	limit     *v3BrokerTrialLimit
+	authority V3BrokerAuthority
 }
 
-func (a V3TestBrokerAuthority) selected(
-	p V3TestLedger, selected V3TestBrokerTarget, ch V3TestBrokerChannel,
+func (a V3BrokerAuthority) selected(
+	p V3Ledger, selected V3BrokerTarget, ch V3BrokerChannel,
 ) bool {
 	b := a.active
-	if b == nil || b.trial || p.testLedgerOwner == nil || p.store == nil ||
+	if b == nil || b.trial || p.ledgerOwnerV3 == nil || p.store == nil ||
 		b.gate != &p.store.trust.gate ||
 		ch != b.channel || selected.Role != ch.Role {
 		return false
@@ -44,12 +43,12 @@ func (a V3TestBrokerAuthority) selected(
 
 // Capture under the same store lock as pin, image and ledger validation.
 // The caller holds the peer book, never a broker channel or writer lock.
-func (p V3TestLedger) CaptureBrokerPair(
-	ctx context.Context, pin peerpin.Revision, selected V3TestBrokerTarget,
-	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerPair, error) {
-	var zero V3TestBrokerPair
-	if !testing.Testing() || !a.selected(p, selected, ch) {
+func (p V3Ledger) CaptureBrokerPair(
+	ctx context.Context, pin peerpin.Revision, selected V3BrokerTarget,
+	a V3BrokerAuthority, ch V3BrokerChannel, id [32]byte,
+) (V3BrokerPair, error) {
+	var zero V3BrokerPair
+	if !a.selected(p, selected, ch) {
 		return zero, ErrV3Grant
 	}
 	if pin.Contact != p.contact || pin.Number == 0 {
@@ -61,13 +60,13 @@ func (p V3TestLedger) CaptureBrokerPair(
 	if _, err := a.Decide(ch, id); err != nil {
 		return zero, err
 	}
-	var got V3TestBrokerPair
+	var got V3BrokerPair
 	err := p.Read(&pin, func(l *peerstate.Ledger) error {
 		epoch, err := p.store.pairEpoch(ctx, pin, l.Peers[pin.Identity])
 		if err != nil {
 			return err
 		}
-		got = V3TestBrokerPair{epoch: epoch, authority: a}
+		got = V3BrokerPair{epoch: epoch, authority: a}
 		return nil
 	})
 	if err != nil {
@@ -84,11 +83,11 @@ func (p V3TestLedger) CaptureBrokerPair(
 
 // CaptureDirectPair requires no service grant. The epoch can only
 // invalidate a direct path, never authorize a peer or a session.
-func (p V3TestLedger) CaptureDirectPair(
+func (p V3Ledger) CaptureDirectPair(
 	ctx context.Context, pin peerpin.Revision,
 ) (peerstate.PairRevision, <-chan struct{}, error) {
 	var zero peerstate.PairRevision
-	if !testing.Testing() || p.testLedgerOwner == nil || p.store == nil ||
+	if p.ledgerOwnerV3 == nil || p.store == nil ||
 		pin.Contact != p.contact || pin.Number == 0 {
 		return zero, nil, peerpin.ErrChanged
 	}
@@ -134,13 +133,13 @@ func (s *v3Context) pairEpoch(
 
 // Only meaningful inside the original owner's validated ledger read.
 // Cleanly resolved checks do not change the captured authorization.
-func (p V3TestBrokerPair) Automatic(r *peerstate.Relationship) bool {
+func (p V3BrokerPair) Automatic(r *peerstate.Relationship) bool {
 	return p.Done() != nil && !servicePathLost(p.Done()) &&
 		p.limit.check() == nil &&
 		r != nil && r.Automatic(p.epoch.before)
 }
 
-func (p V3TestBrokerPair) Done() <-chan struct{} {
+func (p V3BrokerPair) Done() <-chan struct{} {
 	if p.epoch == nil {
 		return nil
 	}
@@ -150,7 +149,7 @@ func (p V3TestBrokerPair) Done() <-chan struct{} {
 // Recheck the captured activation before allocating an order. Prepare
 // and release additionally prove that the consuming channel is that
 // exact activation.
-func (p V3TestBrokerPair) Current() (time.Time, error) {
+func (p V3BrokerPair) Current() (time.Time, error) {
 	b := p.authority.active
 	if b == nil {
 		return time.Time{}, ErrV3Grant
@@ -161,8 +160,8 @@ func (p V3TestBrokerPair) Current() (time.Time, error) {
 // No store access here. First sample the exact grant's decision time.
 // Poll irreversible loss synchronously after that sample. The caller
 // also checks local policy, operation and channel budgets at this time.
-func (p V3TestBrokerPair) Decide(
-	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
+func (p V3BrokerPair) Decide(
+	a V3BrokerAuthority, ch V3BrokerChannel, id [32]byte,
 ) (time.Time, error) {
 	if p.Done() == nil || a != p.authority {
 		return time.Time{}, ErrV3Grant
@@ -183,13 +182,13 @@ func (p V3TestBrokerPair) Decide(
 // Check the contact and pair before spending any network work on a
 // replacement channel. No service grant, RID or caller right is issued
 // here. The setup separately checks the original deployment revision.
-func (p V3TestLedger) CheckBrokerRestart(
-	ctx context.Context, pin peerpin.Revision, prior V3TestBrokerPair,
-	restart V3TestBrokerRestart,
+func (p V3Ledger) CheckBrokerRestart(
+	ctx context.Context, pin peerpin.Revision, prior V3BrokerPair,
+	restart V3BrokerRestart,
 ) error {
 	q := restart.request
 	if q == nil || q.used.Load() || q.old != prior.authority.active ||
-		p.testLedgerOwner == nil || q.old.gate != &p.store.trust.gate ||
+		p.ledgerOwnerV3 == nil || q.old.gate != &p.store.trust.gate ||
 		!servicePathLost(q.old.revoked) ||
 		servicePathLost(q.old.lost) || prior.epoch == nil || pin != prior.epoch.pin {
 		return ErrV3Grant
@@ -213,23 +212,23 @@ func (p V3TestLedger) CheckBrokerRestart(
 // authenticated channel with the same public identity is insufficient.
 // Refuse an intervening suspension even after clearance, and never
 // modify the original choice or give its outstanding orders new rights.
-func (p V3TestLedger) RebindBrokerPair(
-	ctx context.Context, pin peerpin.Revision, prior V3TestBrokerPair,
-	a V3TestBrokerAuthority, ch V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerPair, error) {
-	var zero V3TestBrokerPair
+func (p V3Ledger) RebindBrokerPair(
+	ctx context.Context, pin peerpin.Revision, prior V3BrokerPair,
+	a V3BrokerAuthority, ch V3BrokerChannel, id [32]byte,
+) (V3BrokerPair, error) {
+	var zero V3BrokerPair
 	before, next := prior.authority.active, a.active
 	if before == nil || next == nil || next.previous != before.setup ||
 		next.lost != before.lost || next.current != before.current ||
-		next.id != before.id || ch.Role != V3TestListen ||
+		next.id != before.id || ch.Role != V3Listen ||
 		prior.epoch == nil || prior.epoch.pin != pin {
 		return zero, ErrV3Grant
 	}
 	if servicePathLost(prior.Done()) {
 		return zero, peerstate.ErrStale
 	}
-	target := V3TestBrokerTarget{Address: next.target.address,
-		Installation: next.target.ref, Role: V3TestListen, Automatic: true}
+	target := V3BrokerTarget{Address: next.target.address,
+		Installation: next.target.ref, Role: V3Listen, Automatic: true}
 	fresh, err := p.CaptureBrokerPair(ctx, pin, target, a, ch, id)
 	if err != nil {
 		return zero, err

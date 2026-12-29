@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/invitation"
@@ -15,33 +14,33 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type testBrokerSecret struct{}
+type v3BrokerSecret struct{}
 
-func (testBrokerSecret) Format(s fmt.State, _ rune) {
+func (v3BrokerSecret) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("[redacted]"))
 }
 
-func (testBrokerSecret) LogValue() slog.Value {
+func (v3BrokerSecret) LogValue() slog.Value {
 	return slog.StringValue("[redacted]")
 }
 
-func (testBrokerSecret) MarshalText() ([]byte, error) {
+func (v3BrokerSecret) MarshalText() ([]byte, error) {
 	return []byte("[redacted]"), nil
 }
 
 // Copies share one transfer. The setup ticket identifies exactly one
 // store, target and attempt. A listener uses its existing authority.
-type V3TestBrokerOrder struct {
-	testBrokerSecret
-	order *testBrokerOrder
+type V3BrokerOrder struct {
+	v3BrokerSecret
+	order *v3BrokerOrder
 }
 
-type testBrokerOrder struct {
-	testBrokerSecret
-	issuer   *testBrokerAuthority
+type v3BrokerOrder struct {
+	v3BrokerSecret
+	issuer   *v3BrokerAuthority
 	stop     context.CancelFunc
-	setup    V3TestBrokerSetup
-	link     invitation.V3TestBrokerLink
+	setup    V3BrokerSetup
+	link     invitation.V3BrokerLink
 	expected attest.PublicIdentity
 	endpoint serviceaddr.Endpoint
 	inviter  [32]byte
@@ -51,7 +50,7 @@ type testBrokerOrder struct {
 // Attempt identifies the exact registration before the broker sees it.
 // The digest is an independent constraint on dial orders only. These
 // immutable fields neither retain the bearer nor permit another use.
-func (o V3TestBrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
+func (o V3BrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
 	if o.order == nil {
 		return invitation.Attempt{}, [32]byte{}
 	}
@@ -60,7 +59,7 @@ func (o V3TestBrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
 
 // Close outside the protocol locks, including on failed setup. Once
 // consumed, disposal belongs exclusively to the receiving owner.
-func (o V3TestBrokerOrder) Close() {
+func (o V3BrokerOrder) Close() {
 	q := o.order
 	if q == nil {
 		return
@@ -77,19 +76,19 @@ func (o V3TestBrokerOrder) Close() {
 // The caller explicitly selects the installation and may supply an
 // independently verified full deployment and an expected complete peer.
 // Neither identity is approved by the invitation.
-func (b V3TestBrokers) Redeem(
-	ctx context.Context, selected V3TestBrokerTarget,
+func (b V3Brokers) Redeem(
+	ctx context.Context, selected V3BrokerTarget,
 	provisioned, expected attest.PublicIdentity, text string,
-) (V3TestBrokerSetup, V3TestBrokerOrder, error) {
-	var noSetup V3TestBrokerSetup
-	var zero V3TestBrokerOrder
-	if !testing.Testing() || b.store == nil {
-		return noSetup, zero, ErrV3TestOnly
+) (V3BrokerSetup, V3BrokerOrder, error) {
+	var noSetup V3BrokerSetup
+	var zero V3BrokerOrder
+	if b.store == nil {
+		return noSetup, zero, ErrV3Owner
 	}
-	if selected.Automatic || selected.Role != V3TestDial {
+	if selected.Automatic || selected.Role != V3Dial {
 		return noSetup, zero, ErrV3ServiceTrust
 	}
-	link, err := invitation.V3TestImportBroker(ctx, text, time.Now())
+	link, err := invitation.V3ImportBroker(ctx, text, time.Now())
 	if err != nil {
 		return noSetup, zero, err
 	}
@@ -130,7 +129,7 @@ func (b V3TestBrokers) Redeem(
 		return noSetup, zero, err
 	}
 	owned = false
-	return setup, V3TestBrokerOrder{order: &testBrokerOrder{
+	return setup, V3BrokerOrder{order: &v3BrokerOrder{
 		stop: stop, setup: setup, link: link, expected: expected,
 		endpoint: route, inviter: goal.Inviter,
 	}}, nil
@@ -155,24 +154,24 @@ func (s *v3Store) checkImport(ticket *v3Ticket, inviter [32]byte) error {
 // IssueFor ties a local listener order to the same open owner that
 // will verify the peer. A matching deployment or signer alone cannot
 // transfer authority between stores. Issue repeats the live checks.
-func (b V3TestBrokers) IssueFor(
-	a V3TestBrokerAuthority, ch V3TestBrokerChannel,
+func (b V3Brokers) IssueFor(
+	a V3BrokerAuthority, ch V3BrokerChannel,
 	id [32]byte, expiry uint64,
-) (V3TestBrokerOrder, error) {
-	if !testing.Testing() || b.store == nil || a.active == nil ||
+) (V3BrokerOrder, error) {
+	if b.store == nil || a.active == nil ||
 		a.active.gate != &b.store.trust.gate {
-		return V3TestBrokerOrder{}, ErrV3Grant
+		return V3BrokerOrder{}, ErrV3Grant
 	}
 	return a.Issue(ch, id, expiry)
 }
 
 // Issue only on explicit request. The channel owner checks idle and
 // usage limits immediately before this call and again before Use.
-func (a V3TestBrokerAuthority) Issue(
-	ch V3TestBrokerChannel, id [32]byte, expiry uint64,
-) (V3TestBrokerOrder, error) {
-	var zero V3TestBrokerOrder
-	if ch.Role != V3TestListen {
+func (a V3BrokerAuthority) Issue(
+	ch V3BrokerChannel, id [32]byte, expiry uint64,
+) (V3BrokerOrder, error) {
+	var zero V3BrokerOrder
+	if ch.Role != V3Listen {
 		return zero, ErrV3Grant
 	}
 	if _, err := a.Decide(ch, id); err != nil {
@@ -196,7 +195,7 @@ func (a V3TestBrokerAuthority) Issue(
 		return zero, err
 	}
 	hard := ch.First.Add(time.Duration(ch.Age) * time.Second)
-	link, err := invitation.V3TestIssueBroker(at, hard, expiry, endpoint, inviter)
+	link, err := invitation.V3IssueBroker(at, hard, expiry, endpoint, inviter)
 	if err != nil {
 		return zero, err
 	}
@@ -204,18 +203,18 @@ func (a V3TestBrokerAuthority) Issue(
 		link.Discard()
 		return zero, err
 	}
-	return V3TestBrokerOrder{order: &testBrokerOrder{
+	return V3BrokerOrder{order: &v3BrokerOrder{
 		issuer: b, endpoint: endpoint, link: link,
 	}}, nil
 }
 
 // Only the issuer receives a share capability. Only the dialer has
 // an inviter constraint. Keep any complete identity separately.
-type V3TestBrokerUse struct {
-	testBrokerSecret
-	Share    invitation.V3TestBrokerLink
+type V3BrokerUse struct {
+	v3BrokerSecret
+	Share    invitation.V3BrokerLink
 	Expected attest.PublicIdentity
-	Request  invitation.V3TestBrokerRegistration
+	Request  invitation.V3BrokerRegistration
 	Inviter  [32]byte
 	Dial     bool
 }
@@ -223,10 +222,10 @@ type V3TestBrokerUse struct {
 // Use after the final channel transfer. No store calls from this
 // point through the locked record handoff. Even a failed attempt
 // consumes the order. Only retries of its existing handle can repeat.
-func (a V3TestBrokerAuthority) Use(
-	ch V3TestBrokerChannel, id [32]byte, order V3TestBrokerOrder,
-) (V3TestBrokerUse, error) {
-	var zero V3TestBrokerUse
+func (a V3BrokerAuthority) Use(
+	ch V3BrokerChannel, id [32]byte, order V3BrokerOrder,
+) (V3BrokerUse, error) {
+	var zero V3BrokerUse
 	q, b := order.order, a.active
 	if q == nil || !q.used.CompareAndSwap(false, true) {
 		return zero, ErrV3Request
@@ -240,12 +239,12 @@ func (a V3TestBrokerAuthority) Use(
 	if b == nil || b.setup == nil {
 		return zero, ErrV3Grant
 	}
-	listen := ch.Role == V3TestListen
+	listen := ch.Role == V3Listen
 	if listen {
 		if q.issuer != b {
 			return zero, ErrV3Grant
 		}
-	} else if ch.Role != V3TestDial || q.setup.ticket != b.setup ||
+	} else if ch.Role != V3Dial || q.setup.ticket != b.setup ||
 		b.target.address != q.endpoint.Address() {
 		return zero, ErrV3Grant
 	}
@@ -261,7 +260,7 @@ func (a V3TestBrokerAuthority) Use(
 	if _, err = a.Decide(ch, id); err != nil {
 		return zero, err
 	}
-	out := V3TestBrokerUse{Request: req}
+	out := V3BrokerUse{Request: req}
 	if listen {
 		out.Share = q.link
 		keep = true

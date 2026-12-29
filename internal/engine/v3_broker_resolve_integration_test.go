@@ -18,7 +18,7 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	b := portV3(t)
 	target, path := brokerTestPath(t)
 	id := syntheticV3Peer(t, 71)
-	begin := func() V3TestBrokerSetup {
+	begin := func() V3BrokerSetup {
 		x, err := b.Begin(t.Context(), target, id)
 		a.NoError(err)
 		t.Cleanup(x.Cancel)
@@ -81,7 +81,7 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	_, _, err = g.Activate(t.Context(), ch)
 	a.NoError(err)
 	alias, _ := brokerTestPath(t)
-	for _, tt := range []V3TestBrokerTarget{target, alias} {
+	for _, tt := range []V3BrokerTarget{target, alias} {
 		view, err := b.store.servicePin(t.Context(), tt.Installation, tt.Address.Key())
 		a.NoError(err)
 		a.Equal(tt == target, view.Associated())

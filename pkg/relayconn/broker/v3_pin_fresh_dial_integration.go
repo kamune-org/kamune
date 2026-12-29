@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -22,8 +22,8 @@ type pinFreshDialV3 struct {
 }
 
 func (f pinFreshDialV3) connect(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	if f.socket == nil || f.policy.broadcasts == nil || bind == nil || consume == nil {
 		return errV3Association
@@ -44,7 +44,7 @@ func (f pinFreshDialV3) connect(
 	}
 	f.policy.broadcasts = maps.Clone(f.policy.broadcasts)
 	driver := &pinDriverV3{
-		endpoint: e, role: engine.V3TestDial, policy: f.policy, trial: true,
+		endpoint: e, role: engine.V3Dial, policy: f.policy, trial: true,
 	}
 	p, question, err := driver.connect(ctx, setup)
 	if err == nil {
@@ -98,14 +98,14 @@ func (p *pinFlightV3) dialSilence(
 }
 
 // Never call the peer while holding the broker channel lock.
-func (p *pinnedV3) dialOrder(bind peer.V3TestBrokerBind) (peer.V3TestBrokerRouteOrder, error) {
+func (p *pinnedV3) dialOrder(bind peer.V3BrokerBind) (peer.V3BrokerRouteOrder, error) {
 	o := p.owner
 	o.c.mu.Lock()
 	a, err := p.authorityLocked()
 	id := o.service
 	o.c.mu.Unlock()
 	if err != nil {
-		return peer.V3TestBrokerRouteOrder{}, err
+		return peer.V3BrokerRouteOrder{}, err
 	}
 	return bind(a.auth, a.channel, id)
 }
@@ -116,7 +116,7 @@ func (p *pinnedV3) dialOrder(bind peer.V3TestBrokerBind) (peer.V3TestBrokerRoute
 //
 //nolint:errorlint // Wrapped, mixed and uncertain causes must stop.
 func (d *pinReconnectDialV3) exchange(
-	ctx context.Context, bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+	ctx context.Context, bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	p := d.p
 	if err := p.automate(); err != nil {

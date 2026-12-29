@@ -77,7 +77,7 @@ func BenchmarkV3ChatCapacity(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		c, err := NewV3(b.Context(), Bus, relayconn.V3TestClient{}, V3Keychain{})
+		c, err := NewV3(b.Context(), Bus, relayconn.PublicV3Relay(), V3Keychain{})
 		a.NoError(err)
 		s, err := c.Select(V3StorageRequest{Mode: V3Incognito})
 		a.NoError(err)

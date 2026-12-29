@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -10,7 +10,7 @@ import (
 
 // The local binding is separate from the association. An ordinary
 // New cannot spend a prior-ID or shared-listener path, or vice versa.
-func (v V3TestBrokerPairPath) claim(b V3TestBrokerPeers, binding *byte) error {
+func (v V3BrokerPairPath) claim(b V3BrokerPeers, binding *byte) error {
 	p := v.bound
 	if p == nil || p.ticket == nil || p.ticket.binding != binding ||
 		b.peers == nil || !b.peers.pairing ||
@@ -25,8 +25,8 @@ func (v V3TestBrokerPairPath) claim(b V3TestBrokerPeers, binding *byte) error {
 
 // Bind one fresh setup to the authenticated, immutable ticket. Keep
 // broker credentials outside the peer and the peer outside signaling.
-func (v V3TestBrokerPairPath) newOrder(
-	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
+func (v V3BrokerPairPath) newOrder(
+	ctx context.Context, b V3BrokerPeers, verify V3BrokerVerifier,
 	binding *byte, deny bool,
 ) (*brokerPeerOrder, error) {
 	if err := v.claim(b, binding); err != nil {
@@ -63,21 +63,11 @@ func (v V3TestBrokerPairPath) newOrder(
 	return q, nil
 }
 
-// New checks before admission, then spends one KCP handoff. The open
-// callback must release the broker job before returning. The original
-// caller and local selection still govern the handshake.
-func (v V3TestBrokerPairPath) New(
-	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
-	open func(context.Context) (V3TestBrokerStream, error),
-) (V3TestBrokerChat, error) {
-	return v.pairedNew(ctx, b, verify, open, nil, true)
-}
-
-func (v V3TestBrokerPairPath) pairedNew(
-	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
-	open V3TestBrokerOpen, binding *byte, deny bool,
-) (_ V3TestBrokerChat, err error) {
-	var zero V3TestBrokerChat
+func (v V3BrokerPairPath) pairedNew(
+	ctx context.Context, b V3BrokerPeers, verify V3BrokerVerifier,
+	open V3BrokerOpen, binding *byte, deny bool,
+) (_ V3BrokerChat, err error) {
+	var zero V3BrokerChat
 	p := v.bound
 	if open == nil || p == nil || p.ticket == nil {
 		return zero, ErrAssociation
@@ -93,10 +83,10 @@ func (v V3TestBrokerPairPath) pairedNew(
 }
 
 func (q *brokerPeerOrder) runNew(
-	v V3TestBrokerPairPath,
-	open func(context.Context) (V3TestBrokerStream, error),
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+	v V3BrokerPairPath,
+	open func(context.Context) (V3BrokerStream, error),
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	stop := q.x.watchPaired()
 	defer stop()
 	s, err := open(q.x.ctx)
@@ -121,8 +111,8 @@ func (q *brokerPeerOrder) runNew(
 	return q.accept(pool, *w)
 }
 
-func (v V3TestBrokerPairPath) capture(
-	s V3TestBrokerStream,
+func (v V3BrokerPairPath) capture(
+	s V3BrokerStream,
 ) (*brokerStream, error) {
 	p := v.bound
 	if s.spent == nil || !s.spent.CompareAndSwap(false, true) {
@@ -140,7 +130,7 @@ func (v V3TestBrokerPairPath) capture(
 	return w, nil
 }
 
-func (v V3TestBrokerPairPath) pool() *admission {
+func (v V3BrokerPairPath) pool() *admission {
 	d := v.bound.ticket.l.dispatch
 	if d == nil {
 		return nil

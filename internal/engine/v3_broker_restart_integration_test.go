@@ -18,7 +18,7 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func (old activeBrokerV3) loss(t testing.TB) V3TestBrokerRestart {
+func (old activeBrokerV3) loss(t testing.TB) V3BrokerRestart {
 	t.Helper()
 	a := require.New(t)
 	r, err := old.owner.SignalLoss(old.channel, old.service)
@@ -30,13 +30,13 @@ func (old activeBrokerV3) loss(t testing.TB) V3TestBrokerRestart {
 	return r
 }
 
-func (old activeBrokerV3) restart(t testing.TB, r V3TestBrokerRestart) activeBrokerV3 {
+func (old activeBrokerV3) restart(t testing.TB, r V3BrokerRestart) activeBrokerV3 {
 	t.Helper()
 	a := require.New(t)
 	setup, err := r.Begin(t.Context(), old.grant)
 	a.NoError(err)
 	defer setup.Cancel()
-	path := old.channel.V3TestBrokerAttempt
+	path := old.channel.V3BrokerAttempt
 	path.Attempt[0]++
 	c, ch := brokerTestProof(t, setup, path, old.lost, old.channel.Identity)
 	ch.Channel[0] = old.channel.Channel[0] + 1
@@ -60,7 +60,7 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 				old := activeBrokerTestV3(t, b, 1, 1)
 				other := activeBrokerTestV3(t, b, 1, 2)
 				changed := old.channel
-				changed.Role = V3TestDial
+				changed.Role = V3Dial
 				_, err := old.owner.SignalLoss(changed, old.service)
 				a.ErrorIs(err, ErrV3Grant)
 				a.NoError(old.check())
@@ -125,7 +125,7 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 					if what == "after issue" {
 						a.NoError(err)
 						replace()
-						path := old.channel.V3TestBrokerAttempt
+						path := old.channel.V3BrokerAttempt
 						path.Attempt[0]++
 						_, err = setup.Claim(path, old.lost)
 						a.ErrorIs(err, ErrV3Request)
@@ -150,7 +150,7 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 			b := portV3(t)
 			if what == "wrong role at origin" {
 				target, path := brokerTestPath(t)
-				target.Role, path.Role = V3TestDial, V3TestDial
+				target.Role, path.Role = V3Dial, V3Dial
 				id := syntheticV3Peer(t, 24)
 				setup, err := b.Begin(t.Context(), target, id)
 				a.NoError(err)
@@ -169,7 +169,7 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 			setup, err := old.loss(t).Begin(t.Context(), old.grant)
 			a.NoError(err)
 			defer setup.Cancel()
-			path, lost := old.channel.V3TestBrokerAttempt, old.lost
+			path, lost := old.channel.V3BrokerAttempt, old.lost
 			path.Attempt[0]++
 			switch what {
 			case "socket":
@@ -181,7 +181,7 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 			case "remote":
 				path.Remote = netip.MustParseAddrPort("192.0.2.1:9001")
 			case "role":
-				path.Role = V3TestDial
+				path.Role = V3Dial
 			case "attempt":
 				path.Attempt = old.channel.Attempt
 			case "channel":
@@ -211,7 +211,7 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 func TestV3BrokerRestartCopies(t *testing.T) {
 	a := require.New(t)
 	old := activeBrokerTestV3(t, portV3(t), 1, 1)
-	results := make(chan V3TestBrokerRestart, 12)
+	results := make(chan V3BrokerRestart, 12)
 	var wg sync.WaitGroup
 	for range cap(results) {
 		wg.Go(func() {
@@ -225,7 +225,7 @@ func TestV3BrokerRestartCopies(t *testing.T) {
 	a.Len(results, 1)
 	r := <-results
 	old.grant.Close()
-	issued := make(chan V3TestBrokerSetup, cap(results))
+	issued := make(chan V3BrokerSetup, cap(results))
 	for range cap(results) {
 		copy := r
 		wg.Go(func() {

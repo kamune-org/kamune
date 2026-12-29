@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -111,10 +111,10 @@ func (a *pinLaunchV3) dispatchWait(ctx context.Context) (context.Context, contex
 // Finish the broker job immediately after dispatch, before waiting
 // for the path reader. Only the exact admission owns INIT retries.
 // An inserted path and its KCP stream may outlive this channel.
-func (a *pinLaunchV3) acceptPair() (peer.V3TestBrokerStream, error) {
+func (a *pinLaunchV3) acceptPair() (peer.V3BrokerStream, error) {
 	r := a.pair
 	if r == nil || r.paths == nil || a.v.response.role != v3Listen || !r.claimed.CompareAndSwap(false, true) {
-		return peer.V3TestBrokerStream{}, errV3Association
+		return peer.V3BrokerStream{}, errV3Association
 	}
 	start := time.Now()
 	done := false
@@ -125,7 +125,7 @@ func (a *pinLaunchV3) acceptPair() (peer.V3TestBrokerStream, error) {
 		}
 	}()
 	l := r.paths
-	return r.path.Accept(a.ctx, l.listener, a.v.until, func(install peer.V3TestBrokerInstall) error {
+	return r.path.Accept(a.ctx, l.listener, a.v.until, func(install peer.V3BrokerInstall) error {
 		_, err := l.kickWith(a.ctx, a, start, install)
 		a.done()
 		done = true
@@ -133,8 +133,8 @@ func (a *pinLaunchV3) acceptPair() (peer.V3TestBrokerStream, error) {
 	})
 }
 
-func (a *pinLaunchV3) dialPair() (peer.V3TestBrokerStream, error) {
-	var zero peer.V3TestBrokerStream
+func (a *pinLaunchV3) dialPair() (peer.V3BrokerStream, error) {
+	var zero peer.V3BrokerStream
 	r := a.pair
 	if r == nil || r.paths != nil || a.v.response.role != v3Dial || !r.claimed.CompareAndSwap(false, true) {
 		return zero, errV3Association
@@ -153,7 +153,7 @@ func (a *pinLaunchV3) dialPair() (peer.V3TestBrokerStream, error) {
 	return zero, err
 }
 
-func (a *pinLaunchV3) openPair(ctx context.Context) (peer.V3TestBrokerStream, error) {
+func (a *pinLaunchV3) openPair(ctx context.Context) (peer.V3BrokerStream, error) {
 	// Use the pending peer's child, including shutdown of its owner.
 	a.ctx = ctx
 	if a.v.response.role == v3Listen {

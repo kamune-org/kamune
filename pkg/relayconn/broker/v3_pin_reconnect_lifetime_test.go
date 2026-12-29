@@ -31,14 +31,14 @@ func TestV3PinnedReconnectAbandonedLaunch(t *testing.T) {
 	result := func() error {
 		defer func() { a.NoError(trial.release(attempt)) }()
 		_, _, err := d.route.DialInterrupted(attempt, d.local.peers,
-			prior.hi.V3TestBrokerChat, true, d.check.verify,
-			func(ctx context.Context, order peer.V3TestBrokerRouteOrder) (peer.V3TestBrokerPairPath, peer.V3TestBrokerOpen, error) {
+			prior.hi.V3BrokerChat, true, d.check.verify,
+			func(ctx context.Context, order peer.V3BrokerRouteOrder) (peer.V3BrokerPairPath, peer.V3BrokerOpen, error) {
 				path, open, err := trial.register(ctx, order)
 				if err != nil {
 					return path, nil, err
 				}
 				cancel()
-				return path, func(ctx context.Context) (peer.V3TestBrokerStream, error) {
+				return path, func(ctx context.Context) (peer.V3BrokerStream, error) {
 					opened = true
 					return open(ctx)
 				}, nil
@@ -78,9 +78,9 @@ func TestV3PinnedReconnectTransfer(t *testing.T) {
 	entered, resume := l.pauseNew()
 	s := standingStartV3(t, ctx, l, l.check.verify)
 	standingLeaseV3(t, ctx, l, 1)
-	wait, err := s.wait(ctx, prior.lo.V3TestBrokerChat, false)
+	wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 	a.NoError(err)
-	client := d.startReconnect(ctx, prior.hi.V3TestBrokerChat)
+	client := d.startReconnect(ctx, prior.hi.V3BrokerChat)
 	select {
 	case <-entered:
 	case <-ctx.Done():
@@ -107,7 +107,7 @@ func TestV3PinnedReconnectTransfer(t *testing.T) {
 	second.discard()
 	_, _, err = second.restore(ctx, next)
 	a.ErrorIs(err, errV3Association)
-	_, err = next.wait(ctx, prior.lo.V3TestBrokerChat, false)
+	_, err = next.wait(ctx, prior.lo.V3BrokerChat, false)
 	a.Error(err)
 	a.Eventually(func() bool {
 		state := next.origin.peer
@@ -124,7 +124,7 @@ func TestV3PinnedReconnectTransfer(t *testing.T) {
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok)
-	a.True(x.chat.SameSession(prior.lo.V3TestBrokerChat))
+	a.True(x.chat.SameSession(prior.lo.V3BrokerChat))
 	a.Empty(s.total)
 	newTrafficV3(t, ctx, x.chat, y.chat)
 }
@@ -139,7 +139,7 @@ func TestV3PinnedReconnectDormant(t *testing.T) {
 			l, _ := f.newContacts(t, false)
 			s := standingStartV3(t, ctx, l, l.check.verify)
 			standingLeaseV3(t, ctx, l, 1)
-			wait, err := s.wait(ctx, prior.lo.V3TestBrokerChat, false)
+			wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
 			a.NoError(err)
 			switch what {
 			case "retired":
@@ -159,7 +159,7 @@ func TestV3PinnedReconnectDormant(t *testing.T) {
 				case "paths":
 					a.NoError(l.driver.paths.close(ctx))
 				case "superseded":
-					goal := pinTargetV3(t, serverAddrV3, engine.V3TestListen)
+					goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
 					goal.Automatic = true
 					setup := pinBeginV3(t, l.local.store.Brokers, goal, attest.PublicIdentity{})
 					setup.Cancel()
@@ -183,11 +183,11 @@ func TestV3PinnedReconnectDormant(t *testing.T) {
 					left := &newSideV3{registrationSideV3: &registrationSideV3{pinnedV3: p, route: active.origin.route}}
 					standingLeaseV3(t, ctx, left, 1)
 					d := newContactV3(f.freshDial(t, "192.0.2.81:7477"), f.dial, f.listen)
-					x := reconnectResultV3(t, ctx, d.startReconnect(ctx, prior.hi.V3TestBrokerChat))
+					x := reconnectResultV3(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
 					a.NoError(x.err)
 					y := standingResultV3(t, ctx, active)
 					a.NoError(y.err)
-					a.True(x.chat.SameSession(prior.hi.V3TestBrokerChat))
+					a.True(x.chat.SameSession(prior.hi.V3BrokerChat))
 					newTrafficV3(t, ctx, x.chat, y.chat)
 				}
 				if what == "socket" || what == "paths" || what == "superseded" {
@@ -228,7 +228,7 @@ func TestV3PinnedReconnectSpentDial(t *testing.T) {
 				pc.count = 1
 				pc.release <- io.ErrClosedPipe
 			}
-			goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+			goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 			goal.Automatic = true
 			driver := pinEndpointV3(t, pc, serverAddrV3, goal.Role)
 			p := pinOpenV3(t, driver, pinBeginV3(t, f.dial.store.Brokers, goal, attest.PublicIdentity{}))
@@ -255,7 +255,7 @@ func TestV3PinnedReconnectSpentDial(t *testing.T) {
 			case "foreign":
 				d.route = f.freshDial(t, "192.0.2.98:7491").route
 			}
-			client := d.startReconnect(caller, prior.hi.V3TestBrokerChat)
+			client := d.startReconnect(caller, prior.hi.V3BrokerChat)
 			var h *v3Handle
 			if what == "canceled lease" || what == "lost withdrawal" {
 				h = standingLeaseV3(t, ctx, d, 1)

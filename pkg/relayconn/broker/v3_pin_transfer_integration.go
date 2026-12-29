@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -14,7 +14,7 @@ import (
 // Hold only public evidence and a reference to the original setup
 // state across the decision. Leave all keys with the setup owner.
 type pinReadyV3 struct {
-	channel engine.V3TestBrokerChannel
+	channel engine.V3BrokerChannel
 	pending *v3Pending
 	until   time.Time
 }
@@ -28,8 +28,8 @@ func (p *pinFlightV3) readyLocked(s *v3Setup) (pinReadyV3, error) {
 		return pinReadyV3{}, errV3Ready
 	}
 	return pinReadyV3{
-		channel: engine.V3TestBrokerChannel{
-			V3TestBrokerAttempt: p.attempt, Channel: s.channel,
+		channel: engine.V3BrokerChannel{
+			V3BrokerAttempt: p.attempt, Channel: s.channel,
 			Observed: readAddressV3(s.pending.observed[:]),
 			Identity: s.peer, First: s.timeZero,
 			Age: s.limits.age, Idle: s.limits.idle, Records: s.limits.records, Bytes: s.limits.bytes,
@@ -128,16 +128,16 @@ func (p *pinFlightV3) adopt(caller context.Context) (*pinnedV3, error) {
 
 type pinAuthorityV3 struct {
 	v3Redacted
-	auth    engine.V3TestBrokerAuthority
-	channel engine.V3TestBrokerChannel
+	auth    engine.V3BrokerAuthority
+	channel engine.V3BrokerChannel
 	policy  v3AddressPolicy
 }
 
 func (p *pinAuthorityV3) role() byte {
 	switch p.channel.Role {
-	case engine.V3TestListen:
+	case engine.V3Listen:
 		return v3Listen
-	case engine.V3TestDial:
+	case engine.V3Dial:
 		return v3Dial
 	default:
 		return 0
@@ -162,8 +162,8 @@ type pinnedV3 struct {
 	v3Redacted
 	driver  *pinDriverV3
 	records v3Records
-	grant   engine.V3TestBrokerGrant
-	channel engine.V3TestBrokerChannel
+	grant   engine.V3BrokerGrant
+	channel engine.V3BrokerChannel
 	owner   *v3ClientOwner
 	life    context.Context
 	stop    context.CancelFunc

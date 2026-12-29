@@ -20,8 +20,8 @@ import (
 func restartNewV3(t *testing.T, n *udptest.Net, l, d chatLocalV3) (*pinnedV3, *pinnedV3) {
 	t.Helper()
 	serveV3(t, socketV3(t, n, serverAddrV3))
-	return newChannelV3(t, socketV3(t, n, clientAddrV3), l, engine.V3TestListen),
-		newChannelV3(t, socketV3(t, n, otherAddrV3), d, engine.V3TestDial)
+	return newChannelV3(t, socketV3(t, n, clientAddrV3), l, engine.V3Listen),
+		newChannelV3(t, socketV3(t, n, otherAddrV3), d, engine.V3Dial)
 }
 
 // Exit during a reversed-role exchange, without closing either store
@@ -66,7 +66,7 @@ func TestV3PinnedNewProcessExit(t *testing.T) {
 		lp, dp := restartNewV3(t, udptest.New(), left, right)
 		// Use valid fresh signaling on both sides. A dialer's orphan
 		// blocks selection itself, before registration can emit an RID.
-		goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+		goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 		route, err := dp.selectRoute(t.Context(), right.peers, left.id, goal)
 		a.ErrorIs(err, peerstate.ErrEligibility)
 		a.Zero(route)

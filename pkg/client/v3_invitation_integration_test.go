@@ -27,7 +27,7 @@ func TestV3InvitationApprovalScope(t *testing.T) {
 	defer d.Close()
 	raw, err := d.Identity().MarshalBinary()
 	a.NoError(err)
-	c, err := NewV3(t.Context(), Daemon, relayconn.V3TestClient{}, V3Keychain{})
+	c, err := NewV3(t.Context(), Daemon, relayconn.PublicV3Relay(), V3Keychain{})
 	a.NoError(err)
 	defer func() { a.NoError(c.Close()) }()
 	open := func() *V3Profile {

@@ -13,7 +13,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func brokerOwnerV3(t testing.TB) V3TestOwner {
+func brokerOwnerV3(t testing.TB) V3Owner {
 	t.Helper()
 	a := require.New(t)
 	o, err := V3TestMemory()
@@ -28,23 +28,23 @@ func TestV3BrokerConcreteOwner(t *testing.T) {
 	a := require.New(t)
 	x, y := brokerOwnerV3(t), brokerOwnerV3(t)
 	a.NoError(x.CheckBrokerOwner())
-	a.Error(V3TestOwner{}.CheckBrokerOwner())
-	for _, edit := range []func(*V3TestOwner){
-		func(o *V3TestOwner) { o.Brokers = y.Brokers },
-		func(o *V3TestOwner) { o.Key = y.Key },
-		func(o *V3TestOwner) { o.Pins = y.Pins },
-		func(o *V3TestOwner) { o.Ledger = y.Ledger },
-		func(o *V3TestOwner) { o.Ledger = V3TestLedger{} },
-		func(o *V3TestOwner) { o.Closer = y.Closer },
-		func(o *V3TestOwner) { o.Pins = wrappedPinsV3{x.Pins} },
-		func(o *V3TestOwner) { o.Pins = x.Brokers.store.pinsFor(peerpin.Contact{2}) },
+	a.Error(V3Owner{}.CheckBrokerOwner())
+	for _, edit := range []func(*V3Owner){
+		func(o *V3Owner) { o.Brokers = y.Brokers },
+		func(o *V3Owner) { o.Key = y.Key },
+		func(o *V3Owner) { o.Pins = y.Pins },
+		func(o *V3Owner) { o.Ledger = y.Ledger },
+		func(o *V3Owner) { o.Ledger = V3Ledger{} },
+		func(o *V3Owner) { o.Closer = y.Closer },
+		func(o *V3Owner) { o.Pins = wrappedPinsV3{x.Pins} },
+		func(o *V3Owner) { o.Pins = x.Brokers.store.pinsFor(peerpin.Contact{2}) },
 	} {
 		bad := x
 		edit(&bad)
 		a.Error(bad.CheckBrokerOwner())
 	}
 	l := activeBrokerTestV3(t, x.Brokers, 1, 1)
-	issue := func(b V3TestBrokers) (V3TestBrokerOrder, error) {
+	issue := func(b V3Brokers) (V3BrokerOrder, error) {
 		return b.IssueFor(l.owner, l.channel, l.service, uint64(time.Now().Unix()+60))
 	}
 	_, err := issue(y.Brokers)

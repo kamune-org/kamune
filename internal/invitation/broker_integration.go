@@ -1,10 +1,9 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package invitation
 
 import (
 	"context"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/brokerrid"
@@ -12,17 +11,17 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// V3TestBrokerLink holds a single use for the tagged client. Copies
+// V3BrokerLink holds a single use for the client. Copies
 // share consumption and erasure. The caller owns it exclusively until
 // transfer to a serialized registration. No token crosses this API.
-type V3TestBrokerLink struct {
+type V3BrokerLink struct {
 	secret
 	state   *brokerLink
 	attempt Attempt
 }
 
 // Attempt is immutable and survives erasure of the bearer.
-func (b V3TestBrokerLink) Attempt() Attempt { return b.attempt }
+func (b V3BrokerLink) Attempt() Attempt { return b.attempt }
 
 type brokerLink struct {
 	clock Window
@@ -30,18 +29,18 @@ type brokerLink struct {
 	issuing, used bool
 }
 
-// V3TestBrokerTarget is for local preflight only. The inviter digest
+// V3BrokerTarget is for local preflight only. The inviter digest
 // is always present, even when all its bytes are zero.
-type V3TestBrokerTarget struct {
+type V3BrokerTarget struct {
 	secret
 	Until    time.Time
 	Endpoint serviceaddr.Endpoint
 	Inviter  [32]byte
 }
 
-// V3TestBrokerRegistration carries only the input to one Register.
+// V3BrokerRegistration carries only the input to one Register.
 // Keep the same Clock while waiting, retrying and processing replies.
-type V3TestBrokerRegistration struct {
+type V3BrokerRegistration struct {
 	secret
 	Clock           Window
 	Attempt         Attempt
@@ -50,15 +49,15 @@ type V3TestBrokerRegistration struct {
 	Instance        [16]byte
 }
 
-// V3TestIssueBroker requires a verified listener, its immutable endpoint
+// V3IssueBroker requires a verified listener, its immutable endpoint
 // and its own active peer fingerprint. The client clock started at the
 // first Confirm. Check the requested UTC range before clamping by age.
-func V3TestIssueBroker(
+func V3IssueBroker(
 	now, hard time.Time, expiry uint64,
 	endpoint serviceaddr.Endpoint, inviter [32]byte,
-) (V3TestBrokerLink, error) {
-	var zero V3TestBrokerLink
-	if !testing.Testing() || endpoint.Transport() != serviceaddr.UDP {
+) (V3BrokerLink, error) {
+	var zero V3BrokerLink
+	if endpoint.Transport() != serviceaddr.UDP {
 		return zero, ErrLink
 	}
 	l, err := (lifetime{uint64(now.Unix()), expiry}).capAt(now, maximum, hard)
@@ -74,7 +73,7 @@ func V3TestIssueBroker(
 		return zero, err
 	}
 	defer clear(ticket.raw[:])
-	return V3TestBrokerLink{attempt: newAttempt(), state: &brokerLink{
+	return V3BrokerLink{attempt: newAttempt(), state: &brokerLink{
 		payload: payload{
 			endpoint: endpoint, window: l, ticket: ticket, inviter: inviter,
 		},
@@ -82,18 +81,10 @@ func V3TestIssueBroker(
 	}}, nil
 }
 
-// V3TestParseBroker starts the redemption clock before any setup.
-func V3TestParseBroker(text string, now time.Time) (V3TestBrokerLink, error) {
-	return V3TestImportBroker(context.Background(), text, now)
-}
-
-func V3TestImportBroker(
+func V3ImportBroker(
 	ctx context.Context, text string, now time.Time,
-) (V3TestBrokerLink, error) {
-	var zero V3TestBrokerLink
-	if !testing.Testing() {
-		return zero, ErrLink
-	}
+) (V3BrokerLink, error) {
+	var zero V3BrokerLink
 	p, d, err := imported(ctx, text, now)
 	defer p.discard()
 	if err != nil {
@@ -103,23 +94,23 @@ func V3TestImportBroker(
 		return zero, ErrLink
 	}
 	s := &brokerLink{payload: p, clock: Window{d: d}}
-	return V3TestBrokerLink{attempt: newAttempt(), state: s}, nil
+	return V3BrokerLink{attempt: newAttempt(), state: s}, nil
 }
 
 // Destination does not disclose a routing credential or grant trust.
-func (b V3TestBrokerLink) Destination(
+func (b V3BrokerLink) Destination(
 	now time.Time,
-) (V3TestBrokerTarget, error) {
+) (V3BrokerTarget, error) {
 	s := b.state
 	if s == nil || s.issuing || s.used {
-		return V3TestBrokerTarget{}, ErrLink
+		return V3BrokerTarget{}, ErrLink
 	}
 	end, err := s.clock.Until(now)
 	if err != nil {
 		b.Discard()
-		return V3TestBrokerTarget{}, err
+		return V3BrokerTarget{}, err
 	}
-	return V3TestBrokerTarget{
+	return V3BrokerTarget{
 		Endpoint: s.endpoint, Inviter: s.inviter, Until: end,
 	}, nil
 }
@@ -127,11 +118,11 @@ func (b V3TestBrokerLink) Destination(
 // Register is invoked only by the verified service owner. Require the
 // original endpoint, full role-specific service ID and deployment pin.
 // Never pass the dial token to the retry machinery.
-func (b V3TestBrokerLink) Register(
+func (b V3BrokerLink) Register(
 	now time.Time, listen bool, endpoint serviceaddr.Endpoint,
 	deployment attest.PublicIdentity, service [32]byte,
-) (V3TestBrokerRegistration, error) {
-	var zero V3TestBrokerRegistration
+) (V3BrokerRegistration, error) {
+	var zero V3BrokerRegistration
 	s := b.state
 	if s == nil || s.used || b.attempt == (Attempt{}) {
 		return zero, ErrLink
@@ -163,7 +154,7 @@ func (b V3TestBrokerLink) Register(
 	}
 	defer clear(rid[:])
 	keep = listen
-	return V3TestBrokerRegistration{
+	return V3BrokerRegistration{
 		Attempt: b.attempt, RID: rid, Instance: s.instance, Clock: s.clock,
 		Created: s.window.created, Expiry: s.window.expiry,
 	}, nil
@@ -171,7 +162,7 @@ func (b V3TestBrokerLink) Register(
 
 // Share serializes only an authenticated binding on this exact clock.
 // The owner must also authorize the live handle and lease at release.
-func (b V3TestBrokerLink) Share(
+func (b V3BrokerLink) Share(
 	now time.Time, w Window, instance [16]byte, expiry uint64,
 ) (string, error) {
 	s := b.state
@@ -190,7 +181,7 @@ func (b V3TestBrokerLink) Share(
 
 // Discard erases every alias. An already transferred Window can still
 // bound a committed result which is in flight when the lease ends.
-func (b V3TestBrokerLink) Discard() {
+func (b V3BrokerLink) Discard() {
 	if s := b.state; s != nil {
 		*s = brokerLink{used: true}
 	}

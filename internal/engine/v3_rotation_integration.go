@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -26,13 +26,13 @@ type v3RotationStage struct {
 }
 
 func (f *V3File) Rotate(
-	ctx context.Context, o *V3TestOwner, old, next []byte,
+	ctx context.Context, o *V3Owner, old, next []byte,
 ) (*V3File, error) {
 	return f.rotate(ctx, o, old, next, stageV3Rotation)
 }
 
 func (f *V3File) rotate(
-	ctx context.Context, o *V3TestOwner, old, next []byte,
+	ctx context.Context, o *V3Owner, old, next []byte,
 	stage func(*V3File) (*v3RotationStage, error),
 ) (*V3File, error) {
 	if f == nil || o == nil || o.file != f {

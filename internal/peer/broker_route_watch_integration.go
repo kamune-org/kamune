@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -12,18 +12,18 @@ import (
 // An observation of irreversible local loss only. The broker driver
 // must separately verify the original service activation at the same
 // instant. Keep no peer, store, service, context or signing reference.
-type V3TestBrokerRouteWatch struct {
+type V3BrokerRouteWatch struct {
 	routingSecret
 	owner, pair, disabled, canceled <-chan struct{}
 	end                             time.Time
 }
 
-func (q *brokerRouteOrder) watch() V3TestBrokerRouteWatch {
+func (q *brokerRouteOrder) watch() V3BrokerRouteWatch {
 	if q == nil || q.choice == nil {
-		return V3TestBrokerRouteWatch{}
+		return V3BrokerRouteWatch{}
 	}
 	c := q.choice
-	return V3TestBrokerRouteWatch{
+	return V3BrokerRouteWatch{
 		owner: c.ownerDone, pair: c.pair.Done(), disabled: c.disabled,
 		canceled: q.canceled, end: q.end,
 	}
@@ -32,10 +32,10 @@ func (q *brokerRouteOrder) watch() V3TestBrokerRouteWatch {
 // Observe lets an explicitly selected listener wait between orders.
 // Reject a foreign peer owner before preparing any routing credential.
 // This observation cannot authorize a registration or a peer setup.
-func (o V3TestBrokerRouteOrder) Observe(
-	b V3TestBrokerPeers,
-) (V3TestBrokerRouteWatch, error) {
-	var zero V3TestBrokerRouteWatch
+func (o V3BrokerRouteOrder) Observe(
+	b V3BrokerPeers,
+) (V3BrokerRouteWatch, error) {
+	var zero V3BrokerRouteWatch
 	q := o.order
 	if q == nil || q.choice == nil || b.peers == nil ||
 		q.choice.peers != b.peers || q.spent.Load() {
@@ -52,16 +52,16 @@ func (o V3TestBrokerRouteOrder) Observe(
 	return w, nil
 }
 
-func (r V3TestBrokerRouteLife) Watch() V3TestBrokerRouteWatch {
+func (r V3BrokerRouteLife) Watch() V3BrokerRouteWatch {
 	return r.order.watch()
 }
 
-func (w V3TestBrokerRouteWatch) Deadline() time.Time {
+func (w V3BrokerRouteWatch) Deadline() time.Time {
 	return w.end
 }
 
 // Use the service's decision instant, even if a timer has not run.
-func (w V3TestBrokerRouteWatch) CheckAt(at time.Time) error {
+func (w V3BrokerRouteWatch) CheckAt(at time.Time) error {
 	if w.owner == nil || w.pair == nil || w.disabled == nil ||
 		w.canceled == nil || w.end.IsZero() || at.IsZero() {
 		return ErrRouting
@@ -85,13 +85,13 @@ func (w V3TestBrokerRouteWatch) CheckAt(at time.Time) error {
 
 // Wake blocked work even under silence. A false result means the
 // broker already released the operation. Decisions still use CheckAt.
-func (w V3TestBrokerRouteWatch) Wait(stop <-chan struct{}) bool {
+func (w V3BrokerRouteWatch) Wait(stop <-chan struct{}) bool {
 	return w.WaitForDispatch(stop, nil)
 }
 
 // Wake a waiting installer or dialer without transferring the channel
 // lock. Supersession no longer applies after insertion.
-func (w V3TestBrokerRouteWatch) WaitForDispatch(
+func (w V3BrokerRouteWatch) WaitForDispatch(
 	stop, superseded <-chan struct{},
 ) bool {
 	if w.CheckAt(time.Now()) != nil {

@@ -64,7 +64,7 @@ func TestV3PinnedStandingExchange(t *testing.T) {
 	defer cancel()
 	var calls, notices, acks, accepts, kicks atomic.Int32
 	entered, resume := make(chan struct{}), make(chan struct{})
-	verify := func(ctx context.Context, c peer.V3TestBrokerComparison) error {
+	verify := func(ctx context.Context, c peer.V3BrokerComparison) error {
 		if c != l.check.want {
 			return peer.ErrVerification
 		}
@@ -154,7 +154,7 @@ func TestV3PinnedStandingExchange(t *testing.T) {
 	prior.checkPair(t)
 	newTrafficV3(t, ctx, x.chat, one.chat)
 	newTrafficV3(t, ctx, y.chat, b.chat)
-	newTrafficV3(t, ctx, prior.lo.V3TestBrokerChat, prior.hi.V3TestBrokerChat)
+	newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 }
 
 func TestV3PinnedStandingUnread(t *testing.T) {

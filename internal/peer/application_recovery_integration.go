@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -13,27 +13,27 @@ import (
 // A local choice made before dialing, listening or contacting a service.
 // No approval travels with this snapshot. Reopening, changing the pin or
 // changing the pair makes it stale, including during invitation review.
-type V3TestPairCheck struct {
+type V3PairCheck struct {
 	routingSecret
-	selection V3TestRevocation
+	selection V3Revocation
 	mode      requestMode
 	side      role
 }
 
-func (a *V3TestApplication) SelectPairCheck(
+func (a *V3Application) SelectPairCheck(
 	ctx context.Context, id attest.PublicIdentity, listen, recheck bool,
-) (V3TestPairCheck, error) {
+) (V3PairCheck, error) {
 	r, err := a.SelectRevocation(ctx, id)
 	if err != nil {
-		return V3TestPairCheck{}, err
+		return V3PairCheck{}, err
 	}
-	q := V3TestPairCheck{selection: r, mode: wantRecovery, side: dialer}
+	q := V3PairCheck{selection: r, mode: wantRecovery, side: dialer}
 	if listen {
 		q.side = listener
 	}
 	if recheck {
 		if !r.Paired() {
-			return V3TestPairCheck{}, ErrPairState
+			return V3PairCheck{}, ErrPairState
 		}
 		q.mode = wantNew
 	}
@@ -42,15 +42,15 @@ func (a *V3TestApplication) SelectPairCheck(
 
 type checkChoice struct {
 	approve func(context.Context) error
-	check   V3TestPairCheck
+	check   V3PairCheck
 	used    atomic.Bool
 }
 
 // Only the arranged TCP opener and the one-time invitation order
 // constructor consume this view. A reusable route never inherits it.
-func (a *V3TestApplication) ForPairCheck(
-	q V3TestPairCheck, approve func(context.Context) error,
-) (*V3TestApplication, error) {
+func (a *V3Application) ForPairCheck(
+	q V3PairCheck, approve func(context.Context) error,
+) (*V3Application, error) {
 	if q.selection.owner != a.relay.peers.owner || approve == nil {
 		return nil, ErrPairState
 	}

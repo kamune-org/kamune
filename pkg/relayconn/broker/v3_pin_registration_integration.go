@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -13,12 +13,12 @@ import (
 // One explicit paired registration. The order already captures the
 // original caller's cancellation and deadline. Do not borrow a caller
 // context for a shared registration scheduler or a withdrawal.
-func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3TestBrokerRouteOrder) (*v3Handle, error) {
+func (p *pinnedV3) registerRoute(caller context.Context, order peer.V3BrokerRouteOrder) (*v3Handle, error) {
 	return p.registerForSeat(caller, order, nil)
 }
 
 func (p *pinnedV3) registerForSeat(
-	caller context.Context, order peer.V3TestBrokerRouteOrder, seat *pinStandingSeatV3,
+	caller context.Context, order peer.V3BrokerRouteOrder, seat *pinStandingSeatV3,
 ) (*v3Handle, error) {
 	prep, err := p.prepareFor(order, seat)
 	if err != nil {
@@ -120,7 +120,7 @@ func (p *pinnedV3) registerPrepared(
 // wait. A release can race this wake. Only the exact owner may act.
 // Always recheck synchronously in the channel and result transitions.
 func (p *pinnedV3) watchRoute(
-	g *v3RouteGuard, watch peer.V3TestBrokerRouteWatch, cancel context.CancelFunc,
+	g *v3RouteGuard, watch peer.V3BrokerRouteWatch, cancel context.CancelFunc,
 ) {
 	defer func() { <-p.run.watches }()
 	lost := watch.Wait(g.stop)

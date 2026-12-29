@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -14,43 +14,43 @@ import (
 // protocol owner holds its channel lock across this call and retirement.
 // No received packet, uncertain operation or closed grant can mint it.
 // Possession permits one attempt at setup, never a registration.
-type V3TestBrokerRestart struct {
-	testBrokerSecret
-	request *testBrokerRestart
+type V3BrokerRestart struct {
+	v3BrokerSecret
+	request *v3BrokerRestart
 }
 
-type testBrokerRestart struct {
-	old  *testBrokerAuthority
+type v3BrokerRestart struct {
+	old  *v3BrokerAuthority
 	used atomic.Bool
 }
 
-func (a V3TestBrokerAuthority) SignalLoss(
-	ch V3TestBrokerChannel, id [32]byte,
-) (V3TestBrokerRestart, error) {
-	var zero V3TestBrokerRestart
+func (a V3BrokerAuthority) SignalLoss(
+	ch V3BrokerChannel, id [32]byte,
+) (V3BrokerRestart, error) {
+	var zero V3BrokerRestart
 	if _, err := a.Decide(ch, id); err != nil {
 		return zero, err
 	}
 	b := a.active
-	if ch.Role != V3TestListen || !b.current.Associated() ||
+	if ch.Role != V3Listen || !b.current.Associated() ||
 		!b.restarting.CompareAndSwap(false, true) {
 		return zero, ErrV3Grant
 	}
-	return V3TestBrokerRestart{request: &testBrokerRestart{old: b}}, nil
+	return V3BrokerRestart{request: &v3BrokerRestart{old: b}}, nil
 }
 
 // A new channel inherits no credentials or counters. Remember only
 // constraints on the socket, setup and channel identities. Retain no
 // chain of past activations.
-type testBrokerPredecessor struct {
+type v3BrokerPredecessor struct {
 	setup   *v3Ticket
 	lost    <-chan struct{}
-	attempt V3TestBrokerAttempt
+	attempt V3BrokerAttempt
 	channel [16]byte
 }
 
-func (p *testBrokerPredecessor) accepts(
-	next V3TestBrokerAttempt, lost <-chan struct{},
+func (p *v3BrokerPredecessor) accepts(
+	next V3BrokerAttempt, lost <-chan struct{},
 ) bool {
 	if p == nil {
 		return true
@@ -65,10 +65,10 @@ func (p *testBrokerPredecessor) accepts(
 // identity alone. Compare the original post-adoption pin, revision,
 // installation, endpoint association and open lifetime inside the
 // same transaction that issues the new automatic setup.
-func (r V3TestBrokerRestart) Begin(
-	ctx context.Context, retired V3TestBrokerGrant,
-) (V3TestBrokerSetup, error) {
-	var zero V3TestBrokerSetup
+func (r V3BrokerRestart) Begin(
+	ctx context.Context, retired V3BrokerGrant,
+) (V3BrokerSetup, error) {
+	var zero V3BrokerSetup
 	at := time.Now()
 	q, b := r.request, retired.binding
 	if q == nil || !q.used.CompareAndSwap(false, true) || b == nil {
@@ -99,11 +99,11 @@ func (r V3TestBrokerRestart) Begin(
 	if err != nil {
 		return zero, err
 	}
-	return V3TestBrokerSetup{
+	return V3BrokerSetup{
 		store: s, ticket: t,
-		restart: &testBrokerPredecessor{
+		restart: &v3BrokerPredecessor{
 			setup: old.setup, lost: old.lost,
-			attempt: old.channel.V3TestBrokerAttempt, channel: old.channel.Channel,
+			attempt: old.channel.V3BrokerAttempt, channel: old.channel.Channel,
 		},
 	}, nil
 }

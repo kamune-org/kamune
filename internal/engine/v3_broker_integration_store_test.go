@@ -16,7 +16,7 @@ func TestV3BrokerSealedSocketLoss(t *testing.T) {
 	for _, after := range []bool{false, true} {
 		a := require.New(t)
 		s, path, pass := testV3Writer(t)
-		b := V3TestBrokers{store: s}
+		b := V3Brokers{store: s}
 		goal, route := brokerTestPath(t)
 		id := syntheticV3Peer(t, 16)
 		lost := make(chan struct{})
@@ -59,7 +59,7 @@ func TestV3BrokerSealedSocketLoss(t *testing.T) {
 func TestV3BrokerSameIdentityAfterReopen(t *testing.T) {
 	a := require.New(t)
 	s, path, pass := testV3Writer(t)
-	old, err := v3TestOwner(s, nil)
+	old, err := newV3Owner(s, nil)
 	a.NoError(err)
 	id := old.Key.Identity()
 	before, err := old.Pins.Snapshot(t.Context())

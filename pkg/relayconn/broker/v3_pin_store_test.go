@@ -28,7 +28,7 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	b := o.Brokers
 	s := serveV3(t, loopbackV3(t))
-	goal := pinTargetV3(t, s.local, engine.V3TestListen)
+	goal := pinTargetV3(t, s.local, engine.V3Listen)
 	fp, err := s.signer.Identity().DeploymentFingerprint()
 	a.NoError(err)
 	digest := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(fp[:])
@@ -57,7 +57,7 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	a.NoError(err)
 	defer func() { a.NoError(next.Close()) }()
 	_, err = next.Brokers.Approve(q, q.Candidate())
-	a.ErrorIs(err, engine.ErrV3TestOnly)
+	a.ErrorIs(err, engine.ErrV3Owner)
 	goal.Automatic = true
 	fresh := pinOpenV3(t, d, pinBeginV3(t, next.Brokers, goal, attest.PublicIdentity{}))
 	a.NotEqual(live.channel.Attempt, fresh.channel.Attempt)
@@ -67,7 +67,7 @@ func TestV3PinnedSealedUDP(t *testing.T) {
 	// An explicit replacement commits this endpoint and pin together.
 	replacement := otherDeploymentV3(t)
 	second := serveAsV3(t, loopbackV3(t), replacement.Broker())
-	selected := pinTargetV3(t, second.local, engine.V3TestDial)
+	selected := pinTargetV3(t, second.local, engine.V3Dial)
 	proposal, err := next.Brokers.Replace(t.Context(), selected, replacement.Identity())
 	a.NoError(err)
 	ticket, err := next.Brokers.Approve(proposal, replacement.Identity())
@@ -103,7 +103,7 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 	for _, name := range []string{"memory", "sealed"} {
 		b.Run(name, func(b *testing.B) {
 			a := require.New(b)
-			var pins engine.V3TestBrokers
+			var pins engine.V3Brokers
 			if name == "memory" {
 				pins = pinPortV3(b)
 			} else {
@@ -117,7 +117,7 @@ func BenchmarkV3PinnedSetup(b *testing.B) {
 			}
 			n := udptest.New()
 			s := serveV3(b, socketV3(b, n, serverAddrV3))
-			goal := pinTargetV3(b, s.local, engine.V3TestListen)
+			goal := pinTargetV3(b, s.local, engine.V3Listen)
 			prime := pinEndpointV3(b, socketV3(b, n, clientAddrV3), s.local, goal.Role)
 			pinOpenV3(b, prime, pinBeginV3(b, pins, goal, s.signer.Identity())).close()
 			var i int

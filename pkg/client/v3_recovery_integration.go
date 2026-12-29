@@ -20,8 +20,8 @@ type v3PairCheck struct {
 
 func (p *V3Profile) pairCheck(
 	ctx context.Context, contact, purpose string, listen bool,
-) (peer.V3TestPairCheck, attest.PublicIdentity, error) {
-	var zero peer.V3TestPairCheck
+) (peer.V3PairCheck, attest.PublicIdentity, error) {
+	var zero peer.V3PairCheck
 	ref, err := contactRef(contact)
 	if err != nil || purpose != "recovery" && purpose != "recheck" {
 		return zero, attest.PublicIdentity{}, ErrV3Request
@@ -30,7 +30,7 @@ func (p *V3Profile) pairCheck(
 	if err != nil {
 		return zero, id, err
 	}
-	a, err := p.ForContact(ref)
+	a, err := p.app.ForContact(ref)
 	if err != nil {
 		return zero, id, err
 	}
@@ -39,7 +39,7 @@ func (p *V3Profile) pairCheck(
 }
 
 func (x *v3Chat) selectCheck(
-	q peer.V3TestPairCheck, id attest.PublicIdentity, purpose string,
+	q peer.V3PairCheck, id attest.PublicIdentity, purpose string,
 ) error {
 	app, err := x.app.ForPairCheck(q, func(parent context.Context) error {
 		ctx, stop := context.WithTimeout(parent, 2*time.Minute)

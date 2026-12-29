@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package relayconn
 
@@ -22,17 +22,17 @@ import (
 
 // Local configuration. No certificate or access credential comes from
 // a deployment fingerprint, imported address or invitation.
-type V3TestClient struct {
+type V3Client struct {
 	Certificate *x509.Certificate
-	Access      relayleg.V3TestAccess
+	Access      relayleg.ServiceAccess
 	// Local authorization for this credential, never learned from a
 	// handshake, imported link, saved route or deployment fingerprint.
 	AccessEndpoint serviceaddr.Endpoint
 }
 
-type V3TestRefusalError struct{ Reason relaywire.Reason }
+type V3RefusalError struct{ Reason relaywire.Reason }
 
-func (e *V3TestRefusalError) Error() string {
+func (e *V3RefusalError) Error() string {
 	return "relay refused registration"
 }
 
@@ -43,17 +43,17 @@ var (
 
 // Check validates the local policy before starting a client. The
 // actual route is checked again for every carrier, including retries.
-func (c V3TestClient) Check() error {
+func (c V3Client) Check() error {
 	if c.AccessEndpoint.Transport() == serviceaddr.UDP {
 		return serviceaddr.ErrEndpoint
 	}
 	return c.Access.CheckClient(c.AccessEndpoint != (serviceaddr.Endpoint{}))
 }
 
-func (c V3TestClient) open(
+func (c V3Client) open(
 	ctx context.Context, key serviceaddr.Key,
-) (relayleg.V3TestCarrier, error) {
-	var zero relayleg.V3TestCarrier
+) (relayleg.ServiceCarrier, error) {
+	var zero relayleg.ServiceCarrier
 	if err := c.Check(); err != nil {
 		return zero, err
 	}
@@ -90,7 +90,7 @@ func (c V3TestClient) open(
 		if err != nil {
 			return zero, err
 		}
-		return relayleg.V3TestStream(conn), nil
+		return relayleg.StreamCarrier(conn), nil
 	case serviceaddr.WS, serviceaddr.WSS:
 		if u.Path == "" {
 			u.Path = "/ws"
@@ -106,7 +106,7 @@ func (c V3TestClient) open(
 		if err != nil {
 			return zero, err
 		}
-		return relayleg.V3TestSocket(conn), nil
+		return relayleg.SocketCarrier(conn), nil
 	default:
 		return zero, serviceaddr.ErrEndpoint
 	}
@@ -115,10 +115,10 @@ func (c V3TestClient) open(
 // Connect claims one setup including the carrier. A discovery prompt
 // returns only after the provisional connection has been destroyed.
 // An authenticated refusal is distinct from loss after submission.
-func (c V3TestClient) Connect(
-	setup engine.V3TestRelaySetup, token engine.V3TestRelayToken,
-) (*V3TestConn, engine.V3TestRelayQuestion, error) {
-	var none engine.V3TestRelayQuestion
+func (c V3Client) Connect(
+	setup engine.V3RelaySetup, token engine.V3RelayToken,
+) (*V3Conn, engine.V3RelayQuestion, error) {
+	var none engine.V3RelayQuestion
 	lost := make(chan struct{})
 	x, err := setup.Claim(lost)
 	if err != nil {
@@ -163,7 +163,7 @@ func (c V3TestClient) Connect(
 		return nil, none, errors.Join(ErrV3Outcome, err)
 	}
 	if refusal, ok := f.(relaywire.Refused); ok {
-		return nil, none, &V3TestRefusalError{Reason: refusal.Reason}
+		return nil, none, &V3RefusalError{Reason: refusal.Reason}
 	}
 	ack, ok := f.(relaywire.Registered)
 	if !ok {
@@ -182,5 +182,5 @@ func (c V3TestClient) Connect(
 		return nil, none, err
 	}
 	handed = true
-	return newV3TestConn(ctx, r, g, lost, ack), none, nil
+	return newV3Conn(ctx, r, g, lost, ack), none, nil
 }

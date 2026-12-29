@@ -18,7 +18,7 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func rotationV3Owner(t *testing.T) (*V3File, V3TestOwner, []byte) {
+func rotationV3Owner(t *testing.T) (*V3File, V3Owner, []byte) {
 	t.Helper()
 	a := require.New(t)
 	old := []byte("synthetic old")

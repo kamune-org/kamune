@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -6,26 +6,24 @@ import (
 	"context"
 	"errors"
 	"net"
-	"testing"
 
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Local policy for one broker. The test harness can supply pre-bound
-// kernel sockets. No match response can select the policy or factory.
-type V3TestClient struct {
-	Socket            func(context.Context) (net.PacketConn, error)
+// Local policy for one broker. Responses cannot override it.
+type V3Client struct {
+	socket            func(context.Context) (net.PacketConn, error)
 	AllowPrivatePeers bool
 }
 
 // Keep only the post-adoption installation revision and local socket
 // policy. Never retain a registration, invitation or broker channel.
-type V3TestRoute struct {
+type V3Route struct {
 	v3Redacted
-	client V3TestClient
-	origin engine.V3TestBrokerOrigin
+	client V3Client
+	origin engine.V3BrokerOrigin
 }
 
 var (
@@ -37,12 +35,9 @@ var (
 	ErrV3Path      = errors.New("broker path failed")
 )
 
-func (c V3TestClient) fresh(
-	setup engine.V3TestBrokerSetup,
+func (c V3Client) fresh(
+	setup engine.V3BrokerSetup,
 ) (pinFreshDialV3, error) {
-	if !testing.Testing() {
-		return pinFreshDialV3{}, engine.ErrV3TestOnly
-	}
 	remote, err := setup.Resolve()
 	if err != nil {
 		return pinFreshDialV3{}, err
@@ -52,16 +47,16 @@ func (c V3TestClient) fresh(
 	if err != nil {
 		return pinFreshDialV3{}, err
 	}
-	if c.Socket == nil {
-		c.Socket = func(ctx context.Context) (net.PacketConn, error) {
+	if c.socket == nil {
+		c.socket = func(ctx context.Context) (net.PacketConn, error) {
 			return new(net.ListenConfig).ListenPacket(ctx, "udp4", "0.0.0.0:0")
 		}
 	}
-	return pinFreshDialV3{socket: c.Socket, policy: policy}, nil
+	return pinFreshDialV3{socket: c.socket, policy: policy}, nil
 }
 
 func (f pinFreshDialV3) driver(
-	ctx context.Context, role engine.V3TestBrokerRole,
+	ctx context.Context, role engine.V3BrokerRole,
 ) (*pinDriverV3, error) {
 	pc, err := f.socket(ctx)
 	if err != nil {
@@ -78,9 +73,9 @@ func (f pinFreshDialV3) driver(
 }
 
 func (f pinFreshDialV3) listener(
-	ctx context.Context, setup engine.V3TestBrokerSetup, trial bool,
+	ctx context.Context, setup engine.V3BrokerSetup, trial bool,
 ) (*pinnedV3, *pinPathsV3, error) {
-	d, err := f.driver(ctx, engine.V3TestListen)
+	d, err := f.driver(ctx, engine.V3Listen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,12 +100,12 @@ func (f pinFreshDialV3) listener(
 	return p, paths, nil
 }
 
-func (p *pinnedV3) origin() (engine.V3TestBrokerOrigin, error) {
+func (p *pinnedV3) origin() (engine.V3BrokerOrigin, error) {
 	p.owner.c.mu.Lock()
 	defer p.owner.c.mu.Unlock()
 	a, err := p.authorityLocked()
 	if err != nil {
-		return engine.V3TestBrokerOrigin{}, err
+		return engine.V3BrokerOrigin{}, err
 	}
 	return a.auth.Origin(), nil
 }
@@ -140,20 +135,20 @@ func (p *pinnedV3) failure(h *v3Handle, err error) error {
 
 // A listener publishes only the capability to ask the live lease for
 // a share. The importer spends the approved preview bound to ctx.
-func (c V3TestClient) Invite(
-	ctx context.Context, app *peer.V3TestApplication,
-	target engine.V3TestBrokerTarget, deployment attest.PublicIdentity,
+func (c V3Client) Invite(
+	ctx context.Context, app *peer.V3Application,
+	target engine.V3BrokerTarget, deployment attest.PublicIdentity,
 	expiry uint64, established func(), ready func(uint64, func() (string, error)),
-) (peer.V3TestBrokerChat, V3TestRoute, error) {
-	var zero peer.V3TestBrokerChat
-	var route V3TestRoute
+) (peer.V3BrokerChat, V3Route, error) {
+	var zero peer.V3BrokerChat
+	var route V3Route
 	if target.Automatic {
 		return zero, route, errV3Source
 	}
 	route.client = c
 	peers, services, verify := app.Broker()
 	var empty attest.PublicIdentity
-	if target.Role == engine.V3TestDial {
+	if target.Role == engine.V3Dial {
 		q, setup, order, err := peers.Redeem(
 			ctx, target, deployment, empty, "", verify,
 		)
@@ -186,7 +181,7 @@ func (c V3TestClient) Invite(
 		chat, err := k.dial()
 		return chat, route, k.p.failure(k.h, err)
 	}
-	if target.Role != engine.V3TestListen || ready == nil {
+	if target.Role != engine.V3Listen || ready == nil {
 		return zero, route, errV3Association
 	}
 	setup, err := services.Issue(ctx, target, deployment)
@@ -231,17 +226,17 @@ func (c V3TestClient) Invite(
 	return chat, route, p.failure(k.h, err)
 }
 
-func (r V3TestRoute) Resume(
-	ctx context.Context, app *peer.V3TestApplication,
-	previous peer.V3TestBrokerChat, deny bool,
-) (peer.V3TestBrokerChat, error) {
+func (r V3Route) Resume(
+	ctx context.Context, app *peer.V3Application,
+	previous peer.V3BrokerChat, deny bool,
+) (peer.V3BrokerChat, error) {
 	return app.ResumeBroker(ctx, previous, r.origin, deny,
 		r.client.listen, r.client.dial)
 }
 
-func (c V3TestClient) dial(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+func (c V3Client) dial(
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	f, err := c.fresh(setup)
 	if err != nil {
@@ -252,16 +247,16 @@ func (c V3TestClient) dial(
 
 // One authenticated registration per candidate. An accepted KCP path
 // keeps the socket after the signaling reader and listener retire.
-func (c V3TestClient) listen(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+func (c V3Client) listen(
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
 ) error {
 	return c.listenOnce(ctx, setup, bind, consume, true)
 }
 
-func (c V3TestClient) listenOnce(
-	ctx context.Context, setup engine.V3TestBrokerSetup,
-	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume, resume bool,
+func (c V3Client) listenOnce(
+	ctx context.Context, setup engine.V3BrokerSetup,
+	bind peer.V3BrokerBind, consume peer.V3BrokerConsume, resume bool,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {

@@ -23,10 +23,10 @@ func TestV3ReviewedDeployment(t *testing.T) {
 	s := o.Brokers.store
 	ctx := t.Context()
 	ref := servicepin.Installation{1}
-	rt := V3TestRelayTarget{Address: targetV3(t, serviceaddr.Relay).address,
+	rt := V3RelayTarget{Address: targetV3(t, serviceaddr.Relay).address,
 		Installation: ref, Mode: relaywire.Create}
-	bt := V3TestBrokerTarget{Address: targetV3(t, serviceaddr.Broker).address,
-		Installation: ref, Role: V3TestListen}
+	bt := V3BrokerTarget{Address: targetV3(t, serviceaddr.Broker).address,
+		Installation: ref, Role: V3Listen}
 	until := uint64(time.Now().Unix() + 120)
 	one, two, three := syntheticV3Peer(t, 14), syntheticV3Peer(t, 15), syntheticV3Peer(t, 16)
 	before := serviceReadV3(t, s, ref, rt.Address.Key())

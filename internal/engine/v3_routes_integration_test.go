@@ -18,12 +18,12 @@ import (
 func TestV3SavedRoute(t *testing.T) {
 	a := require.New(t)
 	store, path, pass := testV3Writer(t)
-	o, err := v3TestOwner(store, nil)
+	o, err := newV3Owner(store, nil)
 	a.NoError(err)
 	a.NoError(o.Ledger.EnableClient(2))
 	p := pairForBrokerV3(t, o)
 	const role = serviceaddr.Broker
-	e := V3TestEndpoint{Address: p.target.Address, Installation: p.target.Installation, AllowPrivatePeers: true}
+	e := V3Endpoint{Address: p.target.Address, Installation: p.target.Installation, AllowPrivatePeers: true}
 	_, err = p.Ledger.Rendezvous(serviceaddr.Relay, &e)
 	a.ErrorIs(err, ErrV3ServiceTrust)
 	for _, address := range []string{"udp://192.0.2.1:9001", e.Address.String() + "?dp=d1-" + strings.Repeat("a", 52)} {
@@ -53,7 +53,7 @@ func TestV3SavedRoute(t *testing.T) {
 			continue
 		}
 		a.True(got.Endpoint == e && got.Pin == r.pin)
-		r.target.Role, r.target.Automatic = V3TestDial, true
+		r.target.Role, r.target.Automatic = V3Dial, true
 		pref, err := r.Ledger.SelectBrokerDial(t.Context(), r.Brokers, r.pin, r.target)
 		a.NoError(err)
 		a.True(got.Broker(pref))
@@ -66,7 +66,7 @@ func TestV3SavedRoute(t *testing.T) {
 		}))
 		_, err = r.Ledger.Rendezvous(role, nil)
 		a.ErrorIs(err, peerstate.ErrStale)
-		_, err = r.Ledger.Rendezvous(role, &V3TestEndpoint{})
+		_, err = r.Ledger.Rendezvous(role, &V3Endpoint{})
 		a.NoError(err)
 		got, err = r.Ledger.Rendezvous(role, nil)
 		a.NoError(err)
@@ -105,7 +105,7 @@ func TestV3RouteEncoding(t *testing.T) {
 func TestV3ContactsWithoutHistory(t *testing.T) {
 	a := require.New(t)
 	store, path, pass := testV3Writer(t)
-	o, err := v3TestOwner(store, nil)
+	o, err := newV3Owner(store, nil)
 	a.NoError(err)
 	a.NoError(o.Ledger.EnableClient(2))
 	p := pairForBrokerV3(t, o)

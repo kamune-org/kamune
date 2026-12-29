@@ -41,7 +41,7 @@ func (r *liveRelay) routes(t *testing.T, ctx context.Context, l, d *livePeer) (*
 	return left, right
 }
 
-func relayChat(t *testing.T, ctx context.Context, l, d *relayRoute) (V3TestBrokerChat, V3TestBrokerChat) {
+func relayChat(t *testing.T, ctx context.Context, l, d *relayRoute) (V3BrokerChat, V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	x, err := d.newChat(ctx)
@@ -57,7 +57,7 @@ func relayChat(t *testing.T, ctx context.Context, l, d *relayRoute) (V3TestBroke
 	return y.chat, x
 }
 
-func waitRelayLoss(t testing.TB, chats ...V3TestBrokerChat) {
+func waitRelayLoss(t testing.TB, chats ...V3BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	for _, c := range chats {
@@ -81,7 +81,7 @@ func relayRun(q *relayReconnect) <-chan relayResult {
 	return ch
 }
 
-func relayKeys(t *testing.T, c V3TestBrokerChat, fresh bool) [sha512.Size]byte {
+func relayKeys(t *testing.T, c V3BrokerChat, fresh bool) [sha512.Size]byte {
 	t.Helper()
 	a := require.New(t)
 	c.r.mu.Lock()
@@ -238,7 +238,7 @@ func TestRelayPeerCancelFullQueue(t *testing.T) {
 
 // Lose just the Confirm at the peer framing boundary. The physical
 // relay legs, registration, peer proofs and local commits are real.
-func loseRelayConfirm(t *testing.T, ctx context.Context, d *relayReconnect, left *relayRoute) V3TestBrokerChat {
+func loseRelayConfirm(t *testing.T, ctx context.Context, d *relayReconnect, left *relayRoute) V3BrokerChat {
 	t.Helper()
 	a := require.New(t)
 	r := d.route

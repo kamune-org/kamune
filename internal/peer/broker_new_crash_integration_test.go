@@ -29,7 +29,7 @@ func reopenNewPeer(t *testing.T, file string) brokerPeerFixture {
 func checkNewSelection(t *testing.T, f brokerPeerFixture, blocked bool) {
 	t.Helper()
 	a := require.New(t)
-	b := routeGrant(t, f, engine.V3TestDial, 4)
+	b := routeGrant(t, f, engine.V3Dial, 4)
 	defer b.grant.Close()
 	r, err := f.SelectBrokerRoute(t.Context(), f.pin(t).Identity, b.target, b.a, b.ch, b.id)
 	if blocked {
@@ -55,7 +55,7 @@ func TestBrokerNewProcessExit(t *testing.T) {
 			d, l := newPairedWire(t, left, right)
 			seen := make(chan struct{})
 			verify := l.verify
-			l.verify = func(ctx context.Context, c V3TestBrokerComparison) error {
+			l.verify = func(ctx context.Context, c V3BrokerComparison) error {
 				if err := verify(ctx, c); err != nil {
 					return err
 				}

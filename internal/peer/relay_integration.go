@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -16,19 +16,19 @@ import (
 )
 
 // Keep one ledger owner, verifier contract and chat implementation
-// across the tagged service drivers. All relay listener legs for the
+// across the service drivers. All relay listener legs for the
 // owner share one addressless admission pool, including renewals.
 type relayPeers struct {
-	V3TestBrokerPeers
-	services engine.V3TestRelays
+	V3BrokerPeers
+	services engine.V3Relays
 	pool     *admission
-	client   relayconn.V3TestClient
+	client   relayconn.V3Client
 }
 
 func openRelayPeers(
-	ctx context.Context, store engine.V3TestOwner, client relayconn.V3TestClient,
+	ctx context.Context, store engine.V3Owner, client relayconn.V3Client,
 ) (*relayPeers, error) {
-	b, err := V3TestOpenPairingBrokerPeers(ctx, store)
+	b, err := V3OpenPairingBrokerPeers(ctx, store)
 	if err != nil {
 		return nil, err
 	}
@@ -44,13 +44,13 @@ func (b *relayPeers) close() error {
 // A Message contains exactly one peer frame, without a stream prefix.
 // Read deadlines before delivery consume no part of a peer frame.
 type relayCarrier struct {
-	*relayconn.V3TestConn
-	origin engine.V3TestRelayOrigin
+	*relayconn.V3Conn
+	origin engine.V3RelayOrigin
 }
 
 func (b *relayPeers) connect(
-	ctx context.Context, setup engine.V3TestRelaySetup,
-	token engine.V3TestRelayToken,
+	ctx context.Context, setup engine.V3RelaySetup,
+	token engine.V3RelayToken,
 ) (relayCarrier, error) {
 	defer setup.Cancel()
 	//nolint:contextcheck // The setup ticket carries the bounded wire context.
@@ -88,7 +88,7 @@ func (w relayCarrier) writeFrame(raw []byte) (int, error) {
 
 // The application need not be reading when a carrier dies. Only the
 // winning retirement publishes a drop, with its exact terminal cause.
-func (w relayCarrier) chat(r directResult) V3TestBrokerChat {
+func (w relayCarrier) chat(r directResult) V3BrokerChat {
 	go func() {
 		select {
 		case <-r.done:
@@ -99,7 +99,7 @@ func (w relayCarrier) chat(r directResult) V3TestBrokerChat {
 			cleanup()
 		}
 	}()
-	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}
+	return V3BrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}
 }
 
 // Cancel a blocked verification promptly without replacing an I/O
@@ -126,31 +126,14 @@ func (w relayCarrier) verify(check verifier) verifier {
 }
 
 type relayResult struct {
-	chat V3TestBrokerChat
+	chat V3BrokerChat
 	err  error
 }
 
-// Issue and begin waiting as one operation. There is no delayed
-// application Accept that can restart or withhold the admission clock.
-func (b *relayPeers) invite(
-	ctx context.Context, target engine.V3TestRelayTarget,
-	deployment, expected attest.PublicIdentity, expiry uint64,
-	verify V3TestBrokerVerifier, advertised *engine.V3TestRelayOrigin,
-) (string, <-chan relayResult, error) {
-	var link string
-	ch, err := b.offer(ctx, target, deployment, expected, expiry,
-		verify, advertised, func(_ uint64, share func() (string, error)) error {
-			var err error
-			link, err = share()
-			return err
-		})
-	return link, ch, err
-}
-
 func (b *relayPeers) offer(
-	ctx context.Context, target engine.V3TestRelayTarget,
+	ctx context.Context, target engine.V3RelayTarget,
 	deployment, expected attest.PublicIdentity, expiry uint64,
-	verify V3TestBrokerVerifier, advertised *engine.V3TestRelayOrigin,
+	verify V3BrokerVerifier, advertised *engine.V3RelayOrigin,
 	ready func(uint64, func() (string, error)) error,
 ) (<-chan relayResult, error) {
 	q, err := b.begin(ctx, listener, expected, verify)
@@ -181,11 +164,11 @@ func (b *relayPeers) offer(
 }
 
 func (b *relayPeers) redeem(
-	ctx context.Context, target engine.V3TestRelayTarget,
+	ctx context.Context, target engine.V3RelayTarget,
 	deployment, expected attest.PublicIdentity, link string,
-	verify V3TestBrokerVerifier,
-) (_ V3TestBrokerChat, err error) {
-	var zero V3TestBrokerChat
+	verify V3BrokerVerifier,
+) (_ V3BrokerChat, err error) {
+	var zero V3BrokerChat
 	q, err := b.begin(ctx, dialer, expected, verify)
 	if err != nil {
 		return zero, err
@@ -232,16 +215,16 @@ func (w relayCarrier) checkOptions(x *setup) directOptions {
 
 func (q *brokerPeerOrder) listenRelay(
 	w relayCarrier, pool *admission,
-) (V3TestBrokerChat, error) {
+) (V3BrokerChat, error) {
 	at, err := w.Accept(q.x.ctx)
 	if err != nil {
-		return V3TestBrokerChat{}, errors.Join(err, w.Close())
+		return V3BrokerChat{}, errors.Join(err, w.Close())
 	}
 	s, err := pool.enter(q.x.ctx, incoming{
 		start: at, oneTime: true, wire: w, policy: q.relayPolicy(w, path{}),
 	})
 	if err != nil {
-		return V3TestBrokerChat{}, err
+		return V3BrokerChat{}, err
 	}
 	result, err := q.x.acceptPeer(s, w.checkOptions(q.x))
 	if err == nil {
@@ -253,7 +236,7 @@ func (q *brokerPeerOrder) listenRelay(
 
 func (q *brokerPeerOrder) dialRelay(
 	w relayCarrier, route path,
-) (V3TestBrokerChat, error) {
+) (V3BrokerChat, error) {
 	ctx := q.x.ctx
 	end, _ := ctx.Deadline()
 	closed := make(chan struct{})
@@ -287,7 +270,7 @@ func (q *brokerPeerOrder) handshakeRelay(
 
 func (q *brokerPeerOrder) finishRelay(
 	w relayCarrier, r directResult, err error,
-) (V3TestBrokerChat, error) {
+) (V3BrokerChat, error) {
 	if err == nil {
 		err = peerpin.CheckContext(q.x.ctx)
 	}
@@ -295,7 +278,7 @@ func (q *brokerPeerOrder) finishRelay(
 		if r.recordState != nil {
 			r.interrupt()
 		}
-		return V3TestBrokerChat{}, errors.Join(err, w.Close())
+		return V3BrokerChat{}, errors.Join(err, w.Close())
 	}
 	return w.chat(r), nil
 }

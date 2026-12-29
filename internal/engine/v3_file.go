@@ -1,5 +1,3 @@
-//go:build kamune_v3_integration || kamune_v3_profile
-
 package engine
 
 import (
@@ -23,9 +21,6 @@ func (f *V3File) Account() string {
 }
 
 func clientPlatform() error {
-	if err := fileAccess(); err != nil {
-		return err
-	}
 	switch runtime.GOOS {
 	case "darwin", "linux", "windows":
 		return nil
@@ -84,9 +79,6 @@ func InspectV3File(path string) (*V3File, error) {
 }
 
 func (f *V3File) Open(pass []byte) (V3FileOwner, error) {
-	if err := fileAccess(); err != nil {
-		return V3FileOwner{}, err
-	}
 	if f == nil || f.info == nil {
 		return V3FileOwner{}, ErrV3Changed
 	}
@@ -106,9 +98,6 @@ func (f *V3File) owner(s *v3Store, err error) (V3FileOwner, error) {
 }
 
 func (f *V3File) CheckPath() error {
-	if err := fileAccess(); err != nil {
-		return err
-	}
 	if f == nil || f.info == nil {
 		return ErrV3Changed
 	}

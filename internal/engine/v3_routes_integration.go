@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -11,7 +11,7 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-type V3TestEndpoint struct {
+type V3Endpoint struct {
 	Address           serviceaddr.Address
 	Installation      servicepin.Installation
 	AllowPrivatePeers bool
@@ -19,15 +19,15 @@ type V3TestEndpoint struct {
 
 // Entirely local, scoped to one open store. A snapshot can constrain
 // setup, never grant authority to register or resume.
-type V3TestRendezvous struct {
-	testBrokerSecret
+type V3Rendezvous struct {
+	v3BrokerSecret
 	Pin      peerpin.Revision
 	service  servicepin.Snapshot
 	before   peerstate.PairRevision
-	Endpoint V3TestEndpoint
+	Endpoint V3Endpoint
 }
 
-func (r V3TestRendezvous) matches(
+func (r V3Rendezvous) matches(
 	e *v3PairEpoch, v v3ServiceRevision, t v3ServiceTarget,
 ) bool {
 	return e != nil && r.Pin == e.pin && r.before == e.before &&
@@ -35,21 +35,21 @@ func (r V3TestRendezvous) matches(
 		t.address == r.Endpoint.Address && t.ref == r.Endpoint.Installation
 }
 
-func (r V3TestRendezvous) Relay(s V3TestRelaySelection) bool {
+func (r V3Rendezvous) Relay(s V3RelaySelection) bool {
 	return r.matches(s.epoch, s.current, s.target)
 }
 
-func (r V3TestRendezvous) Broker(s V3TestBrokerPreference) bool {
+func (r V3Rendezvous) Broker(s V3BrokerPreference) bool {
 	c := s.choice
 	return c != nil && r.matches(c.epoch, c.current, c.target)
 }
 
 // A nil update reads the saved route. A zero endpoint removes it,
 // even if the pair or the installation is no longer current.
-func (p V3TestLedger) Rendezvous(
-	role serviceaddr.Role, update *V3TestEndpoint,
-) (V3TestRendezvous, error) {
-	var zero V3TestRendezvous
+func (p V3Ledger) Rendezvous(
+	role serviceaddr.Role, update *V3Endpoint,
+) (V3Rendezvous, error) {
+	var zero V3Rendezvous
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,7 +69,7 @@ func (p V3TestLedger) Rendezvous(
 	idx := slices.IndexFunc(d.Routes, func(r v3RoutePreference) bool {
 		return r.Key == key
 	})
-	var endpoint V3TestEndpoint
+	var endpoint V3Endpoint
 	switch {
 	case update == nil:
 		if idx < 0 {
@@ -80,8 +80,8 @@ func (p V3TestLedger) Rendezvous(
 		if err != nil {
 			return zero, ErrV3Client
 		}
-		endpoint = V3TestEndpoint{addr, r.Installation, r.AllowPrivatePeers}
-	case *update == (V3TestEndpoint{}):
+		endpoint = V3Endpoint{addr, r.Installation, r.AllowPrivatePeers}
+	case *update == (V3Endpoint{}):
 		if idx < 0 {
 			return zero, nil
 		}
@@ -130,6 +130,6 @@ func (p V3TestLedger) Rendezvous(
 			return zero, err
 		}
 	}
-	return V3TestRendezvous{Pin: pin, Endpoint: endpoint,
+	return V3Rendezvous{Pin: pin, Endpoint: endpoint,
 		before: pair.PairRevision, service: v}, nil
 }

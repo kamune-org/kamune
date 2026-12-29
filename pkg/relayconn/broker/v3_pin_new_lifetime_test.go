@@ -130,7 +130,7 @@ func lostNewConfirmV3(t *testing.T, reverse bool) {
 	prior.checkPair(t)
 	// A fresh explicit New has no rights to the undelivered ID.
 	next := newContactV3(l.registrationSideV3, l.local, d.local)
-	p := f.l.openRoute(t, d.local, engine.V3TestDial, "192.0.2.83:7413")
+	p := f.l.openRoute(t, d.local, engine.V3Dial, "192.0.2.83:7413")
 	remote := p.pairedContact(t, d.local, l.local)
 	matchNewV3(t, ctx, next, remote)
 	x, y := next.startNew(ctx), remote.startNew(ctx)
@@ -141,7 +141,7 @@ func lostNewConfirmV3(t *testing.T, reverse bool) {
 	fresh, matched := next.attached(t, afterL), remote.attached(t, afterD)
 	a.True(fresh.ID == matched.ID && fresh.Pool == matched.Pool && fresh.Pool != committed.Pool)
 	newTrafficV3(t, ctx, second.chat, other.chat)
-	newTrafficV3(t, ctx, prior.lo.V3TestBrokerChat, prior.hi.V3TestBrokerChat)
+	newTrafficV3(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
 }
 
 // From listener verification onward withhold every listener DATA

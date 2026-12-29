@@ -17,7 +17,7 @@ func TestBrokerPeerPairWriteFailure(t *testing.T) {
 			a := require.New(t)
 			open := v3Owners(t, true)
 			store := open()
-			first, err := V3TestOpenPairingBrokerPeers(t.Context(), store)
+			first, err := V3OpenPairingBrokerPeers(t.Context(), store)
 			a.NoError(err)
 			t.Cleanup(func() { _ = first.Close() })
 			left := brokerPeerFixture{first, store, store.Key.Identity()}
@@ -49,7 +49,7 @@ func TestBrokerPeerPairWriteFailure(t *testing.T) {
 			a.ErrorIs(first.Close(), failure)
 			a.NoError(store.Close())
 			again := open()
-			peers, err := V3TestOpenPairingBrokerPeers(t.Context(), again)
+			peers, err := V3OpenPairingBrokerPeers(t.Context(), again)
 			a.NoError(err)
 			defer func() { a.NoError(peers.Close()) }()
 			state := localState(t, peers.peers.owner)

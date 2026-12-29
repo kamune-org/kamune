@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -19,10 +19,10 @@ type pinRoutePathV3 struct {
 	seat     *pinStandingSeatV3
 	endpoint *v3Endpoint
 	grant    <-chan struct{}
-	watch    peer.V3TestBrokerRouteWatch
-	order    peer.V3TestBrokerPathOrder
-	slot     peer.V3TestBrokerPairSlot
-	path     peer.V3TestBrokerPairPath
+	watch    peer.V3BrokerRouteWatch
+	order    peer.V3BrokerPathOrder
+	slot     peer.V3BrokerPairSlot
+	path     peer.V3BrokerPairPath
 	claimed  atomic.Bool
 }
 
@@ -35,12 +35,12 @@ func (r *pinRoutePathV3) retire() {
 	r.releaseSingle()
 }
 
-func pinSideV3(side byte) peer.V3TestBrokerRole {
+func pinSideV3(side byte) peer.V3BrokerRole {
 	switch side {
 	case v3Listen:
-		return peer.V3TestBrokerListen
+		return peer.V3BrokerListen
 	case v3Dial:
-		return peer.V3TestBrokerDial
+		return peer.V3BrokerDial
 	}
 	return 0
 }
@@ -52,7 +52,7 @@ func (r *pinRoutePathV3) reserve(
 		o.role == v3Listen != (r.paths != nil) {
 		return time.Time{}, errV3Association
 	}
-	var l peer.V3TestBrokerListener
+	var l peer.V3BrokerListener
 	if r.paths != nil {
 		l = r.paths.listener
 	}
@@ -64,7 +64,7 @@ func (r *pinRoutePathV3) reserve(
 		},
 	}
 	slot, err := r.order.Reserve(l, pinSideV3(o.role), o.service, o.c.id, create, check)
-	r.order = peer.V3TestBrokerPathOrder{}
+	r.order = peer.V3BrokerPathOrder{}
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -74,8 +74,8 @@ func (r *pinRoutePathV3) reserve(
 
 // No invitation, implicit expectation or new deadline can accompany
 // a reusable delivery. The local order supplies every peer constraint.
-func pairedNoticeV3(channel v3ID, op v3Operation) peer.V3TestBrokerMatch {
-	return peer.V3TestBrokerMatch{
+func pairedNoticeV3(channel v3ID, op v3Operation) peer.V3BrokerMatch {
+	return peer.V3BrokerMatch{
 		Channel: channel, Role: pinSideV3(op.role), Create: op.create,
 		Reference: op.ref.value, Match: op.match.value, Instance: op.instance.value,
 	}

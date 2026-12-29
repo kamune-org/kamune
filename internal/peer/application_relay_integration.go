@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -17,19 +17,19 @@ import (
 // Explicit, single-chat selection. No enrollment, application token
 // or standing registration. The store checks both the association and
 // the pair epoch before any network operation.
-func (a *V3TestApplication) OpenRelay(
-	ctx context.Context, target engine.V3TestRelayTarget,
-	previous *V3TestBrokerChat, deny bool, registered func(),
-) (V3TestBrokerChat, error) {
+func (a *V3Application) OpenRelay(
+	ctx context.Context, target engine.V3RelayTarget,
+	previous *V3BrokerChat, deny bool, registered func(),
+) (V3BrokerChat, error) {
 	return a.openRelay(ctx, target, previous, deny, registered, nil)
 }
 
-func (a *V3TestApplication) openRelay(
-	ctx context.Context, target engine.V3TestRelayTarget,
-	previous *V3TestBrokerChat, deny bool, registered func(),
-	saved *engine.V3TestRendezvous,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+func (a *V3Application) openRelay(
+	ctx context.Context, target engine.V3RelayTarget,
+	previous *V3BrokerChat, deny bool, registered func(),
+	saved *engine.V3Rendezvous,
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	listen := target.Mode == relaywire.Create
 	if !listen && target.Mode != relaywire.Join {
 		return zero, ErrRouting
@@ -90,8 +90,8 @@ func (a *V3TestApplication) openRelay(
 // the original pending slot and the original stable window.
 func (r *relayRoute) resumeListener(
 	q *ownedSearch,
-) (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	done := make(chan waitResult, 1)
 	go func() {
 		outcome := q.awaitShared()
@@ -126,8 +126,8 @@ func (r *relayRoute) resumeListener(
 
 func (r *relayRoute) candidate(
 	q *ownedSearch,
-) (V3TestBrokerChat, bool, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, bool, error) {
+	var zero V3BrokerChat
 	prior := q.loss.prior
 	x, w, at, err := r.forward(prior.DenyFallback, q.wait.end)
 	if err != nil {
@@ -140,9 +140,9 @@ func (r *relayRoute) candidate(
 }
 
 func (q *ownedSearch) acceptCandidate(
-	x *setup, chat V3TestBrokerChat, err error,
-) (V3TestBrokerChat, bool, error) {
-	var zero V3TestBrokerChat
+	x *setup, chat V3BrokerChat, err error,
+) (V3BrokerChat, bool, error) {
+	var zero V3BrokerChat
 	p := x.paired.reconnect
 	if err != nil {
 		// An authenticated unrelated New cannot spend the wait.

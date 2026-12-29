@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peerpin"
@@ -15,7 +14,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type V3TestThread struct {
+type V3Thread struct {
 	ID       string
 	Identity attest.PublicIdentity
 	Messages []V3Message
@@ -23,8 +22,8 @@ type V3TestThread struct {
 	Archived bool
 }
 
-func (p V3TestLedger) EnableClient(app uint8) error {
-	if !testing.Testing() || p.testLedgerOwner == nil || app < 1 || app > 3 {
+func (p V3Ledger) EnableClient(app uint8) error {
+	if p.ledgerOwnerV3 == nil || app < 1 || app > 3 {
 		return ErrV3Client
 	}
 	s := p.store
@@ -40,7 +39,7 @@ func (p V3TestLedger) EnableClient(app uint8) error {
 
 // Called under the record's retirement gate and send/receive queue.
 // Never change a successful network result into a retryable failure.
-func (p V3TestLedger) RecordChat(
+func (p V3Ledger) RecordChat(
 	pin peerpin.Revision, handle peerstate.Handle, id peerstate.ID,
 	local bool, sent time.Time, data []byte,
 ) error {
@@ -86,7 +85,7 @@ func (p V3TestLedger) RecordChat(
 	return nil
 }
 
-func (p V3TestLedger) Settings(next *V3Settings) (V3Settings, error) {
+func (p V3Ledger) Settings(next *V3Settings) (V3Settings, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -111,7 +110,7 @@ func (p V3TestLedger) Settings(next *V3Settings) (V3Settings, error) {
 
 // The archive is derived from the current pin. Even changing back to
 // the original identity cannot convert the old revision into a live one.
-func (p V3TestLedger) History() ([]V3TestThread, string, error) {
+func (p V3Ledger) History() ([]V3Thread, string, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -122,7 +121,7 @@ func (p V3TestLedger) History() ([]V3TestThread, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	result := make([]V3TestThread, 0, len(s.client.History))
+	result := make([]V3Thread, 0, len(s.client.History))
 	for _, t := range s.client.History {
 		id, err := attest.ParsePublicIdentity(t.Identity)
 		if err != nil {
@@ -134,7 +133,7 @@ func (p V3TestLedger) History() ([]V3TestThread, string, error) {
 		for j := range msgs {
 			msgs[j].Data = bytes.Clone(msgs[j].Data)
 		}
-		result = append(result, V3TestThread{
+		result = append(result, V3Thread{
 			ID: string(t.ID), Identity: id, Contact: t.Contact, Messages: msgs,
 			Archived: archive,
 		})
@@ -144,7 +143,7 @@ func (p V3TestLedger) History() ([]V3TestThread, string, error) {
 
 // A single sticky notice per open profile. No consumer can block a
 // network queue, consume another reader's warning or outlive shutdown.
-func (p V3TestLedger) WaitHistoryWarning(ctx context.Context) (string, error) {
+func (p V3Ledger) WaitHistoryWarning(ctx context.Context) (string, error) {
 	s := p.store
 	s.mu.Lock()
 	notice := s.notice
@@ -165,7 +164,7 @@ func (p V3TestLedger) WaitHistoryWarning(ctx context.Context) (string, error) {
 	return s.warning, nil
 }
 
-type V3TestContact struct {
+type V3Contact struct {
 	Identity attest.PublicIdentity
 	Ref      peerpin.Contact
 	Paired   bool
@@ -174,7 +173,7 @@ type V3TestContact struct {
 
 // Contact discovery is independent of message retention. These facts
 // describe one snapshot and cannot authorize any network operation.
-func (p V3TestLedger) Contacts() ([]V3TestContact, error) {
+func (p V3Ledger) Contacts() ([]V3Contact, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -188,9 +187,9 @@ func (p V3TestLedger) Contacts() ([]V3TestContact, error) {
 	if err := s.checkLedger(table, s.ledger); err != nil {
 		return nil, err
 	}
-	out := make([]V3TestContact, len(table))
+	out := make([]V3Contact, len(table))
 	for i, pin := range table {
-		c := V3TestContact{Ref: pin.contact, Identity: pin.identity}
+		c := V3Contact{Ref: pin.contact, Identity: pin.identity}
 		if pair := s.ledger.Peers[pin.identity]; pair != nil {
 			c.Paired = pair.Generation != (peerstate.Generation{})
 			c.Eligible = pair.Automatic(pair.PairRevision)

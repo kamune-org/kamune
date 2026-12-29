@@ -110,3 +110,11 @@ func V3TestLink(
 	}
 	return local
 }
+
+func (c *V3Client) V3TestSocket(
+	open func(context.Context) (net.PacketConn, error),
+) {
+	if testing.Testing() {
+		c.socket = open
+	}
+}

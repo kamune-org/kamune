@@ -23,13 +23,13 @@ import (
 type pairedSide struct {
 	routingSecret
 	local   brokerPeerFixture
-	route   V3TestBrokerRoute
+	route   V3BrokerRoute
 	binding routeBinding
-	path    V3TestBrokerPairPath
+	path    V3BrokerPairPath
 	ctx     context.Context
 	wire    *brokerPeerWire
-	open    func(context.Context) (V3TestBrokerStream, error)
-	verify  V3TestBrokerVerifier
+	open    func(context.Context) (V3BrokerStream, error)
+	verify  V3BrokerVerifier
 	calls   atomic.Int32
 }
 
@@ -44,16 +44,16 @@ func newPairedSide(t testing.TB, self, other brokerPeerFixture, side role, wire 
 
 func pendingPairedSide(t testing.TB, self, other brokerPeerFixture, side role, wire net.Conn) *pairedSide {
 	t.Helper()
-	service := engine.V3TestDial
+	service := engine.V3Dial
 	if side == listener {
-		service = engine.V3TestListen
+		service = engine.V3Listen
 	}
 	b := routeGrant(t, self, service, byte(side))
 	r := b.selectFor(t, self, other.id)
 	s := &pairedSide{local: self, route: r, binding: b, ctx: brokerPeerCtx(t), wire: &brokerPeerWire{Conn: wire}}
-	s.verify = func(ctx context.Context, c V3TestBrokerComparison) error {
+	s.verify = func(ctx context.Context, c V3BrokerComparison) error {
 		s.calls.Add(1)
-		if !c.Pinned || c.Candidate != other.id || c.Local != self.id || c.Role != V3TestBrokerRole(side) {
+		if !c.Pinned || c.Candidate != other.id || c.Local != self.id || c.Role != V3BrokerRole(side) {
 			return ErrVerification
 		}
 		return ctx.Err()
@@ -61,15 +61,15 @@ func pendingPairedSide(t testing.TB, self, other brokerPeerFixture, side role, w
 	return s
 }
 
-func (s *pairedSide) matchOrder(t testing.TB, order V3TestBrokerRouteOrder) {
+func (s *pairedSide) matchOrder(t testing.TB, order V3BrokerRouteOrder) {
 	t.Helper()
 	a := require.New(t)
 	b := s.binding
-	side := V3TestBrokerDial
-	var l V3TestBrokerListener
+	side := V3BrokerDial
+	var l V3BrokerListener
 	addr := netip.MustParseAddrPort("192.0.2.10:8540")
-	if b.ch.Role == engine.V3TestListen {
-		side = V3TestBrokerListen
+	if b.ch.Role == engine.V3Listen {
+		side = V3BrokerListen
 		addr = netip.MustParseAddrPort("198.51.100.14:9261")
 		l = testBrokerDispatch(t)
 		l.dispatch.pool = newAdmission(initialBudgets())
@@ -86,12 +86,12 @@ func (s *pairedSide) matchOrder(t testing.TB, order V3TestBrokerRouteOrder) {
 	t.Cleanup(ticket.Retire)
 	v := b.deliver(t, ticket, m, addr)
 	s.path = v
-	s.open = func(context.Context) (V3TestBrokerStream, error) {
+	s.open = func(context.Context) (V3BrokerStream, error) {
 		if !v.bound.used.CompareAndSwap(false, true) {
-			return V3TestBrokerStream{}, ErrAssociation
+			return V3BrokerStream{}, ErrAssociation
 		}
 		w := &brokerStream{wire: stream{s.wire}, start: time.Now(), path: brokerPath(addr, true, v.bound.match)}
-		return V3TestBrokerStream{stream: w, spent: new(atomic.Bool)}, nil
+		return V3BrokerStream{stream: w, spent: new(atomic.Bool)}, nil
 	}
 }
 
@@ -103,7 +103,7 @@ func newPairedWire(t testing.TB, left, right brokerPeerFixture) (*pairedSide, *p
 }
 
 func (s *pairedSide) run() brokerResult {
-	c, err := s.path.New(s.ctx, s.local.V3TestBrokerPeers, s.verify, s.open)
+	c, err := s.path.New(s.ctx, s.local.V3BrokerPeers, s.verify, s.open)
 	if err != nil {
 		_ = s.wire.Close()
 	}
@@ -146,14 +146,14 @@ func TestBrokerNewChat(t *testing.T) {
 	left, right := confirmedBrokerEndpoints(t)
 	var old peerstate.Root
 	defer clear(old[:])
-	var prior V3TestBrokerChat
+	var prior V3BrokerChat
 	for i := range 2 {
 		d, l := newPairedWire(t, left, right)
 		dBefore, lBefore := d.state(t), l.state(t)
 		pins := [2]attest.PublicIdentity{left.pin(t).Identity, right.pin(t).Identity}
 		for _, s := range []*pairedSide{d, l} {
 			open := s.open
-			s.open = func(ctx context.Context) (V3TestBrokerStream, error) {
+			s.open = func(ctx context.Context) (V3BrokerStream, error) {
 				got, err := open(ctx)
 				s.binding.grant.Close()
 				return got, err
@@ -193,7 +193,7 @@ func TestBrokerNewChat(t *testing.T) {
 			a.Zero(r.Markers)
 			a.Equal(before.Peers[v.Remote].Attempts+1, r.Attempts)
 			s.route.Close()
-			_, err := s.path.New(s.ctx, s.local.V3TestBrokerPeers, s.verify, s.open)
+			_, err := s.path.New(s.ctx, s.local.V3BrokerPeers, s.verify, s.open)
 			a.ErrorIs(err, ErrAssociation)
 		}
 		old = root
@@ -237,7 +237,7 @@ func TestBrokerNewRefusal(t *testing.T) {
 				s = l
 			}
 			orig := s.verify
-			s.verify = func(ctx context.Context, c V3TestBrokerComparison) error {
+			s.verify = func(ctx context.Context, c V3BrokerComparison) error {
 				if err := orig(ctx, c); err != nil {
 					return err
 				}
@@ -257,7 +257,7 @@ func TestBrokerNewRefusal(t *testing.T) {
 			}
 			switch what {
 			case "swapped grant":
-				_, err := d.path.New(d.ctx, right.V3TestBrokerPeers, d.verify, d.open)
+				_, err := d.path.New(d.ctx, right.V3BrokerPeers, d.verify, d.open)
 				a.ErrorIs(err, ErrAssociation)
 				a.Zero(d.wire.writes.Load())
 				d.route.Close()
@@ -302,11 +302,11 @@ func TestBrokerNewSelectedPolicy(t *testing.T) {
 	left, right := confirmedBrokerEndpoints(t)
 	d, l := newPairedWire(t, left, right)
 	binding := new(byte)
-	_, err := d.path.pairedNew(d.ctx, d.local.V3TestBrokerPeers, d.verify, d.open, binding, false)
+	_, err := d.path.pairedNew(d.ctx, d.local.V3BrokerPeers, d.verify, d.open, binding, false)
 	a.ErrorIs(err, ErrAssociation)
 	a.Zero(d.calls.Load())
 	server := l.start()
-	chat, err := d.path.pairedNew(d.ctx, d.local.V3TestBrokerPeers, d.verify, d.open, nil, false)
+	chat, err := d.path.pairedNew(d.ctx, d.local.V3BrokerPeers, d.verify, d.open, nil, false)
 	defer chat.Interrupt()
 	a.NoError(err)
 	other := <-server

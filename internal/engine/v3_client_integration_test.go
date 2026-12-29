@@ -17,7 +17,7 @@ import (
 func TestV3ClientFullHistory(t *testing.T) {
 	a := require.New(t)
 	s, path, pass := testV3Writer(t)
-	o, err := v3TestOwner(s, nil)
+	o, err := newV3Owner(s, nil)
 	a.NoError(err)
 	port := o.Ledger
 	a.NoError(port.EnableClient(1))

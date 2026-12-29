@@ -23,7 +23,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func pinPortV3(t testing.TB) engine.V3TestBrokers {
+func pinPortV3(t testing.TB) engine.V3Brokers {
 	t.Helper()
 	o, err := engine.V3TestMemory()
 	a := require.New(t)
@@ -32,14 +32,14 @@ func pinPortV3(t testing.TB) engine.V3TestBrokers {
 	return o.Brokers
 }
 
-func pinTargetV3(t testing.TB, remote netip.AddrPort, role engine.V3TestBrokerRole) engine.V3TestBrokerTarget {
+func pinTargetV3(t testing.TB, remote netip.AddrPort, role engine.V3BrokerRole) engine.V3BrokerTarget {
 	t.Helper()
 	addr, err := serviceaddr.Parse("udp://"+remote.String(), serviceaddr.Broker, serviceaddr.Manual)
 	require.New(t).NoError(err)
-	return engine.V3TestBrokerTarget{Address: addr, Role: role, Installation: servicepin.Installation{3}}
+	return engine.V3BrokerTarget{Address: addr, Role: role, Installation: servicepin.Installation{3}}
 }
 
-func pinEndpointV3(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role engine.V3TestBrokerRole) *pinDriverV3 {
+func pinEndpointV3(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role engine.V3BrokerRole) *pinDriverV3 {
 	t.Helper()
 	e, err := openEndpointV3(pc, remote, pauseV3)
 	require.New(t).NoError(err)
@@ -49,7 +49,7 @@ func pinEndpointV3(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role 
 	return &pinDriverV3{endpoint: e, role: role, policy: policy}
 }
 
-func pinOpenV3(t testing.TB, d *pinDriverV3, setup engine.V3TestBrokerSetup) *pinnedV3 {
+func pinOpenV3(t testing.TB, d *pinDriverV3, setup engine.V3BrokerSetup) *pinnedV3 {
 	t.Helper()
 	a := require.New(t)
 	live, q, err := d.connect(t.Context(), setup)
@@ -63,7 +63,7 @@ func pinOpenV3(t testing.TB, d *pinDriverV3, setup engine.V3TestBrokerSetup) *pi
 	return live
 }
 
-func pinBeginV3(t testing.TB, b engine.V3TestBrokers, target engine.V3TestBrokerTarget, id attest.PublicIdentity) engine.V3TestBrokerSetup {
+func pinBeginV3(t testing.TB, b engine.V3Brokers, target engine.V3BrokerTarget, id attest.PublicIdentity) engine.V3BrokerSetup {
 	t.Helper()
 	setup, err := b.Begin(t.Context(), target, id)
 	require.New(t).NoError(err)
@@ -86,7 +86,7 @@ func TestV3PinnedDiscoveryAndLostReady(t *testing.T) {
 		n := udptest.New()
 		s := serveV3(t, socketV3(t, n, serverAddrV3))
 		id := s.signer.Identity()
-		d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, engine.V3TestListen)
+		d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, engine.V3Listen)
 		goal := pinTargetV3(t, s.local, d.role)
 		var mu sync.Mutex
 		var probes, confirms [][]byte
@@ -210,7 +210,7 @@ func TestV3PinnedWireRejection(t *testing.T) {
 			b := pinPortV3(t)
 			n := udptest.New()
 			s := serveV3(t, socketV3(t, n, serverAddrV3))
-			goal := pinTargetV3(t, s.local, engine.V3TestDial)
+			goal := pinTargetV3(t, s.local, engine.V3Dial)
 			d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 			id := s.signer.Identity()
 			if tc.name == "other deployment" {
@@ -268,10 +268,10 @@ func TestV3PinnedReplacement(t *testing.T) {
 	fresh := otherDeploymentV3(t)
 	alternate := netip.MustParseAddrPort("198.51.100.2:3001")
 	serveAsV3(t, socketV3(t, n, alternate), fresh.Broker())
-	goal := pinTargetV3(t, s.local, engine.V3TestListen)
+	goal := pinTargetV3(t, s.local, engine.V3Listen)
 	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 	old := pinOpenV3(t, d, pinBeginV3(t, b, goal, s.signer.Identity()))
-	replace := pinTargetV3(t, alternate, engine.V3TestListen)
+	replace := pinTargetV3(t, alternate, engine.V3Listen)
 	next := pinEndpointV3(t, socketV3(t, n, otherAddrV3), alternate, replace.Role)
 	// A valid proof for a different identity is never an implicit
 	// request to change the selected installation.
@@ -316,7 +316,7 @@ func TestV3PinnedStaleReady(t *testing.T) {
 		n := udptest.New()
 		s := serveV3(t, socketV3(t, n, serverAddrV3))
 		id := s.signer.Identity()
-		goal := pinTargetV3(t, s.local, engine.V3TestListen)
+		goal := pinTargetV3(t, s.local, engine.V3Listen)
 		left := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, goal.Role)
 		right := pinEndpointV3(t, socketV3(t, n, otherAddrV3), s.local, goal.Role)
 		held := make(chan []byte, 1)
@@ -362,16 +362,16 @@ func TestV3PinnedEndpointBinding(t *testing.T) {
 	b := pinPortV3(t)
 	n := udptest.New()
 	s := serveV3(t, socketV3(t, n, serverAddrV3))
-	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, engine.V3TestListen)
+	d := pinEndpointV3(t, socketV3(t, n, clientAddrV3), s.local, engine.V3Listen)
 	var attempts atomic.Int32
 	n.SetFilter(func(from, to netip.AddrPort, _ []byte) int {
 		attempts.Add(1)
 		return 1
 	})
 	a := require.New(t)
-	for _, goal := range []engine.V3TestBrokerTarget{
-		pinTargetV3(t, s.local, engine.V3TestDial),
-		pinTargetV3(t, otherAddrV3, engine.V3TestListen),
+	for _, goal := range []engine.V3BrokerTarget{
+		pinTargetV3(t, s.local, engine.V3Dial),
+		pinTargetV3(t, otherAddrV3, engine.V3Listen),
 	} {
 		setup := pinBeginV3(t, b, goal, s.signer.Identity())
 		_, _, err := d.connect(t.Context(), setup)

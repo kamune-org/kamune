@@ -12,7 +12,7 @@ import (
 type V3TestService = Service
 
 func V3TestNewService(
-	hub *relayhub.Hub, access relayleg.V3TestAccess, signer peercred.RelaySigner,
+	hub *relayhub.Hub, access relayleg.ServiceAccess, signer peercred.RelaySigner,
 	pending int, rate admit.Rate,
 ) (*Service, error) {
 	return NewService(hub, access, signer, pending, rate)

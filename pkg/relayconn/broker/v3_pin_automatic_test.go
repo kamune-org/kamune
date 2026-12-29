@@ -43,7 +43,7 @@ func (l invitingV3) offer(t testing.TB, lifetime time.Duration) (*v3Handle, stri
 
 func (l invitingV3) connectDial(t testing.TB, text string) (*pinnedV3, *v3Handle) {
 	t.Helper()
-	goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+	goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 	d := pinEndpointV3(t, socketV3(t, l.n, otherAddrV3), serverAddrV3, goal.Role)
 	p, h, err := d.redeemOn(t.Context(), pinPortV3(t), goal, l.service.signer.Identity(), l.local.Key.Identity(), text, true)
 	require.New(t).NoError(err)
@@ -151,7 +151,7 @@ func TestV3PinnedRunIndependentPublication(t *testing.T) {
 		n := udptest.New()
 		s := serveV3(t, socketV3(t, n, serverAddrV3))
 		pc := &earlyReplyV3{PacketConn: socketV3(t, n, clientAddrV3)}
-		p := pinClientV3(t, pc, s.local, engine.V3TestListen)
+		p := pinClientV3(t, pc, s.local, engine.V3Listen)
 		a.NoError(p.automate())
 		h, err := p.invite(t.Context(), uint64(time.Now().Unix()+1))
 		a.NoError(err)
@@ -180,7 +180,7 @@ func TestV3PinnedRunIndependentPublication(t *testing.T) {
 		a.ErrorIs(err, errV3Association)
 		_, err = p.invite(t.Context(), uint64(time.Now().Unix()+600))
 		a.ErrorIs(err, errV3Flight)
-		goal := pinTargetV3(t, s.local, engine.V3TestDial)
+		goal := pinTargetV3(t, s.local, engine.V3Dial)
 		d := pinEndpointV3(t, socketV3(t, n, otherAddrV3), s.local, goal.Role)
 		dial, _, err := d.redeemOn(t.Context(), pinPortV3(t), goal, s.signer.Identity(), attest.PublicIdentity{}, text, true)
 		a.NoError(err)
@@ -218,7 +218,7 @@ func TestV3PinnedRunEarlyTerminal(t *testing.T) {
 				release := make(chan error, 1)
 				defer close(release)
 				pc := &earlyReplyV3{socketV3(t, l.n, otherAddrV3), release}
-				goal := pinTargetV3(t, serverAddrV3, engine.V3TestDial)
+				goal := pinTargetV3(t, serverAddrV3, engine.V3Dial)
 				d := pinEndpointV3(t, pc, serverAddrV3, goal.Role)
 				setup, order, err := pinPortV3(t).Redeem(t.Context(), goal, l.service.signer.Identity(), attest.PublicIdentity{}, text)
 				a.NoError(err)
@@ -423,7 +423,7 @@ func TestV3PinnedRunReservationBackoff(t *testing.T) {
 		n := udptest.New()
 		s := serveV3(t, socketV3(t, n, serverAddrV3))
 		pc := &pinFaultV3{PacketConn: socketV3(t, n, clientAddrV3)}
-		p := pinClientV3(t, pc, s.local, engine.V3TestListen)
+		p := pinClientV3(t, pc, s.local, engine.V3Listen)
 		a.NoError(p.automate())
 		h, err := p.invite(t.Context(), uint64(time.Now().Unix()+600))
 		a.NoError(err)
@@ -603,7 +603,7 @@ func TestV3PinnedRunReplacement(t *testing.T) {
 		alt := netip.MustParseAddrPort("198.51.100.2:3001")
 		fresh := otherDeploymentV3(t)
 		serveAsV3(t, socketV3(t, l.n, alt), fresh.Broker())
-		goal := pinTargetV3(t, alt, engine.V3TestListen)
+		goal := pinTargetV3(t, alt, engine.V3Listen)
 		b := l.local.Brokers
 		q, err := b.Replace(t.Context(), goal, fresh.Identity())
 		a.NoError(err)

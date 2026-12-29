@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package broker
 
@@ -8,18 +8,17 @@ import (
 
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/invitation"
-	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 // This capability never enters a registry, receipt or wire operation.
 type pinOfferV3 struct {
 	v3Redacted
-	link invitation.V3TestBrokerLink
+	link invitation.V3BrokerLink
 }
 
 func (s *pinOfferV3) discard() {
 	s.link.Discard()
-	s.link = invitation.V3TestBrokerLink{}
+	s.link = invitation.V3BrokerLink{}
 }
 
 func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
@@ -37,54 +36,7 @@ func (p *pinnedV3) authorityLocked() (*pinAuthorityV3, error) {
 	return a, nil
 }
 
-// Generation is explicitly requested. Do not hold a protocol lock
-// over the random source. Check the channel again before deriving.
-func (p *pinnedV3) invite(ctx context.Context, expiry uint64) (*v3Handle, error) {
-	return p.startOrder(ctx, nil, expiry, invitation.Attempt{})
-}
-
-// Parse and check known conflicts before Probe. A one-time dial is
-// neither a pool attempt nor paired rediscovery. Its match wait starts
-// on first Register. The imported window also covers setup.
-func (d *pinDriverV3) redeem(
-	ctx context.Context, b engine.V3TestBrokers, goal engine.V3TestBrokerTarget,
-	deployment, peer attest.PublicIdentity, text string,
-) (*pinnedV3, *v3Handle, error) {
-	return d.redeemOn(ctx, b, goal, deployment, peer, text, false)
-}
-
-func (d *pinDriverV3) redeemOn(
-	ctx context.Context, b engine.V3TestBrokers, goal engine.V3TestBrokerTarget,
-	deployment, peer attest.PublicIdentity, text string, automatic bool,
-) (*pinnedV3, *v3Handle, error) {
-	if d.role != engine.V3TestDial || goal.Role != d.role {
-		return nil, nil, errV3Trust
-	}
-	setup, order, err := b.Redeem(ctx, goal, deployment, peer, text)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer order.Close()
-	p, q, err := d.connect(ctx, setup)
-	if err != nil {
-		q.Cancel()
-		return nil, nil, err
-	}
-	if automatic {
-		if err := p.automate(); err != nil {
-			p.close()
-			return nil, nil, err
-		}
-	}
-	h, err := p.consume(ctx, order)
-	if err != nil {
-		p.close()
-		return nil, nil, err
-	}
-	return p, h, nil
-}
-
-func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder, ticket invitation.Attempt) (v3Intent, error) {
+func (p *pinnedV3) prepare(ctx context.Context, order engine.V3BrokerOrder, ticket invitation.Attempt) (v3Intent, error) {
 	o := p.owner
 	c := o.c
 	c.mu.Lock()
@@ -131,11 +83,7 @@ func (p *pinnedV3) prepare(ctx context.Context, order engine.V3TestBrokerOrder, 
 	return req, nil
 }
 
-func (p *pinnedV3) consume(ctx context.Context, order engine.V3TestBrokerOrder) (*v3Handle, error) {
-	return p.startOrder(ctx, &order, 0, invitation.Attempt{})
-}
-
-func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBrokerOrder, expiry uint64, ticket invitation.Attempt) (*v3Handle, error) {
+func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3BrokerOrder, expiry uint64, ticket invitation.Attempt) (*v3Handle, error) {
 	c := p.owner.c
 	c.mu.Lock()
 	a, err := p.authorityLocked()
@@ -162,7 +110,7 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBroker
 		c.mu.Unlock()
 		p.jobs.Done()
 	}()
-	var order engine.V3TestBrokerOrder
+	var order engine.V3BrokerOrder
 	if imported == nil {
 		order, err = a.auth.Issue(a.channel, id, expiry)
 		if err != nil {

@@ -14,7 +14,7 @@ import (
 // Count workers from every generation, separately from unread outcomes.
 type pinStandingPeerV3 struct {
 	v3Redacted
-	listener peer.V3TestBrokerStanding
+	listener peer.V3BrokerStanding
 	mu       sync.Mutex
 	workers  int
 	draining bool
@@ -53,9 +53,9 @@ func (p *pinStandingPeerV3) drain() {
 // Only an active standing handle can add a wait. The underlying peer
 // owns its clock independently of this registration or any successor.
 func (s *pinStandingV3) wait(
-	ctx context.Context, previous peer.V3TestBrokerChat, deny bool,
-) (peer.V3TestBrokerWait, error) {
-	var zero peer.V3TestBrokerWait
+	ctx context.Context, previous peer.V3BrokerChat, deny bool,
+) (peer.V3BrokerWait, error) {
+	var zero peer.V3BrokerWait
 	if s == nil || s.self != s || s.control.finished.Load() {
 		return zero, errV3Association
 	}
@@ -72,7 +72,7 @@ func (r *pinStandingRunV3) runPeer(a *pinLaunchV3) pinStandingResultV3 {
 	defer a.dropUnusedPair()
 	var result pinStandingResultV3
 	result.chat, result.err = r.peer.listener.Accept(a.pair.path, r.verify,
-		func(ctx context.Context) (peer.V3TestBrokerStream, error) {
+		func(ctx context.Context) (peer.V3BrokerStream, error) {
 			stream, err := a.openPair(ctx)
 			result.transport = err == nil
 			return stream, err

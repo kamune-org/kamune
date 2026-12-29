@@ -37,7 +37,7 @@ func TestV3StdioPeer(t *testing.T) {
 	defer access.Close()
 	d := NewDaemon()
 	defer d.cancel()
-	v, err := d.v3Client(relayconn.V3TestClient{Access: access})
+	v, err := d.v3Client(relayconn.V3Client{Access: access})
 	a.NoError(err)
 	defer func() { a.NoError(v.close()) }()
 	var installed bool

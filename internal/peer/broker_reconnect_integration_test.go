@@ -22,7 +22,7 @@ import (
 
 type brokerDrop struct {
 	d, l         *pairedSide
-	dial, listen V3TestBrokerChat
+	dial, listen V3BrokerChat
 }
 
 // Intentionally start New in the opposite direction. Break only the
@@ -41,7 +41,7 @@ func losingBrokerChat(t *testing.T) brokerDrop {
 	a.NoError(x.err)
 	a.NoError(y.err)
 	a.NoError(oldDial.wire.Close())
-	for _, c := range []V3TestBrokerChat{x.chat, y.chat} {
+	for _, c := range []V3BrokerChat{x.chat, y.chat} {
 		_, err := c.Next()
 		a.Error(err)
 		cause, err := c.r.dropCause()
@@ -57,22 +57,22 @@ func losingBrokerChat(t *testing.T) brokerDrop {
 	}
 }
 
-func (s *pairedSide) standing(t *testing.T) V3TestBrokerStanding {
+func (s *pairedSide) standing(t *testing.T) V3BrokerStanding {
 	t.Helper()
-	l, err := s.route.Standing(s.ctx, s.local.V3TestBrokerPeers)
+	l, err := s.route.Standing(s.ctx, s.local.V3BrokerPeers)
 	require.New(t).NoError(err)
 	t.Cleanup(l.Close)
 	return l
 }
 
-func (s *pairedSide) matched(t *testing.T, l V3TestBrokerStanding) {
+func (s *pairedSide) matched(t *testing.T, l V3BrokerStanding) {
 	t.Helper()
 	order, err := l.Order(s.route)
 	require.New(t).NoError(err)
 	s.matchOrder(t, order)
 }
 
-func (s *pairedSide) serve(l V3TestBrokerStanding, open V3TestBrokerOpen) <-chan brokerResult {
+func (s *pairedSide) serve(l V3BrokerStanding, open V3BrokerOpen) <-chan brokerResult {
 	done := make(chan brokerResult, 1)
 	go func() {
 		c, err := l.Accept(s.path, s.verify, open)
@@ -84,15 +84,15 @@ func (s *pairedSide) serve(l V3TestBrokerStanding, open V3TestBrokerOpen) <-chan
 	return done
 }
 
-func (s *pairedSide) afterSignalLoss(ctx context.Context) (V3TestBrokerStream, error) {
+func (s *pairedSide) afterSignalLoss(ctx context.Context) (V3BrokerStream, error) {
 	w, err := s.open(ctx)
 	s.binding.grant.Close()
 	return w, err
 }
 
-func (b brokerDrop) start(register V3TestBrokerRegisterDial) (V3TestBrokerChat, V3TestBrokerRetry, error) {
+func (b brokerDrop) start(register V3BrokerRegisterDial) (V3BrokerChat, V3BrokerRetry, error) {
 	s := b.d
-	return s.route.DialInterrupted(s.ctx, s.local.V3TestBrokerPeers, b.dial, false, s.verify, register)
+	return s.route.DialInterrupted(s.ctx, s.local.V3BrokerPeers, b.dial, false, s.verify, register)
 }
 
 func TestBrokerReconnectPrior(t *testing.T) {
@@ -108,10 +108,10 @@ func TestBrokerReconnectPrior(t *testing.T) {
 	l.idle(t)
 	_, err = standing.Wait(l.ctx, b.listen, false)
 	a.ErrorIs(err, peerstate.ErrOwner)
-	_, err = l.path.New(l.ctx, l.local.V3TestBrokerPeers, l.verify, l.open)
+	_, err = l.path.New(l.ctx, l.local.V3BrokerPeers, l.verify, l.open)
 	a.ErrorIs(err, ErrAssociation)
 	server := l.serve(standing, l.afterSignalLoss)
-	x, status, err := b.start(func(ctx context.Context, order V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+	x, status, err := b.start(func(ctx context.Context, order V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 		o := d.local.peers.owner
 		o.book.mu.Lock()
 		held := o.held[b.dial.id]
@@ -122,7 +122,7 @@ func TestBrokerReconnectPrior(t *testing.T) {
 		end, _ := ctx.Deadline()
 		a.Equal(end, order.order.end)
 		d.matchOrder(t, order)
-		_, err := d.path.New(ctx, d.local.V3TestBrokerPeers, d.verify, d.open)
+		_, err := d.path.New(ctx, d.local.V3BrokerPeers, d.verify, d.open)
 		a.ErrorIs(err, ErrAssociation)
 		return d.path, d.afterSignalLoss, nil
 	})
@@ -132,7 +132,7 @@ func TestBrokerReconnectPrior(t *testing.T) {
 	y := <-server
 	t.Cleanup(func() { x.Interrupt(); y.chat.Interrupt() })
 	a.NoError(errors.Join(err, y.err))
-	a.Equal(V3TestBrokerRetry{Attached: true}, status)
+	a.Equal(V3BrokerRetry{Attached: true}, status)
 	a.True(x.SameSession(y.chat) && x.SameSession(b.dial))
 	ok, err := wait.Attached(l.ctx)
 	a.NoError(err)
@@ -199,12 +199,12 @@ func TestBrokerReconnectBudget(t *testing.T) {
 				var serviceDone <-chan struct{}
 				var opened bool
 				base := d.verify
-				d.verify = func(ctx context.Context, v V3TestBrokerComparison) error {
+				d.verify = func(ctx context.Context, v V3BrokerComparison) error {
 					time.Sleep(2 * time.Second)
 					return base(ctx, v)
 				}
 				start := time.Now()
-				x, status, err := b.start(func(ctx context.Context, order V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+				x, status, err := b.start(func(ctx context.Context, order V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 					serviceDone = ctx.Done()
 					cutoff, ok := ctx.Deadline()
 					a.True(ok)
@@ -220,7 +220,7 @@ func TestBrokerReconnectBudget(t *testing.T) {
 					if what == "before open" {
 						time.Sleep(stableBudget)
 					}
-					return d.path, func(ctx context.Context) (V3TestBrokerStream, error) {
+					return d.path, func(ctx context.Context) (V3BrokerStream, error) {
 						opened = true
 						w, err := d.open(ctx)
 						if what == "during open" {
@@ -271,12 +271,12 @@ func TestBrokerReconnectRejectBeforeDispatch(t *testing.T) {
 					d.local.peers.pending <- struct{}{}
 				}
 			}
-			var issued V3TestBrokerRouteOrder
+			var issued V3BrokerRouteOrder
 			var dispatched bool
-			_, status, err := b.start(func(ctx context.Context, order V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+			_, status, err := b.start(func(ctx context.Context, order V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 				issued = order
 				if what == "registration error" {
-					return V3TestBrokerPairPath{}, nil, context.DeadlineExceeded
+					return V3BrokerPairPath{}, nil, context.DeadlineExceeded
 				}
 				if what == "unbound order" {
 					var err error
@@ -303,9 +303,9 @@ func TestBrokerReconnectRejectBeforeDispatch(t *testing.T) {
 				case "nil open":
 					return d.path, nil, nil
 				}
-				return d.path, func(context.Context) (V3TestBrokerStream, error) {
+				return d.path, func(context.Context) (V3BrokerStream, error) {
 					dispatched = true
-					return V3TestBrokerStream{}, ErrState
+					return V3BrokerStream{}, ErrState
 				}, nil
 			})
 			a.Error(err)
@@ -335,9 +335,9 @@ func TestBrokerReconnectExactSelection(t *testing.T) {
 	b := losingBrokerChat(t)
 	l, d := b.l, b.d
 	standing := l.standing(t)
-	_, err := l.route.Standing(l.ctx, d.local.V3TestBrokerPeers)
+	_, err := l.route.Standing(l.ctx, d.local.V3BrokerPeers)
 	a.ErrorIs(err, ErrAssociation)
-	_, err = d.route.Standing(l.ctx, d.local.V3TestBrokerPeers)
+	_, err = d.route.Standing(l.ctx, d.local.V3BrokerPeers)
 	a.ErrorIs(err, ErrRouting)
 	fresh := l.binding.selectFor(t, l.local, d.local.id)
 	_, err = standing.Order(fresh)
@@ -350,9 +350,9 @@ func TestBrokerReconnectExactSelection(t *testing.T) {
 	l.idle(t)
 	_, err = standing.Wait(l.ctx, b.dial, false)
 	a.ErrorIs(err, peerstate.ErrOwner)
-	grant := routeGrant(t, d.local, engine.V3TestListen, 19)
+	grant := routeGrant(t, d.local, engine.V3Listen, 19)
 	wrongRole := grant.selectFor(t, d.local, l.local.id)
-	bad, err := wrongRole.Standing(d.ctx, d.local.V3TestBrokerPeers)
+	bad, err := wrongRole.Standing(d.ctx, d.local.V3BrokerPeers)
 	a.NoError(err)
 	defer bad.Close()
 	_, err = bad.Wait(d.ctx, b.dial, false)
@@ -378,9 +378,9 @@ func TestBrokerReconnectExactSelection(t *testing.T) {
 	l.idle(t)
 	// A rejected noncanonical selection did not spend this drop.
 	var called bool
-	_, _, err = b.start(func(context.Context, V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+	_, _, err = b.start(func(context.Context, V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 		called = true
-		return V3TestBrokerPairPath{}, nil, ErrState
+		return V3BrokerPairPath{}, nil, ErrState
 	})
 	a.ErrorIs(err, ErrState)
 	a.True(called)
@@ -399,10 +399,10 @@ func TestBrokerReconnectCancelRegistration(t *testing.T) {
 			started := make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
-				_, _, err := b.start(func(ctx context.Context, order V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+				_, _, err := b.start(func(ctx context.Context, order V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 					close(started)
 					<-ctx.Done()
-					return V3TestBrokerPairPath{}, nil, ctx.Err()
+					return V3BrokerPairPath{}, nil, ctx.Err()
 				})
 				done <- err
 			}()
@@ -436,11 +436,11 @@ func TestBrokerReconnectCancelRegistration(t *testing.T) {
 func BenchmarkBrokerStandingOrder(b *testing.B) {
 	local, remote := brokerPeerWithPairing(b, true), brokerPeerWithPairing(b, true)
 	installPairs(b, local, remote, true)
-	service := routeGrant(b, local, engine.V3TestListen, 29)
+	service := routeGrant(b, local, engine.V3Listen, 29)
 	route := service.selectFor(b, local, remote.id)
 	ctx, cancel := context.WithTimeout(b.Context(), time.Hour)
 	defer cancel()
-	l, err := route.Standing(ctx, local.V3TestBrokerPeers)
+	l, err := route.Standing(ctx, local.V3BrokerPeers)
 	require.New(b).NoError(err)
 	defer l.Close()
 	b.ReportAllocs()
@@ -461,7 +461,7 @@ func TestBrokerReconnectStandingRebind(t *testing.T) {
 	a := require.New(t)
 	b := losingBrokerChat(t)
 	l, d := b.l, b.d
-	local := l.local.V3TestBrokerPeers
+	local := l.local.V3BrokerPeers
 	standing := l.standing(t)
 	wait, err := standing.Wait(l.ctx, b.listen, false)
 	a.NoError(err)
@@ -483,22 +483,22 @@ func TestBrokerReconnectStandingRebind(t *testing.T) {
 	_, err = standing.Order(l.route)
 	a.ErrorIs(err, engine.ErrV3Grant)
 	for _, change := range []func(*brokerRouteChoice){
-		func(c *brokerRouteChoice) { c.role = engine.V3TestDial },
+		func(c *brokerRouteChoice) { c.role = engine.V3Dial },
 		func(c *brokerRouteChoice) { c.pin.Number++ },
 		func(c *brokerRouteChoice) { c.ownerDone = make(chan struct{}) },
 		func(c *brokerRouteChoice) { c.deployment = d.local.id },
 		func(c *brokerRouteChoice) { c.peers = d.local.peers },
-		func(c *brokerRouteChoice) { c.pair = engine.V3TestBrokerPair{} },
+		func(c *brokerRouteChoice) { c.pair = engine.V3BrokerPair{} },
 	} {
 		copy := *current.choice
 		change(&copy)
-		_, err := standing.Order(V3TestBrokerRoute{choice: &copy})
+		_, err := standing.Order(V3BrokerRoute{choice: &copy})
 		a.ErrorIs(err, ErrAssociation)
 	}
 	l.route, l.binding = current, next
 	l.matched(t, standing)
 	server := l.serve(standing, l.open)
-	x, status, err := b.start(func(ctx context.Context, order V3TestBrokerRouteOrder) (V3TestBrokerPairPath, V3TestBrokerOpen, error) {
+	x, status, err := b.start(func(ctx context.Context, order V3BrokerRouteOrder) (V3BrokerPairPath, V3BrokerOpen, error) {
 		d.matchOrder(t, order)
 		return d.path, d.open, nil
 	})

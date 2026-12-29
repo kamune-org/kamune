@@ -16,19 +16,19 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func (b routeBinding) replaceChannel(t testing.TB, ctx context.Context, req engine.V3TestBrokerRestart) routeBinding {
+func (b routeBinding) replaceChannel(t testing.TB, ctx context.Context, req engine.V3BrokerRestart) routeBinding {
 	t.Helper()
 	a := require.New(t)
 	setup, err := req.Begin(ctx, b.grant)
 	a.NoError(err)
 	defer setup.Cancel()
-	path := b.ch.V3TestBrokerAttempt
+	path := b.ch.V3BrokerAttempt
 	path.Attempt[0]++
 	x, err := setup.Claim(path, b.lost)
 	a.NoError(err)
 	ch := b.ch
 	ch.Channel[0]++
-	ch.V3TestBrokerAttempt = path
+	ch.V3BrokerAttempt = path
 	ch.Observed = netip.MustParseAddrPort("192.0.2.10:8002")
 	c, q, err := x.Proof(path, ch.Identity, ch.Observed)
 	a.NoError(err)
@@ -47,12 +47,12 @@ func TestBrokerRestoreChoice(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
 			self, other := confirmedBrokerEndpoints(t)
-			local := self.V3TestBrokerPeers
+			local := self.V3BrokerPeers
 			base := brokerPeerCtx(t)
 			ctx, cancel := context.WithCancel(base)
 			defer cancel()
-			first := routeGrant(t, self, engine.V3TestListen, 1)
-			second := routeGrant(t, self, engine.V3TestListen, 3)
+			first := routeGrant(t, self, engine.V3Listen, 1)
+			second := routeGrant(t, self, engine.V3Listen, 3)
 			choice := first.selectFor(t, self, other.id)
 			unrelated := second.selectFor(t, self, other.id)
 			prior := first.use(t, choice)
@@ -68,7 +68,7 @@ func TestBrokerRestoreChoice(t *testing.T) {
 			a.ErrorIs(err, engine.ErrV3Grant)
 			_, err = unrelated.PrepareRestore(ctx, local, r)
 			a.ErrorIs(err, engine.ErrV3Grant)
-			_, err = choice.PrepareRestore(ctx, other.V3TestBrokerPeers, r)
+			_, err = choice.PrepareRestore(ctx, other.V3BrokerPeers, r)
 			a.ErrorIs(err, ErrAssociation)
 			req, err := choice.PrepareRestore(ctx, local, r)
 			a.NoError(err)
@@ -93,7 +93,7 @@ func TestBrokerRestoreChoice(t *testing.T) {
 				caller = base
 				want = ErrAssociation
 			case "different owner":
-				owner = other.V3TestBrokerPeers
+				owner = other.V3BrokerPeers
 				want = ErrAssociation
 			case "changed service":
 				use.id[0] ^= 1

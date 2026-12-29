@@ -17,17 +17,17 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func relayOwner(t *testing.T) (V3TestOwner, V3TestRelayTarget) {
+func relayOwner(t *testing.T) (V3Owner, V3RelayTarget) {
 	t.Helper()
 	a := require.New(t)
 	o, err := V3TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	target := targetV3(t, serviceaddr.Relay)
-	return o, V3TestRelayTarget{Address: target.address, Installation: target.ref, Mode: relaywire.Create}
+	return o, V3RelayTarget{Address: target.address, Installation: target.ref, Mode: relaywire.Create}
 }
 
-func relayProof(t *testing.T, x V3TestRelaySetup, id attest.PublicIdentity, token V3TestRelayToken) (*V3TestRelayRegistration, relaywire.Register) {
+func relayProof(t *testing.T, x V3RelaySetup, id attest.PublicIdentity, token V3RelayToken) (*V3RelayRegistration, relaywire.Register) {
 	t.Helper()
 	a := require.New(t)
 	t.Cleanup(x.Cancel)

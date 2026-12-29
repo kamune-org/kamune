@@ -24,7 +24,7 @@ func endpoint(t *testing.T, ctx context.Context, app uint8) (*client.V3Client, c
 func openProfile(t *testing.T, ctx context.Context, app uint8, store client.V3StorageRequest) (*client.V3Client, clienttest.Adapter) {
 	t.Helper()
 	a := require.New(t)
-	c, err := client.NewV3(ctx, app, relayconn.V3TestClient{}, client.V3Keychain{})
+	c, err := client.NewV3(ctx, app, relayconn.PublicV3Relay(), client.V3Keychain{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c, selectProfile(t, ctx, c, store)

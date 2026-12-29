@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
@@ -16,9 +15,9 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// One coordinator shared by all contact views of a test store. Only
+// One coordinator shared by all contact views of one store. Only
 // the opaque mark and attempt can cross into the UDP path table.
-type V3TestBrokerPeers struct {
+type V3BrokerPeers struct {
 	routingSecret
 	peers  *brokerPeers
 	choice *checkChoice
@@ -29,32 +28,26 @@ type brokerPeers struct {
 	owner   *localOwner
 	mark    *byte
 	pending chan struct{}
-	ledger  engine.V3TestLedger
-	brokers engine.V3TestBrokers
+	ledger  engine.V3Ledger
+	brokers engine.V3Brokers
 	pairing bool
 }
 
 const maxBrokerSetups = 256
 
-func V3TestOpenBrokerPeers(
-	ctx context.Context, store engine.V3TestOwner,
-) (V3TestBrokerPeers, error) {
-	return openBrokerPeers(ctx, store, false)
-}
-
-// V3TestOpenPairingBrokerPeers enables only the core pairing route on
+// V3OpenPairingBrokerPeers enables only the core pairing route on
 // verified first chats. This local choice expresses no consent and is
 // immutable across all orders of the same open owner.
-func V3TestOpenPairingBrokerPeers(
-	ctx context.Context, store engine.V3TestOwner,
-) (V3TestBrokerPeers, error) {
+func V3OpenPairingBrokerPeers(
+	ctx context.Context, store engine.V3Owner,
+) (V3BrokerPeers, error) {
 	return openBrokerPeers(ctx, store, true)
 }
 
 func openBrokerPeers(
-	ctx context.Context, store engine.V3TestOwner, pairing bool,
-) (V3TestBrokerPeers, error) {
-	var zero V3TestBrokerPeers
+	ctx context.Context, store engine.V3Owner, pairing bool,
+) (V3BrokerPeers, error) {
+	var zero V3BrokerPeers
 	if err := store.CheckBrokerOwner(); err != nil {
 		return zero, err
 	}
@@ -62,7 +55,7 @@ func openBrokerPeers(
 	if err != nil {
 		return zero, err
 	}
-	return V3TestBrokerPeers{peers: &brokerPeers{
+	return V3BrokerPeers{peers: &brokerPeers{
 		pins: store.Pins, owner: o, mark: new(byte),
 		brokers: store.Brokers, ledger: store.Ledger,
 		pending: make(chan struct{}, maxBrokerSetups), pairing: pairing,
@@ -71,22 +64,22 @@ func openBrokerPeers(
 
 // A view carries the exact contact through service selection, retries
 // and verification. Copies share the identity, budgets and shutdown.
-func (p V3TestBrokerPeers) ForContact(
+func (p V3BrokerPeers) ForContact(
 	ref peerpin.Contact,
-) (V3TestBrokerPeers, error) {
+) (V3BrokerPeers, error) {
 	if p.peers == nil {
-		return V3TestBrokerPeers{}, ErrState
+		return V3BrokerPeers{}, ErrState
 	}
 	view := *p.peers
 	ledger, pins, err := view.ledger.ForContact(ref)
 	if err != nil {
-		return V3TestBrokerPeers{}, err
+		return V3BrokerPeers{}, err
 	}
 	view.ledger, view.pins = ledger, pins
-	return V3TestBrokerPeers{peers: &view}, nil
+	return V3BrokerPeers{peers: &view}, nil
 }
 
-func (p V3TestBrokerPeers) Close() error {
+func (p V3BrokerPeers) Close() error {
 	if p.peers == nil {
 		return ErrState
 	}
@@ -95,19 +88,19 @@ func (p V3TestBrokerPeers) Close() error {
 
 // The verifier receives the two complete identities only after both
 // proofs, Finished, path constraints and current contact policy.
-type V3TestBrokerComparison struct {
+type V3BrokerComparison struct {
 	routingSecret
 	Local, Candidate attest.PublicIdentity
 	Contact          peerpin.Contact
-	Role             V3TestBrokerRole
+	Role             V3BrokerRole
 	Pinned           bool
 }
 
-type V3TestBrokerVerifier func(context.Context, V3TestBrokerComparison) error
+type V3BrokerVerifier func(context.Context, V3BrokerComparison) error
 
 // One peer order is separate from the consumable bearer. Copies share
 // one handshake. Cancellation after transfer cannot interrupt a chat.
-type V3TestPeerOrder struct {
+type V3PeerOrder struct {
 	routingSecret
 	q *brokerPeerOrder
 }
@@ -116,18 +109,18 @@ type brokerPeerOrder struct {
 	routingSecret
 	x        *setup
 	peers    *brokerPeers
-	verify   V3TestBrokerVerifier
+	verify   V3BrokerVerifier
 	attempt  invitation.Attempt
 	expected attest.PublicIdentity
 	inviter  [32]byte
 	used     atomic.Bool
 }
 
-func (p V3TestBrokerPeers) acquire(
-	ctx context.Context, verify V3TestBrokerVerifier,
+func (p V3BrokerPeers) acquire(
+	ctx context.Context, verify V3BrokerVerifier,
 ) error {
 	b := p.peers
-	if _, ok := ctx.Deadline(); !ok || !testing.Testing() ||
+	if _, ok := ctx.Deadline(); !ok ||
 		b == nil || verify == nil {
 		return ErrState
 	}
@@ -139,8 +132,8 @@ func (p V3TestBrokerPeers) acquire(
 	return nil
 }
 
-func (p V3TestBrokerPeers) setup(
-	ctx context.Context, side role, verify V3TestBrokerVerifier,
+func (p V3BrokerPeers) setup(
+	ctx context.Context, side role, verify V3BrokerVerifier,
 ) (*setup, error) {
 	if err := p.acquire(ctx, verify); err != nil {
 		return nil, err
@@ -158,9 +151,9 @@ func (p V3TestBrokerPeers) setup(
 	return x, nil
 }
 
-func (p V3TestBrokerPeers) begin(
+func (p V3BrokerPeers) begin(
 	ctx context.Context, side role, expected attest.PublicIdentity,
-	verify V3TestBrokerVerifier,
+	verify V3BrokerVerifier,
 ) (*brokerPeerOrder, error) {
 	x, err := p.setup(ctx, side, verify)
 	if err != nil {
@@ -193,8 +186,8 @@ func (p V3TestBrokerPeers) begin(
 }
 
 func (q *brokerPeerOrder) seal(
-	order engine.V3TestBrokerOrder, err error,
-) (V3TestPeerOrder, engine.V3TestBrokerOrder, error) {
+	order engine.V3BrokerOrder, err error,
+) (V3PeerOrder, engine.V3BrokerOrder, error) {
 	if err == nil {
 		q.attempt, q.inviter = order.Attempt()
 		if q.attempt == (invitation.Attempt{}) {
@@ -206,39 +199,39 @@ func (q *brokerPeerOrder) seal(
 	if err != nil {
 		order.Close()
 		q.finish()
-		return V3TestPeerOrder{}, engine.V3TestBrokerOrder{}, err
+		return V3PeerOrder{}, engine.V3BrokerOrder{}, err
 	}
 	// Drain unused tickets independently of the registration lifetime.
 	q.drainOnCancel()
-	return V3TestPeerOrder{q: q}, order, nil
+	return V3PeerOrder{q: q}, order, nil
 }
 
-func (p V3TestBrokerPeers) Issue(
-	ctx context.Context, a engine.V3TestBrokerAuthority,
-	channel engine.V3TestBrokerChannel, service [32]byte, expiry uint64,
-	expected attest.PublicIdentity, verify V3TestBrokerVerifier,
-) (V3TestPeerOrder, engine.V3TestBrokerOrder, error) {
+func (p V3BrokerPeers) Issue(
+	ctx context.Context, a engine.V3BrokerAuthority,
+	channel engine.V3BrokerChannel, service [32]byte, expiry uint64,
+	expected attest.PublicIdentity, verify V3BrokerVerifier,
+) (V3PeerOrder, engine.V3BrokerOrder, error) {
 	q, err := p.begin(ctx, listener, expected, verify)
 	if err != nil {
-		return V3TestPeerOrder{}, engine.V3TestBrokerOrder{}, err
+		return V3PeerOrder{}, engine.V3BrokerOrder{}, err
 	}
 	return q.seal(q.peers.brokers.IssueFor(a, channel, service, expiry))
 }
 
-func (p V3TestBrokerPeers) Redeem(
-	ctx context.Context, target engine.V3TestBrokerTarget,
+func (p V3BrokerPeers) Redeem(
+	ctx context.Context, target engine.V3BrokerTarget,
 	deployment, expected attest.PublicIdentity, text string,
-	verify V3TestBrokerVerifier,
-) (V3TestPeerOrder, engine.V3TestBrokerSetup, engine.V3TestBrokerOrder, error) {
-	var zero engine.V3TestBrokerSetup
+	verify V3BrokerVerifier,
+) (V3PeerOrder, engine.V3BrokerSetup, engine.V3BrokerOrder, error) {
+	var zero engine.V3BrokerSetup
 	q, err := p.begin(ctx, dialer, expected, verify)
 	if err != nil {
-		return V3TestPeerOrder{}, zero, engine.V3TestBrokerOrder{}, err
+		return V3PeerOrder{}, zero, engine.V3BrokerOrder{}, err
 	}
 	setup, order, err := q.redeem(target, deployment, text)
 	ticket, order, err := q.seal(order, err)
 	if err != nil {
-		return V3TestPeerOrder{}, zero, engine.V3TestBrokerOrder{}, err
+		return V3PeerOrder{}, zero, engine.V3BrokerOrder{}, err
 	}
 	return ticket, setup, order, nil
 }
@@ -247,9 +240,9 @@ func (p V3TestBrokerPeers) Redeem(
 // only the original caller budget and its own handshake clocks.
 // Use this setup's child so owner shutdown cancels the import too.
 func (q *brokerPeerOrder) redeem(
-	target engine.V3TestBrokerTarget, deployment attest.PublicIdentity,
+	target engine.V3BrokerTarget, deployment attest.PublicIdentity,
 	text string,
-) (engine.V3TestBrokerSetup, engine.V3TestBrokerOrder, error) {
+) (engine.V3BrokerSetup, engine.V3BrokerOrder, error) {
 	return q.peers.brokers.Redeem(
 		q.x.ctx, target, deployment, q.expected, text,
 	)
@@ -258,7 +251,7 @@ func (q *brokerPeerOrder) redeem(
 // Use the original setup context for the broker registration wait.
 // It is canceled on owner shutdown and at peer handoff. Never use it
 // to govern a shared channel or an established connection.
-func (o V3TestPeerOrder) PendingContext() (context.Context, error) {
+func (o V3PeerOrder) PendingContext() (context.Context, error) {
 	q := o.q
 	if q == nil || q.used.Load() {
 		return nil, ErrAssociation
@@ -269,7 +262,7 @@ func (o V3TestPeerOrder) PendingContext() (context.Context, error) {
 	return q.x.ctx, nil
 }
 
-func (o V3TestPeerOrder) Cancel() {
+func (o V3PeerOrder) Cancel() {
 	if q := o.q; q != nil {
 		q.x.cancel()
 		q.unused()
@@ -432,9 +425,9 @@ func (q *brokerPeerOrder) compare(ctx context.Context, c comparison) error {
 	if err := q.check(ctx, c.candidate); err != nil {
 		return err
 	}
-	return q.verify(ctx, V3TestBrokerComparison{
+	return q.verify(ctx, V3BrokerComparison{
 		Local: c.local, Candidate: c.candidate, Contact: c.contact,
-		Role: V3TestBrokerRole(c.side), Pinned: c.pinned,
+		Role: V3BrokerRole(c.side), Pinned: c.pinned,
 	})
 }
 

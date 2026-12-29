@@ -1,11 +1,10 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package engine
 
 import (
 	"context"
 	"errors"
-	"testing"
 
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
@@ -13,41 +12,41 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Test-only storage port. Cloning a handle never permits two live
-// session coordinators in the same open context. The test adapter
+// V3Ledger starts one coordinator. Cloning a handle never permits two live
+// session coordinators in the same open context. The adapter
 // supplies only private state transitions, never client callbacks.
-type V3TestLedger struct {
-	*testLedgerOwner
+type V3Ledger struct {
+	*ledgerOwnerV3
 	contact peerpin.Contact
 }
 
 // ForContact narrows contact inspection and route selection without
 // allocating another coordinator or granting another ledger claim.
-func (p V3TestLedger) ForContact(
+func (p V3Ledger) ForContact(
 	ref peerpin.Contact,
-) (V3TestLedger, peerpin.Owner, error) {
-	if !testing.Testing() || p.testLedgerOwner == nil ||
+) (V3Ledger, peerpin.Owner, error) {
+	if p.ledgerOwnerV3 == nil ||
 		ref == (peerpin.Contact{}) {
-		return V3TestLedger{}, nil, peerpin.ErrChanged
+		return V3Ledger{}, nil, peerpin.ErrChanged
 	}
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed || s.closed || !s.key.SameActive(s.key) {
-		return V3TestLedger{}, nil, ErrV3Closed
+		return V3Ledger{}, nil, ErrV3Closed
 	}
 	p.contact = ref
 	return p, v3Contact{store: s, ref: ref}, nil
 }
 
-type testLedgerOwner struct {
+type ledgerOwnerV3 struct {
 	store   *v3Context
 	claimed bool
 }
 
-func (p V3TestLedger) Claim(k peercred.Key, scope *peerpin.Scope) error {
-	if !testing.Testing() || p.testLedgerOwner == nil {
-		return ErrV3TestOnly
+func (p V3Ledger) Claim(k peercred.Key, scope *peerpin.Scope) error {
+	if p.ledgerOwnerV3 == nil {
+		return ErrV3Owner
 	}
 	s := p.store
 	s.mu.Lock()
@@ -61,7 +60,7 @@ func (p V3TestLedger) Claim(k peercred.Key, scope *peerpin.Scope) error {
 
 // Read checks the complete stored image before exposing a short-lived
 // clone of the live ledger. Unpinned reads are for owner setup only.
-func (p V3TestLedger) Read(
+func (p V3Ledger) Read(
 	pin *peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
 	return p.read(pin, false, inspect)
@@ -70,7 +69,7 @@ func (p V3TestLedger) Read(
 // InspectContact checks the original snapshot including absence before
 // first enrollment. An empty slot is never authorization for a session,
 // a mutation or an ordinary pinned Read.
-func (p V3TestLedger) InspectContact(
+func (p V3Ledger) InspectContact(
 	pin peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
 	if pin.Contact != p.contact {
@@ -79,11 +78,11 @@ func (p V3TestLedger) InspectContact(
 	return p.read(&pin, true, inspect)
 }
 
-func (p V3TestLedger) read(
+func (p V3Ledger) read(
 	pin *peerpin.Revision, allowEmpty bool, inspect func(*peerstate.Ledger) error,
 ) error {
-	if !testing.Testing() || p.testLedgerOwner == nil {
-		return ErrV3TestOnly
+	if p.ledgerOwnerV3 == nil {
+		return ErrV3Owner
 	}
 	s := p.store
 	s.mu.Lock()
@@ -113,11 +112,11 @@ func (p V3TestLedger) read(
 
 // Required maintenance outlives handshake cancellation. The owner
 // checks the original context inside the serialized business decision.
-func (p V3TestLedger) Apply(
+func (p V3Ledger) Apply(
 	pin *peerpin.Revision, edit func(*peerstate.Ledger) error,
 ) error {
-	if !testing.Testing() || p.testLedgerOwner == nil {
-		return ErrV3TestOnly
+	if p.ledgerOwnerV3 == nil {
+		return ErrV3Owner
 	}
 	s := p.store
 	s.mu.Lock()
@@ -145,11 +144,11 @@ func (p V3TestLedger) Apply(
 
 // Replace consumes a separately approved selection. Removing the
 // relationship also removes the authority to retry any of its IDs.
-func (p V3TestLedger) Replace(
+func (p V3Ledger) Replace(
 	ctx context.Context, pin peerpin.Revision, before peerstate.PairRevision,
 	next attest.PublicIdentity,
 ) error {
-	if !testing.Testing() || p.testLedgerOwner == nil ||
+	if p.ledgerOwnerV3 == nil ||
 		p.contact != pin.Contact ||
 		pin.Number == 0 || pin.Identity != before.Remote {
 		return peerpin.ErrChanged

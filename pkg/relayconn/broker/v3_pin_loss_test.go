@@ -22,7 +22,7 @@ type pinLossV3 struct {
 type pinLostChannelV3 struct {
 	v3Redacted
 	old        *pinnedV3
-	restart    engine.V3TestBrokerRestart
+	restart    engine.V3BrokerRestart
 	generation <-chan struct{}
 	eligible   map[*pinStandingControlV3]uint64
 	used       atomic.Bool
@@ -32,7 +32,7 @@ func (p *pinnedV3) signalLoss() (pinLossV3, error) {
 	var zero pinLossV3
 	d, o := p.driver, p.owner
 	d.mu.Lock()
-	valid := d.active == p && !d.stopped && d.role == engine.V3TestListen
+	valid := d.active == p && !d.stopped && d.role == engine.V3Listen
 	gen := d.generation
 	d.mu.Unlock()
 	if !valid || gen == nil {
@@ -88,7 +88,7 @@ func (q *pinLostChannelV3) current() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.stopped || d.generation != q.generation || d.paths == nil ||
-		d.active != nil || d.busy || d.role != engine.V3TestListen ||
+		d.active != nil || d.busy || d.role != engine.V3Listen ||
 		d.endpoint.route != p.owner.route {
 		return errV3Closed
 	}
@@ -107,7 +107,7 @@ func (q *pinLostChannelV3) checkPolicy(a v3AddressPolicy) error {
 type pinRestoreItemV3 struct {
 	v3Redacted
 	prior    *pinStandingV3
-	route    peer.V3TestBrokerRestore
+	route    peer.V3BrokerRestore
 	lost     chan struct{}
 	at       time.Time
 	transfer pinStandingTransferV3

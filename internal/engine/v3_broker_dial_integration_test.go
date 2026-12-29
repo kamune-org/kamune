@@ -23,7 +23,7 @@ import (
 
 type trialFixtureV3 struct {
 	brokerPairV3
-	pref V3TestBrokerPreference
+	pref V3BrokerPreference
 	ctx  context.Context
 }
 
@@ -34,18 +34,18 @@ func brokerDialFixtureV3(t testing.TB) trialFixtureV3 {
 	return storedDialV3(t, pairForBrokerV3(t, brokerOwnerV3(t)), ctx)
 }
 
-func (p trialFixtureV3) begin(t testing.TB) (V3TestBrokerTrial, V3TestBrokerSetup) {
+func (p trialFixtureV3) begin(t testing.TB) (V3BrokerTrial, V3BrokerSetup) {
 	t.Helper()
 	q, setup, err := p.Ledger.BeginBrokerTrial(p.ctx, p.pin, p.pref)
 	require.New(t).NoError(err)
 	return q, setup
 }
 
-func (p trialFixtureV3) activate(t testing.TB, setup V3TestBrokerSetup, serial byte) activeBrokerV3 {
+func (p trialFixtureV3) activate(t testing.TB, setup V3BrokerSetup, serial byte) activeBrokerV3 {
 	t.Helper()
 	a := require.New(t)
-	path := p.live.channel.V3TestBrokerAttempt
-	path.Role, path.Attempt[0], path.Socket = V3TestDial, serial, uint64(serial)
+	path := p.live.channel.V3BrokerAttempt
+	path.Role, path.Attempt[0], path.Socket = V3Dial, serial, uint64(serial)
 	lost := make(chan struct{})
 	c, ch := brokerTestProof(t, setup, path, lost, p.live.channel.Identity)
 	ch.Channel[0] = serial
@@ -57,7 +57,7 @@ func (p trialFixtureV3) activate(t testing.TB, setup V3TestBrokerSetup, serial b
 	return activeBrokerV3{auth, g, ch, service, lost}
 }
 
-func (p trialFixtureV3) bind(trial V3TestBrokerTrial, b activeBrokerV3) (V3TestBrokerPair, error) {
+func (p trialFixtureV3) bind(trial V3BrokerTrial, b activeBrokerV3) (V3BrokerPair, error) {
 	return p.Ledger.BindBrokerTrial(p.ctx, p.pin, p.pref, trial, b.owner, b.channel, b.service)
 }
 
@@ -65,8 +65,8 @@ func TestV3BrokerDialSelection(t *testing.T) {
 	a := require.New(t)
 	p := brokerDialFixtureV3(t)
 	other := brokerDialFixtureV3(t)
-	live, err := p.Ledger.CaptureBrokerPair(p.ctx, p.pin, V3TestBrokerTarget{
-		Role: V3TestListen, Address: p.target.Address, Installation: p.target.Installation,
+	live, err := p.Ledger.CaptureBrokerPair(p.ctx, p.pin, V3BrokerTarget{
+		Role: V3Listen, Address: p.target.Address, Installation: p.target.Installation,
 	}, p.live.owner, p.live.channel, p.live.service)
 	a.NoError(err)
 	deployment, pair, epoch := p.pref.Selection()
@@ -74,7 +74,7 @@ func TestV3BrokerDialSelection(t *testing.T) {
 	a.True(epoch == live.Done() && pair == live.epoch.before)
 	p.live.grant.Close()
 	a.False(servicePathLost(epoch))
-	test := func(modify func(*V3TestBrokerTarget)) {
+	test := func(modify func(*V3BrokerTarget)) {
 		t.Helper()
 		target := p.target
 		modify(&target)
@@ -82,19 +82,19 @@ func TestV3BrokerDialSelection(t *testing.T) {
 		a.Error(err)
 		a.Zero(v)
 	}
-	test(func(v *V3TestBrokerTarget) { v.Role = V3TestListen })
-	test(func(v *V3TestBrokerTarget) { v.Automatic = false })
-	test(func(v *V3TestBrokerTarget) { v.Installation[0]++ })
+	test(func(v *V3BrokerTarget) { v.Role = V3Listen })
+	test(func(v *V3BrokerTarget) { v.Automatic = false })
+	test(func(v *V3BrokerTarget) { v.Installation[0]++ })
 	unknown, err := serviceaddr.Parse("udp://192.0.2.9:9000", serviceaddr.Broker, serviceaddr.Manual)
 	a.NoError(err)
-	test(func(v *V3TestBrokerTarget) { v.Address = unknown })
+	test(func(v *V3BrokerTarget) { v.Address = unknown })
 	view, err := p.Brokers.store.servicePin(p.ctx, p.target.Installation, unknown.Key())
 	a.NoError(err)
 	a.False(view.Associated())
 	a.True(view.Identity() == deployment && view.Number() != 0)
 	constrained, err := serviceaddr.Parse(p.target.Address.String()+"?dp=d1-"+strings.Repeat("a", 52), serviceaddr.Broker, serviceaddr.Manual)
 	a.NoError(err)
-	test(func(v *V3TestBrokerTarget) { v.Address = constrained })
+	test(func(v *V3BrokerTarget) { v.Address = constrained })
 	_, err = p.Ledger.SelectBrokerDial(p.ctx, other.Brokers, p.pin, p.target)
 	a.ErrorIs(err, ErrV3Grant)
 	_, err = p.Ledger.SelectBrokerDial(p.ctx, p.Brokers, other.pin, p.target)
@@ -154,7 +154,7 @@ func TestV3BrokerDialTrialOnce(t *testing.T) {
 	_, err = p.bind(first, x)
 	a.ErrorIs(err, ErrV3Grant)
 	var group sync.WaitGroup
-	results := make(chan V3TestBrokerPair, 16)
+	results := make(chan V3BrokerPair, 16)
 	for range cap(results) {
 		group.Go(func() {
 			r, err := p.bind(q, y)
@@ -201,7 +201,7 @@ func TestV3BrokerDialStale(t *testing.T) {
 			case "caller":
 				cancel()
 			case "wrong preference":
-				p.pref = V3TestBrokerPreference{}
+				p.pref = V3BrokerPreference{}
 			case "same target":
 				p.pref, err = p.Ledger.SelectBrokerDial(p.ctx, p.Brokers, p.pin, p.target)
 				a.NoError(err)
@@ -269,8 +269,8 @@ func TestV3BrokerDialDeadline(t *testing.T) {
 		p := brokerDialFixtureV3(t)
 		_, setup := p.begin(t)
 		defer setup.Cancel()
-		route := p.live.channel.V3TestBrokerAttempt
-		route.Role = V3TestDial
+		route := p.live.channel.V3BrokerAttempt
+		route.Role = V3Dial
 		route.Socket, route.Attempt[0] = 3, 3
 		x, err := setup.Claim(route, make(chan struct{}))
 		a.NoError(err)
@@ -311,7 +311,7 @@ func TestV3BrokerDialCapacity(t *testing.T) {
 	a := require.New(t)
 	p := brokerDialFixtureV3(t)
 	s := p.Brokers.store
-	pending := make([]V3TestBrokerSetup, v3RequestLimit)
+	pending := make([]V3BrokerSetup, v3RequestLimit)
 	for i := range pending {
 		_, pending[i] = p.begin(t)
 	}
@@ -345,7 +345,7 @@ func TestV3BrokerDialInvalidatedTrial(t *testing.T) {
 			_, setup := p.begin(t)
 			defer setup.Cancel()
 			_, path := brokerTestPath(t)
-			path.Role, path.Socket, path.Attempt[0] = V3TestDial, 6, 6
+			path.Role, path.Socket, path.Attempt[0] = V3Dial, 6, 6
 			lost := make(chan struct{})
 			switch what {
 			case "claim":
@@ -413,7 +413,7 @@ func TestV3BrokerDialGrantLifetime(t *testing.T) {
 				return
 			}
 			_, path := brokerTestPath(t)
-			path.Role, path.Socket, path.Attempt[0] = V3TestDial, 7, 7
+			path.Role, path.Socket, path.Attempt[0] = V3Dial, 7, 7
 			c, ch := brokerTestProof(t, setup, path, make(chan struct{}), p.live.channel.Identity)
 			g, err := c.Ready(ch)
 			a.NoError(err)

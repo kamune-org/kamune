@@ -23,8 +23,8 @@ import (
 )
 
 type brokerPeerFixture struct {
-	V3TestBrokerPeers
-	store engine.V3TestOwner
+	V3BrokerPeers
+	store engine.V3Owner
 	id    attest.PublicIdentity
 }
 
@@ -47,12 +47,12 @@ func brokerPeerExpecting(t testing.TB, pairing bool, fault error) brokerPeerFixt
 	return storedBrokerPeer(t, s, pairing, fault)
 }
 
-func storedBrokerPeer(t testing.TB, s engine.V3TestOwner, pairing bool, fault error) brokerPeerFixture {
+func storedBrokerPeer(t testing.TB, s engine.V3Owner, pairing bool, fault error) brokerPeerFixture {
 	t.Helper()
 	a := require.New(t)
 	open := V3TestOpenBrokerPeers
 	if pairing {
-		open = V3TestOpenPairingBrokerPeers
+		open = V3OpenPairingBrokerPeers
 	}
 	owner, err := open(t.Context(), s)
 	a.NoError(err)
@@ -92,7 +92,7 @@ func brokerWitness(t testing.TB) invitation.Attempt {
 	endpoint, err := addr.Shared([32]byte{1})
 	a.NoError(err)
 	now := time.Now()
-	link, err := invitation.V3TestIssueBroker(now, now.Add(time.Minute), uint64(now.Unix()+30), endpoint, [32]byte{})
+	link, err := invitation.V3IssueBroker(now, now.Add(time.Minute), uint64(now.Unix()+30), endpoint, [32]byte{})
 	a.NoError(err)
 	defer link.Discard()
 	return link.Attempt()
@@ -100,16 +100,16 @@ func brokerWitness(t testing.TB) invitation.Attempt {
 
 func (p brokerPeerFixture) ticket(
 	t testing.TB, ctx context.Context, side role, want attest.PublicIdentity,
-	verifier V3TestBrokerVerifier,
-) (V3TestPeerOrder, V3TestBrokerMatch) {
+	verifier V3BrokerVerifier,
+) (V3PeerOrder, V3BrokerMatch) {
 	t.Helper()
 	a := require.New(t)
 	q, err := p.begin(ctx, side, want, verifier)
 	a.NoError(err)
-	o := V3TestPeerOrder{q: q}
+	o := V3PeerOrder{q: q}
 	t.Cleanup(o.Cancel)
 	q.attempt = brokerWitness(t)
-	m := brokerMatchExample(V3TestBrokerRole(side))
+	m := brokerMatchExample(V3BrokerRole(side))
 	m.Attempt = q.attempt
 	if side == dialer {
 		q.inviter, err = q.expected.PeerFingerprint()
@@ -120,7 +120,7 @@ func (p brokerPeerFixture) ticket(
 	return o, m
 }
 
-func refuseBrokerPeer(context.Context, V3TestBrokerComparison) error {
+func refuseBrokerPeer(context.Context, V3BrokerComparison) error {
 	return ErrVerification
 }
 
@@ -145,13 +145,13 @@ func TestBrokerPeerOrderBinding(t *testing.T) {
 		a.NoError(pending.Err())
 		a.ErrorIs(o.Check(wrong.Attempt, m.Role), ErrAssociation)
 		a.ErrorIs(alias.Check(m.Attempt, m.Role), ErrAssociation)
-		for _, edit := range []func(*V3TestBrokerMatch){
-			func(v *V3TestBrokerMatch) { v.HasInviter = !v.HasInviter },
-			func(v *V3TestBrokerMatch) { v.Inviter[0]++ },
-			func(v *V3TestBrokerMatch) { v.Role = 0 },
-			func(v *V3TestBrokerMatch) { v.Expected = p.id },
-			func(v *V3TestBrokerMatch) { v.Attempt = wrong.Attempt },
-			func(v *V3TestBrokerMatch) { v.owner = p.peers.mark },
+		for _, edit := range []func(*V3BrokerMatch){
+			func(v *V3BrokerMatch) { v.HasInviter = !v.HasInviter },
+			func(v *V3BrokerMatch) { v.Inviter[0]++ },
+			func(v *V3BrokerMatch) { v.Role = 0 },
+			func(v *V3BrokerMatch) { v.Expected = p.id },
+			func(v *V3BrokerMatch) { v.Attempt = wrong.Attempt },
+			func(v *V3BrokerMatch) { v.owner = p.peers.mark },
 		} {
 			bad := m
 			edit(&bad)
@@ -175,7 +175,7 @@ func TestBrokerPeerOrderBinding(t *testing.T) {
 		_, err = o.PendingContext()
 		a.ErrorIs(err, ErrAssociation)
 		alias.Cancel()
-		for _, v := range []any{p.V3TestBrokerPeers, o, o.q, m, V3TestBrokerComparison{Candidate: other}, V3TestBrokerChat{}} {
+		for _, v := range []any{p.V3BrokerPeers, o, o.q, m, V3BrokerComparison{Candidate: other}, V3BrokerChat{}} {
 			a.Equal("[redacted]", fmt.Sprintf("%#v", v))
 			a.Equal("[redacted]", slog.AnyValue(v).Resolve().String())
 			raw, err := json.Marshal(v)
@@ -225,13 +225,13 @@ func TestBrokerPeerCapacityAndShutdown(t *testing.T) {
 	ctx := brokerPeerCtx(t)
 	p := openBrokerFixture(t)
 	var zero attest.PublicIdentity
-	var first V3TestPeerOrder
+	var first V3PeerOrder
 	for i := range maxBrokerSetups {
 		q, err := p.begin(ctx, listener, zero, refuseBrokerPeer)
 		a.NoError(err)
 		q.drainOnCancel()
 		if i == 0 {
-			first = V3TestPeerOrder{q: q}
+			first = V3PeerOrder{q: q}
 		}
 	}
 	_, err := p.begin(ctx, listener, zero, refuseBrokerPeer)

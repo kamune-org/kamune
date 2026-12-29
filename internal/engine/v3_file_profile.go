@@ -11,8 +11,6 @@ type V3FileOwner struct {
 	file  *V3File
 }
 
-func fileAccess() error { return nil }
-
 func fileOwner(s *v3Store, err error) (V3FileOwner, error) {
 	return V3FileOwner{store: s}, err
 }

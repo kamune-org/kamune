@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package peer
 
@@ -18,7 +18,7 @@ import (
 // index. One live drop witness owns the pool listener's only search.
 func relayFailure(err error, side role, cutoff time.Time) attemptResult {
 	//nolint:errorlint // Only a direct, authenticated refusal is decisive.
-	if refusal, ok := err.(*relayconn.V3TestRefusalError); ok {
+	if refusal, ok := err.(*relayconn.V3RefusalError); ok {
 		switch refusal.Reason {
 		case relaywire.NotFound:
 			if side == dialer {
@@ -56,7 +56,7 @@ type relayReconnect struct {
 }
 
 func (r *relayRoute) interrupted(
-	ctx context.Context, previous V3TestBrokerChat, deny bool,
+	ctx context.Context, previous V3BrokerChat, deny bool,
 ) (*relayReconnect, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, ErrState
@@ -87,8 +87,8 @@ func (r *relayRoute) interrupted(
 // The caller owns the entire search. Each iteration obtains a fresh
 // proof, authenticated registration and carrier. Only service setup
 // and the wait for a first Message inherit the phase deadline.
-func (a *relayReconnect) run() (V3TestBrokerChat, error) {
-	var zero V3TestBrokerChat
+func (a *relayReconnect) run() (V3BrokerChat, error) {
+	var zero V3BrokerChat
 	if !a.started.CompareAndSwap(false, true) {
 		return zero, ErrState
 	}
@@ -155,8 +155,8 @@ func (a *relayReconnect) run() (V3TestBrokerChat, error) {
 
 func (a *relayReconnect) trial(
 	x *setup, cutoff time.Time,
-) (V3TestBrokerChat, retryDecision, error) {
-	var zero V3TestBrokerChat
+) (V3BrokerChat, retryDecision, error) {
+	var zero V3BrokerChat
 	if err := x.enter(); err != nil {
 		next, cleanup := x.failRoute(searchTerminal)
 		return zero, next, errors.Join(err, cleanup)
@@ -187,7 +187,7 @@ func (a *relayReconnect) trial(
 	cancel()
 	stop()
 	if err != nil {
-		if w.V3TestConn != nil {
+		if w.V3Conn != nil {
 			_ = w.Close()
 		}
 		next, cleanup := x.failRoute(relayFailure(err, x.side, cutoff))

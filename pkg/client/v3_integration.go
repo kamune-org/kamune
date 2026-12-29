@@ -4,36 +4,37 @@ package client
 
 import (
 	"context"
-	"net"
-	"testing"
 
-	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/pkg/attest"
 	"github.com/kamune-org/kamune/pkg/relayconn"
+	"github.com/kamune-org/kamune/pkg/relayconn/broker"
 )
 
 type v3Runtime struct {
 	answer  *peerprompt.Scope
 	replace *replacement
-	client  relayconn.V3TestClient
+	client  relayconn.V3Client
 }
 
 type v3Channels struct {
-	invite       *v3Invitation
-	brokerSocket func(context.Context) (net.PacketConn, error)
-	chats        map[string]*v3Chat
-	revoke       *v3Revoke
-	app          *peer.V3TestApplication
+	invite *v3Invitation
+	broker broker.V3Client
+	chats  map[string]*v3Chat
+	revoke *v3Revoke
+	app    *peer.V3Application
 }
 
+// NewV3 creates a network client. Select and unlock a profile before
+// starting a chat. The caller must keep relay access open until Close
+// returns and must provide an explicit public or private relay policy.
 func NewV3(
 	ctx context.Context, application uint8,
-	client relayconn.V3TestClient, keys V3Keychain,
+	client relayconn.V3Client, keys V3Keychain,
 ) (*V3Client, error) {
-	if !testing.Testing() {
-		return nil, engine.ErrV3TestOnly
+	if err := client.Check(); err != nil {
+		return nil, err
 	}
 	return newV3(ctx, application, keys, v3Runtime{client: client})
 }
@@ -46,7 +47,7 @@ func (c *v3ClientState) start(p *V3Profile) error {
 	if err := p.owner.Ledger.EnableClient(c.application); err != nil {
 		return err
 	}
-	app, err := peer.V3TestOpenApplication(c.ctx, p.owner, c.client)
+	app, err := peer.V3OpenApplication(c.ctx, p.owner, c.client)
 	p.app = app
 	return err
 }
@@ -54,12 +55,6 @@ func (c *v3ClientState) start(p *V3Profile) error {
 func (p *V3Profile) stop() error {
 	p.stopChats("")
 	return p.app.Close()
-}
-
-func (p *V3Profile) Prompts() *peerprompt.Scope { return p.app.Prompts() }
-
-func (p *V3Profile) ForContact(ref [16]byte) (*peer.V3TestApplication, error) {
-	return p.app.ForContact(ref)
 }
 
 func (p *V3Profile) Pinned(

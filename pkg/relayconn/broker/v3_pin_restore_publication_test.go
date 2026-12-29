@@ -28,7 +28,7 @@ func TestV3PinnedRestorePublication(t *testing.T) {
 				ctx := registrationCtxV3(t)
 				pc := &standingWriteV3{PacketConn: socketV3(t, f.l.n, netip.MustParseAddrPort("192.0.2.94:7474")), release: make(chan error, 1)}
 				defer close(pc.release)
-				goal := pinTargetV3(t, serverAddrV3, engine.V3TestListen)
+				goal := pinTargetV3(t, serverAddrV3, engine.V3Listen)
 				goal.Automatic = true
 				driver := pinEndpointV3(t, pc, serverAddrV3, goal.Role)
 				p := pinOpenV3(t, driver, pinBeginV3(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))
