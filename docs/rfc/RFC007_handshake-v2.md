@@ -158,6 +158,22 @@ from `core.identity`. Check all 256 values in every position and global
 word uniqueness with `go test ./pkg/fingerprint`. This check requires no
 text import feature. Test human comparison separately under RFC006 §9.
 
+#### Client integration and accessibility
+
+Accept the two completed English comparison runs for Phase 4 under
+[RFC006 §10](RFC006_protocol-rework.md#10-implementation-plan).
+Across 16 decisions, all eight matches were accepted and all eight
+single differences were rejected. No comparison was abandoned. The
+mean decision times were 39.047 and 41.525 seconds. These results
+allow clients to enable verification with the comparison rules above.
+
+Both runs used a flexible-width, left-to-right layout. Screen reader
+use was unreported. Before release, complete the screen reader and
+narrow-display checks in [RFC006 §9](RFC006_protocol-rework.md#9-test-plan-across-rfcs).
+Record the tested layouts and assistive technology, missed differences,
+false rejections, completion time and abandonment. Resolve any barriers
+to comparing all four sentences in both directions.
+
 ### Peer pin commit
 
 The local verification decision is independent of session acceptance.
@@ -1413,8 +1429,8 @@ reason zero. Exclude carrier framing from the five frames.
 
 - Verify the [recorded handshake](#recorded-handshake) and complete
   the remaining session record and outcome vectors.
-- Test [English fingerprints](#english-fingerprints) with users and
-  assistive technology before enabling verification in clients.
+- Complete [accessibility validation](#client-integration-and-accessibility)
+  before release.
 - Review the proposed traffic limits and measure bucket costs. Check
   representative advertisements and extension payloads against the
   envelope size. Exercise the pairing wire vectors with RFC010.
