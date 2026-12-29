@@ -41,7 +41,7 @@ connection proves return routability.
 This RFC is one part of the pre-v1.0 protocol rework described in RFC006.
 The v3 clients use a shared [UDP path layer](../../internal/udppath/).
 Dedicated paired paths require the RFC010 knock. Broker-assisted paths
-use the [RFC011 endpoint](../../pkg/relayconn/broker/v3_endpoint.go)
+use the [RFC011 endpoint](../../pkg/relayconn/broker/endpoint.go)
 and authenticated match admission. All paths run the full peer
 handshake on every connection, including reconnects.
 

@@ -28,8 +28,8 @@ A public relay has the same identity requirements as a private relay.
 
 ## 2. Implementation status
 
-The [client](../../pkg/relayconn/v3_client_integration.go) and
-[service](../../pkg/relayconn/v3_service.go) use the same
+The [client](../../pkg/relayconn/client.go) and
+[service](../../pkg/relayconn/service.go) use the same
 [relay handshake and record layer](../../pkg/relayconn/relayleg/).
 The [address parser](../../internal/serviceaddr/) and
 [deployment pins](../../internal/servicepin/) are shared with the broker.

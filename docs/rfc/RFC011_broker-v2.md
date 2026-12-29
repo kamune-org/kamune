@@ -1,8 +1,8 @@
 # RFC011 — Hybrid broker signaling over UDP
 
 **Status** Draft for broker protocol version `0x03`. The
-[current codec](../../pkg/relayconn/broker/v3_wire.go) and
-[broker](../../pkg/relayconn/broker/v3_service.go) implement this
+[current codec](../../pkg/relayconn/broker/wire.go) and
+[broker](../../pkg/relayconn/broker/service.go) implement this
 revision. See the [service guide](../RELAY.md) and
 [release checks](#14-release-checks).
 
@@ -35,7 +35,7 @@ unsupported versions and missing components without negotiation or retry
 under a weaker protocol. The broker and peer versions are independent.
 
 Bus and the daemon use the
-[shared endpoint](../../pkg/relayconn/broker/v3_endpoint.go) to hand
+[shared endpoint](../../pkg/relayconn/broker/endpoint.go) to hand
 authenticated matches to RFC008 under section 11. The previous
 static deployment key, per-registration exchange and v1 signaling codec
 are retired. See the [setup](testdata/v3/broker-setup.json) and
