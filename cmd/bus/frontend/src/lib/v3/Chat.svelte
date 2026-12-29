@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fingerprint from './Fingerprint.svelte';
   import { onDestroy } from 'svelte';
   import Purpose from './PairingPurpose.svelte';
   import SavedRoute from './SavedRoute.svelte';
@@ -456,9 +457,9 @@
       <p>Only a successful connection with the same pairing on both devices can restore access.</p>
     {/if}
     <h4>Your fingerprint</h4>
-    <p lang="en">{check.own_fingerprint}</p>
+    <Fingerprint text={check.own_fingerprint} />
     <h4>Peer fingerprint</h4>
-    <p lang="en">{check.peer_fingerprint}</p>
+    <Fingerprint text={check.peer_fingerprint} />
     <button onclick={() => decideCheck(false)}>Decline</button>
     <button onclick={() => decideCheck(true)}
       >{check.kind === 'recovery_request' ? 'Approve recovery chat' : 'Approve recheck'}</button
@@ -523,9 +524,9 @@
         Allow this contact to reconnect after a connection loss. This does not enable any service.
       </p>
       <h4>Your fingerprint</h4>
-      <p lang="en">{proposal.own_fingerprint}</p>
+      <Fingerprint text={proposal.own_fingerprint} />
       <h4>Peer fingerprint</h4>
-      <p lang="en">{proposal.peer_fingerprint}</p>
+      <Fingerprint text={proposal.peer_fingerprint} />
       <button onclick={() => act(replace ? 'decline_replace' : 'decline_pair')}>Decline</button>
       <button onclick={() => act(replace ? 'approve_replace' : 'approve_pair')}
         >{replace ? 'Approve replacement' : 'Approve permanent pairing'}</button
@@ -541,7 +542,7 @@
   {#if handle}<button onclick={cancelChat}>{opening ? 'Cancel attempt' : 'Close chat'}</button>{/if}
   {#if revoke}
     <h3>Revoke pairing and end all chats with this contact?</h3>
-    <p lang="en">{revoke.peer_fingerprint}</p>
+    <Fingerprint text={revoke.peer_fingerprint} />
     <button onclick={() => confirmRevocation(false)}>Cancel</button>
     <button onclick={() => confirmRevocation(true)}>Revoke pairing</button>
   {:else}
@@ -553,10 +554,6 @@
 <style>
   section {
     overflow-wrap: anywhere;
-  }
-  p[lang] {
-    line-height: 1.6;
-    white-space: pre-wrap;
   }
   [role='log'] {
     max-height: 18rem;

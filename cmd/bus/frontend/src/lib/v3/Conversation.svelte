@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fingerprint from './Fingerprint.svelte';
   import Chat from './Chat.svelte';
   import type { V3Service } from './storage';
 
@@ -26,7 +27,7 @@
         <section>
           <h3>Contact <code>{peer.contact_id}</code></h3>
           <p>Peer fingerprint</p>
-          <p lang="en">{peer.peer_fingerprint}</p>
+          <Fingerprint text={peer.peer_fingerprint} />
           <p>
             {peer.pair_eligible
               ? 'Paired'
@@ -50,9 +51,5 @@
 <style>
   section {
     overflow-wrap: anywhere;
-  }
-  p[lang] {
-    white-space: pre-wrap;
-    line-height: 1.6;
   }
 </style>

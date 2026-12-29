@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "trial": "node tests/comparison/build.mjs",
     "build:dev": "vite build --minify false --mode development",
     "build": "vite build",
     "preview": "vite preview",

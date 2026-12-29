@@ -17,6 +17,8 @@
     "types": ["vite/client"]
   },
   "include": [
+    "tests/comparison/*.svelte",
+    "tests/comparison/*.ts",
     "src/**/*.ts",
     "src/**/*.d.ts",
     "src/**/*.svelte",

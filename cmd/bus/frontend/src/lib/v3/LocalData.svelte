@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fingerprint from './Fingerprint.svelte';
   import type { Settings, History, V3Service } from './storage';
 
   import Passphrase from './Passphrase.svelte';
@@ -111,7 +112,7 @@
           >{thread.archived ? 'Read-only archive' : 'Conversation'} · {thread.contact_id} · {thread.session_id}</summary
         >
         <h3>{thread.archived ? 'Previous peer fingerprint' : 'Peer fingerprint'}</h3>
-        <p lang="en">{thread.peer_fingerprint}</p>
+        <Fingerprint text={thread.peer_fingerprint} />
         {#each thread.messages as m, i}
           {#if i > 0 && thread.messages[i - 1]?.owner !== m.owner}<p>Conversation continued</p>{/if}
           <p>
@@ -137,7 +138,6 @@
     display: grid;
     gap: 0.75rem;
   }
-  p[lang],
   p[dir] {
     white-space: pre-wrap;
     line-height: 1.6;

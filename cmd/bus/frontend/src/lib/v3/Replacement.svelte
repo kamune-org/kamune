@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fingerprint from './Fingerprint.svelte';
   import { onDestroy } from 'svelte';
   import type { Replacement, V3Service } from './storage';
 
@@ -68,11 +69,11 @@
       the old chats. Pair again on a new connection.
     </p>
     <h3>Your fingerprint</h3>
-    <p lang="en">{question.own_fingerprint}</p>
+    <Fingerprint text={question.own_fingerprint} />
     <h3>Previous fingerprint</h3>
-    <p lang="en">{question.previous_fingerprint}</p>
+    <Fingerprint text={question.previous_fingerprint} />
     <h3>New fingerprint</h3>
-    <p lang="en">{question.candidate_fingerprint}</p>
+    <Fingerprint text={question.candidate_fingerprint} />
     <button onclick={() => confirm(false)}>Cancel</button>
     <button onclick={() => confirm(true)}>Verified, replace identity</button>
   {:else}
@@ -88,9 +89,5 @@
 <style>
   section {
     overflow-wrap: anywhere;
-  }
-  p[lang] {
-    white-space: pre-wrap;
-    line-height: 1.6;
   }
 </style>

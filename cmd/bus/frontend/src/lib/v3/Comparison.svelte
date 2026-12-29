@@ -1,14 +1,16 @@
 <script lang="ts">
+  import ComparisonText from './ComparisonText.svelte';
   import { onMount } from 'svelte';
   import type { Chat, Comparison, V3Service } from './storage';
 
-  let { service, onDone, chat }: { service: V3Service; onDone: () => void; chat?: Chat } = $props();
+  let { service, onDone, chat }: { service: V3Service; onDone: () => void; chat: Chat } = $props();
   let question = $state<Comparison>();
   let error = $state('');
 
   onMount(() => {
     let closed = false;
-    void (chat ? service.ChatComparison(chat.profile_id, chat.chat_id) : service.NextComparison())
+    void service
+      .ChatComparison(chat.profile_id, chat.chat_id)
       .then((q) => {
         if (closed) return service.AnswerComparison(q.request_id, false);
         question = q;
@@ -40,13 +42,11 @@
     <h2 id="compare-heading">Verify contact</h2>
     <p>Local contact <code>{question.contact_id}</code></p>
     <p>
-      Use an independent channel to compare all four sentences in each fingerprint. Your fingerprint
-      should match the peer fingerprint on the other device, and vice versa.
+      Use an independently authenticated channel. Compare all four sentences of your fingerprint
+      with the peer fingerprint on the other device. Compare the peer fingerprint here with the
+      other device’s own fingerprint.
     </p>
-    <h3>Your fingerprint</h3>
-    <p class="fingerprint" lang="en" dir="ltr">{question.own_fingerprint}</p>
-    <h3>Peer fingerprint</h3>
-    <p class="fingerprint" lang="en" dir="ltr">{question.peer_fingerprint}</p>
+    <ComparisonText own={question.own_fingerprint} peer={question.peer_fingerprint} />
     <button type="button" onclick={() => answer(false)}>Reject</button>
     <button type="button" onclick={() => answer(true)}>Both fingerprints match</button>
   </section>
@@ -58,9 +58,5 @@
 <style>
   section {
     overflow-wrap: anywhere;
-  }
-  .fingerprint {
-    white-space: pre-wrap;
-    line-height: 1.6;
   }
 </style>

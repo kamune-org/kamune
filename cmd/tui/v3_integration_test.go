@@ -305,3 +305,15 @@ func recoverTerminal(t *testing.T, x, y clienttest.Adapter) {
 	a.True(x.Next(l).Paired)
 	a.True(y.Next(r).Paired)
 }
+
+func TestV3EnglishFingerprints(t *testing.T) {
+	a := require.New(t)
+	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
+		var out bytes.Buffer
+		a.NoError(prompter{out: &out}.displayV3(q))
+		a.Contains(out.String(), "Peer on the other device")
+		a.Contains(out.String(), "Your fingerprint on the other device")
+		a.Contains(out.String(), "Your fingerprint\n"+q.Own+
+			"\nPeer fingerprint\n"+q.Peer+"\n")
+	})
+}

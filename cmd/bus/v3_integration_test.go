@@ -17,6 +17,7 @@ import (
 	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
+	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/pkg/client"
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
@@ -265,4 +266,14 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	relay.Invitations(t, left, right)
 	left, right = newPair()
 	clienttest.BrokerInvitations(t, left, right)
+}
+
+func TestV3EnglishFingerprints(t *testing.T) {
+	a := require.New(t)
+	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
+		got, err := comparison(q, nil)
+		a.NoError(err)
+		a.Equal(q.Own, got.Own)
+		a.Equal(q.Peer, got.Peer)
+	})
 }

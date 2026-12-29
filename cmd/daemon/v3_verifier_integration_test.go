@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/internal/admit"
+	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/internal/peercred"
@@ -659,4 +660,16 @@ func TestV3DaemonRotate(t *testing.T) {
 	v.command(t, "get_history", v3ProfileParams{again.ProfileID}, EvtResponse, &history)
 	a.Empty(history.Warning)
 	a.Equal(saved.Conversations, history.Conversations)
+}
+
+func TestV3EnglishFingerprints(t *testing.T) {
+	a := require.New(t)
+	v := newV3App(t, relayconn.V3TestClient{})
+	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
+		v.service.emitQuestion(q)
+		var event v3PeerQuestion
+		v.read(t, EvtVerifyPeer, "", &event)
+		a.Equal(q.Own, event.Own)
+		a.Equal(q.Peer, event.Peer)
+	})
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
@@ -74,6 +75,18 @@ func (p prompter) unlockV3(
 	return s.Unlock(pass)
 }
 
+func (p prompter) displayV3(q peerprompt.Question) error {
+	const display = "Contact %x\n" +
+		"Use an independently authenticated channel.\n" +
+		"Compare all four sentences in each direction.\n" +
+		"Your fingerprint must match Peer on the other device.\n" +
+		"Peer here must match Your fingerprint on the other device.\n" +
+		"Your fingerprint\n%s\nPeer fingerprint\n%s\n" +
+		"Type yes only if both comparisons match: "
+	_, err := fmt.Fprintf(p.out, display, q.Contact, q.Own, q.Peer)
+	return err
+}
+
 func (p prompter) compareV3(
 	ctx context.Context, profile *client.V3Profile,
 ) error {
@@ -82,11 +95,7 @@ func (p prompter) compareV3(
 	if err != nil {
 		return err
 	}
-	const display = "Contact %x\n" +
-		"Compare both fingerprints over an independent channel.\n" +
-		"Your fingerprint\n%s\nPeer fingerprint\n%s\n" +
-		"Do both fingerprints match? Type yes to accept: "
-	_, err = fmt.Fprintf(p.out, display, q.Contact, q.Own, q.Peer)
+	err = p.displayV3(q)
 	if err != nil {
 		return errors.Join(err, scope.Answer(q.ID, false))
 	}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Fingerprint from './Fingerprint.svelte';
   import { onDestroy } from 'svelte';
   import Purpose from './PairingPurpose.svelte';
   import jsQR from 'jsqr';
@@ -143,12 +144,12 @@
     </p>
   {/if}
   <h4>Service fingerprint</h4>
-  <p lang="en" dir="ltr">{question.deployment_fingerprint}</p>
+  <Fingerprint text={question.deployment_fingerprint} />
   {#if question.enrolling}
     <p>Verify all four sentences with the service operator before enrolling this installation.</p>
   {/if}
   <h4>Inviter fingerprint</h4>
-  <p lang="en" dir="ltr">{question.inviter_fingerprint}</p>
+  <Fingerprint text={question.inviter_fingerprint} />
   <p>Peer verification follows separately. This does not approve permanent pairing.</p>
   {#if question.allow_private_peers}
     <p>Private and shared-carrier peers are enabled for this broker connection.</p>
@@ -233,9 +234,5 @@
   label {
     display: block;
     margin-block: 0.6rem;
-  }
-  p[lang] {
-    white-space: pre-wrap;
-    line-height: 1.6;
   }
 </style>
