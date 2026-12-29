@@ -183,3 +183,5 @@ Start with `components.json` and `english.json`. Check `peer-new.json`,
 and service vectors. Normal tests read the fixtures without rewriting
 them. Release validation also requires live exchanges, native storage
 checks, performance measurements and independent implementation review.
+See the [release validation map](rfc/release-validation.md) for the
+corresponding tests, CI jobs and open release gates.
