@@ -102,7 +102,7 @@ func TestV3PersistentBusDaemon(t *testing.T) {
 	build.Dir = "../daemon"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
-	for _, service := range []string{"relay", "broker"} {
+	for _, service := range []string{"relay", "broker", "direct"} {
 		t.Run(service, func(t *testing.T) {
 			pairedWorkflow(t, binary, service)
 		})
@@ -111,6 +111,10 @@ func TestV3PersistentBusDaemon(t *testing.T) {
 
 func pairedWorkflow(t *testing.T, binary, service string) {
 	a := require.New(t)
+	direct := service == "direct"
+	if direct {
+		service = "relay"
+	}
 	dir := t.TempDir()
 	relay := clienttest.NewWorkflowRelay(t)
 	address, identity := relay.Deployment()
@@ -223,6 +227,10 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				daemonNext("paired")
 				_, err = b.StartPaired(bp, bc, service, true)
 				a.ErrorIs(err, client.ErrV3Selection)
+				if direct {
+					// No rendezvous grants for a dedicated UDP chat.
+					return
+				}
 				bi, err := b.SetRoute(bRoute)
 				a.NoError(err)
 				var di client.V3RouteInfo
@@ -254,6 +262,44 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			d.call("get_contacts", args{"profile_id": dp}, "response", &peers)
 			a.Equal([]client.V3Contact{{ContactID: dc, Peer: br.OwnFingerprint, Paired: true, Eligible: true}}, peers.Contacts)
 			bc, dc := contacts.Contacts[0].ContactID, peers.Contacts[0].ContactID
+			if direct {
+				const local = "127.0.0.1:0"
+				br := client.V3DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: local, Peer: "127.0.0.1:9", Listen: true}
+				dr := client.V3DirectUDPRequest{ProfileID: dp, ContactID: dc, Local: local}
+				bh, err = b.OpenDirectUDP(br)
+				a.NoError(err)
+				dr.Peer = bh.Address
+				d.call("open_direct_udp", dr, "response", &dh)
+				x, y := busNext("new"), daemonNext("new")
+				a.True(x.Paired && y.Paired)
+				a.Equal(x.SessionID, y.SessionID)
+				a.NotEqual(firstID, x.SessionID)
+				a.NoError(busCmd("send", "", "on direct UDP"))
+				a.Equal("on direct UDP", string(daemonNext("message").Data))
+				a.NoError(b.profiles.V3TestDropDirect(bp, bh.ChatID))
+				_, err = io.WriteString(d.in, "drop_direct "+dp+" "+dh.ChatID+"\n")
+				a.NoError(err)
+				busNext("interrupted")
+				daemonNext("interrupted")
+				_, err = b.OpenChat(client.V3ChatRequest{ProfileID: bp, ContactID: bc, Address: local, Listen: true, Previous: bh.ChatID})
+				a.ErrorIs(err, client.ErrV3Chat)
+				dr.Listen, dr.Previous = true, dh.ChatID
+				d.call("open_direct_udp", dr, "response", &dh)
+				br.Listen, br.Previous, br.Peer = false, bh.ChatID, dh.Address
+				bh, err = b.OpenDirectUDP(br)
+				a.NoError(err)
+				a.Equal(x.SessionID, busNext("continued").SessionID)
+				a.Equal(y.SessionID, daemonNext("continued").SessionID)
+				daemonCmd("send", "", "after switching roles")
+				a.Equal("after switching roles", string(busNext("message").Data))
+				h, err := b.History(bp)
+				a.NoError(err)
+				a.Len(h.Conversations, 2)
+				a.Len(h.Conversations[1].Messages, 2)
+				a.NoError(busCmd("close", "", ""))
+				daemonNext("closed")
+				return
+			}
 			bi, err := b.Route(bp, bc, service)
 			a.NoError(err)
 			a.Equal(bRoute, bi.Route)

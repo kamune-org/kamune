@@ -22,6 +22,7 @@ import (
 // broker chats. No service grant, route search, or stored knock key.
 type directUDP struct {
 	routingSecret
+	selection    *directSelection
 	peers        V3TestBrokerPeers
 	verify       V3TestBrokerVerifier
 	owner, epoch <-chan struct{}
@@ -93,30 +94,19 @@ func (d *directUDP) begin(
 	ctx context.Context, side role, prior sessionID, path directPairPath,
 ) (*brokerPeerOrder, error) {
 	p := d.peers
+	if d.selection != nil {
+		q := d.selection.order
+		return q, d.bind(ctx, q.x, path)
+	}
 	if err := p.acquire(ctx, d.verify); err != nil {
 		return nil, err
 	}
-	o := p.peers.owner
-	x, err := o.beginFor(ctx, side, prior, true, p.peers.pins)
+	x, err := p.peers.owner.beginFor(ctx, side, prior, true, p.peers.pins)
 	if err != nil {
 		<-p.peers.pending
 		return nil, err
 	}
-	end, _ := ctx.Deadline()
-	o.book.mu.Lock()
-	path.driver = x
-	x.paired = &pairedSetup{
-		direct: &path, before: d.before, owner: d.owner, epoch: d.epoch,
-		disabled: ctx.Done(), caller: ctx.Done(), end: end,
-	}
-	if x.pin != d.pin || o.routeStop != d.owner ||
-		prior != "" && x.plan.Before != d.before {
-		err = ErrPairStale
-	} else {
-		err = x.checkPaired(ctx)
-	}
-	o.book.mu.Unlock()
-	if err == nil {
+	if err = d.bind(ctx, x, path); err == nil {
 		err = x.enter()
 	}
 	if err != nil {
@@ -125,6 +115,25 @@ func (d *directUDP) begin(
 	}
 	return &brokerPeerOrder{x: x, peers: p.peers, expected: d.pin.Identity,
 		verify: d.verify}, nil
+}
+
+func (d *directUDP) bind(
+	ctx context.Context, x *setup, path directPairPath,
+) error {
+	o := x.owner
+	end, _ := ctx.Deadline()
+	o.book.mu.Lock()
+	defer o.book.mu.Unlock()
+	path.driver = x
+	x.paired = &pairedSetup{
+		direct: &path, before: d.before, owner: d.owner, epoch: d.epoch,
+		disabled: ctx.Done(), caller: ctx.Done(), end: end,
+	}
+	if x.pin != d.pin || o.routeStop != d.owner ||
+		x.plan.Requested != "" && x.plan.Before != d.before {
+		return ErrPairStale
+	}
+	return x.checkPaired(ctx)
 }
 
 func (q *brokerPeerOrder) directPolicy(addr netip.AddrPort) policy {
@@ -142,7 +151,9 @@ func (d *directUDP) dial(
 	if err != nil {
 		return zero, err
 	}
-	defer func() { err = errors.Join(err, q.release()) }()
+	if d.selection == nil {
+		defer func() { err = errors.Join(err, q.release()) }()
+	}
 	defer q.x.watchPaired()()
 	return q.dialUDP(d, target)
 }
@@ -163,14 +174,26 @@ func (q *brokerPeerOrder) dialUDP(
 		return zero, err
 	}
 	defer key.discard()
-	pc, err := new(net.ListenConfig).ListenPacket(ctx, "udp", ":0")
-	if err != nil {
-		return zero, err
+	var pc net.PacketConn
+	if d.selection != nil {
+		pc = d.selection.socket
+	} else {
+		pc, err = new(net.ListenConfig).ListenPacket(ctx, "udp", ":0")
+		if err != nil {
+			return zero, err
+		}
 	}
-	p, err := udppath.Dial(ctx, pc, target, udppath.Config{KnockKey: key.value[:]})
+	punch, cancel := context.WithTimeout(ctx, punchWindow)
+	p, err := udppath.Dial(punch, pc, target, udppath.Config{
+		KnockKey: key.value[:],
+	})
+	cancel()
 	key.discard()
 	if err != nil {
-		return zero, errors.Join(err, pc.Close())
+		return zero, errors.Join(ErrDirectPunch, err, pc.Close())
+	}
+	if d.selection != nil {
+		d.selection.transferred = true
 	}
 	at := time.Now()
 	w, err := openPathKCP(p)
@@ -261,7 +284,9 @@ func (l *udpListener) acceptPath(
 	if err != nil {
 		return zero, errors.Join(err, p.Close())
 	}
-	defer func() { err = errors.Join(err, q.release()) }()
+	if l.selection == nil {
+		defer func() { err = errors.Join(err, q.release()) }()
+	}
 	x := q.x
 	defer x.watchPaired()()
 	w, err := openPathKCP(p)
@@ -297,5 +322,6 @@ func finishDirectUDP(
 		}
 		return V3TestBrokerChat{}, errors.Join(err, w.Close())
 	}
-	return V3TestBrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
+	return V3TestBrokerChat{r: r.records, id: r.id,
+		reading: new(atomic.Bool), directUDP: true}, nil
 }

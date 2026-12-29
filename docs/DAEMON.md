@@ -50,6 +50,17 @@ the terminal and Bus test builds. It requires a Go test binary.
   fresh local `chat_id`. Answer `verify_peer` for that chat. Wait for a
   `chat_update` with kind `new` or `continued` before sending. Only this
   event identifies the authenticated session.
+- For paired direct UDP, use `open_direct_udp` with `profile_id`,
+  `contact_id`, `listen`, `local_address`, `peer_address` and an empty
+  `previous_chat_id`. Arrange numeric IPs and ports of the same family
+  independently. Local port zero selects a free port. The response
+  reports the local socket. The listener sends NAT kicks to the given
+  peer endpoint and accepts only that IP, allowing a mapped source port.
+  Both roles require the current pair and verify the pinned identity.
+  A failed dial path reports `udp_path_failed`. After `interrupted`,
+  repeat this command on both sides using each side's own interrupted
+  chat handle. Roles and endpoints may change. There is no unkeyed
+  retry, automatic service search or fallback to a new session.
 - For a paired contact, set `relay_installation` to an already verified
   local installation ID and `address` to its associated relay endpoint.
   Use the configured relay access policy. Wait for `relay_listening` on

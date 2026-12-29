@@ -19,7 +19,11 @@
     $props();
   let address = $state('127.0.0.1:0');
   let listen = $state(true);
-  let relay = $state(false);
+  let transport = $state('tcp');
+  let relay = $derived(transport === 'relay');
+  let udp = $derived(transport === 'udp');
+  let localUDP = $state('0.0.0.0:0');
+  let peerUDP = $state('');
   let broker = $state(false);
   let inviting = $state(false);
   let expires = $state(0);
@@ -64,7 +68,8 @@
     saved = false;
     attachment = '';
     if (broker || fromInvite) {
-      relay = broker = fromInvite = false;
+      transport = 'tcp';
+      broker = fromInvite = false;
       relayAddress = installation = '';
     }
     expires = 0;
@@ -89,7 +94,7 @@
     inviting = false;
     opening = fromInvite = true;
     broker = h.address.startsWith('udp://');
-    relay = !broker;
+    transport = broker ? 'tcp' : 'relay';
     listen = issued;
     installation = ref;
     relayAddress = h.address;
@@ -207,7 +212,7 @@
       }
       handle = h;
       broker = route.service === 'broker';
-      relay = !broker;
+      transport = broker ? 'tcp' : 'relay';
       void read(h);
     } catch {
       reset();
@@ -228,15 +233,24 @@
       const h =
         broker && prior
           ? await service.ResumeBroker(profile, prior.chat_id, deny)
-          : await service.OpenChat({
-              profile_id: profile,
-              contact_id: contact,
-              address: relay ? relayAddress : address,
-              relay_installation: relay ? installation : '',
-              listen,
-              previous_chat_id: prior?.chat_id ?? '',
-              deny_fallback: deny,
-            });
+          : udp
+            ? await service.OpenDirectUDP({
+                profile_id: profile,
+                contact_id: contact,
+                local_address: localUDP,
+                peer_address: peerUDP,
+                previous_chat_id: prior?.chat_id ?? '',
+                listen,
+              })
+            : await service.OpenChat({
+                profile_id: profile,
+                contact_id: contact,
+                address: relay ? relayAddress : address,
+                relay_installation: relay ? installation : '',
+                listen,
+                previous_chat_id: prior?.chat_id ?? '',
+                deny_fallback: deny,
+              });
       if (destroyed || !opening || h.profile_id !== profile || h.contact_id !== contact) {
         await command(h, 'close');
         return;
@@ -244,13 +258,15 @@
       handle = h;
       interrupted = false;
       status =
-        (broker
-          ? 'Contacting broker '
-          : relay
-            ? 'Contacting relay '
-            : listen
-              ? 'Listening on '
-              : 'Connecting to ') + h.address;
+        (udp
+          ? 'Bound local UDP socket '
+          : broker
+            ? 'Contacting broker '
+            : relay
+              ? 'Contacting relay '
+              : listen
+                ? 'Listening on '
+                : 'Connecting to ') + h.address;
       void read(h);
     } catch {
       opening = false;
@@ -329,9 +345,10 @@
       <p>UDP broker <bdi>{handle?.address}</bdi></p>
     {:else}
       <label
-        >Connection <select disabled={interrupted} bind:value={relay}>
-          <option value={false}>Direct TCP</option>
-          <option value={true}>Verified relay for a paired contact</option>
+        >Connection <select disabled={interrupted} bind:value={transport}>
+          <option value="tcp">Direct TCP</option>
+          <option value="udp">Direct UDP for a paired contact</option>
+          <option value="relay">Verified relay for a paired contact</option>
         </select></label
       >
       <label
@@ -344,13 +361,22 @@
           >Relay installation ID <input disabled={interrupted} bind:value={installation} /></label
         >
         <label>Relay address <input disabled={interrupted} bind:value={relayAddress} /></label>
+      {:else if udp}
+        <p>
+          Agree on both addresses and ports with your paired contact. Direct UDP never falls back to
+          an unpaired connection.
+        </p>
+        <label>Local UDP address <input bind:value={localUDP} /></label>
+        <label>Peer UDP address <input placeholder="192.0.2.1:7000" bind:value={peerUDP} /></label>
       {:else}
         <label>TCP address <input bind:value={address} /></label>
       {/if}
     {/if}
-    <label
-      ><input type="checkbox" bind:checked={deny} /> Never replace an unavailable chat with a new session</label
-    >
+    {#if !udp}
+      <label
+        ><input type="checkbox" bind:checked={deny} /> Never replace an unavailable chat with a new session</label
+      >
+    {/if}
     <button onclick={connect}>{interrupted ? 'Reconnect' : 'Start chat'}</button>
     {#if !interrupted}
       <button onclick={() => (inviting = true)}>Create or use an invitation</button>
@@ -374,7 +400,7 @@
       {/each}
     {/key}
   {/if}
-  {#if opening && handle && !interrupted && !saved}
+  {#if opening && handle && !interrupted && !saved && !udp}
     {#if expires}
       <ShareInvitation {service} chat={handle} {expires} />
     {/if}

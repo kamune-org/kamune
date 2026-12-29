@@ -90,7 +90,7 @@ func (v *v3Daemon) handleLine(line []byte) {
 			v.submit(cmd.ID, p)
 			return
 		}
-	case "open_chat", "chat_command", "revoke_pair", "confirm_revocation",
+	case "open_direct_udp", "open_chat", "chat_command", "revoke_pair", "confirm_revocation",
 		"begin_invitation", "confirm_invitation", "share_invitation",
 		"resume_broker", "get_route", "set_route", "start_paired":
 		v.chatCommand(cmd)

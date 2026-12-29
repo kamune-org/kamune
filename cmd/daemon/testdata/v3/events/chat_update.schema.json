@@ -25,6 +25,7 @@
         "broker_quota",
         "broker_match_failed",
         "broker_path_failed",
+        "udp_path_failed",
         "broker_setup_failed",
         "service_untrusted",
         "relay_listening",

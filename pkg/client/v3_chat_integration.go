@@ -59,7 +59,7 @@ type V3ChatEvent struct {
 
 func (e V3ChatEvent) Terminal() bool {
 	switch e.Kind {
-	case "route_disabled", "broker_uncertain", "broker_busy", "broker_quota",
+	case "udp_path_failed", "route_disabled", "broker_uncertain", "broker_busy", "broker_quota",
 		"broker_match_failed",
 		"broker_path_failed", "broker_setup_failed", "service_untrusted",
 		"relay_handshake_rejected", "closed", "interrupted",
@@ -85,6 +85,7 @@ var ErrV3CancellationUnknown = errors.New(
 var ErrV3Chat = errors.New("chat is no longer available")
 
 type v3Chat struct {
+	direct     *peer.V3TestDirectUDP
 	saved      *v3SavedChat
 	offer      atomic.Pointer[v3Offer]
 	route      *broker.V3TestRoute
@@ -144,7 +145,7 @@ func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x, prev, err := c.prepareChat(r, false)
+	x, prev, err := c.prepareChat(r, ordinaryChat)
 	if err != nil {
 		return zero, err
 	}
@@ -185,7 +186,7 @@ func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x, prev, err := c.prepareChat(r, false)
+	x, prev, err := c.prepareChat(r, ordinaryChat)
 	if err != nil {
 		return zero, err
 	}
@@ -199,8 +200,16 @@ func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
 	return x.handle, nil
 }
 
+type chatCarrier byte
+
+const (
+	ordinaryChat chatCarrier = iota
+	brokerUDP
+	directUDP
+)
+
 func (c *V3Client) prepareChat(
-	r V3ChatRequest, udp bool,
+	r V3ChatRequest, carrier chatCarrier,
 ) (*v3Chat, *peer.V3TestBrokerChat, error) {
 	p := c.active
 	if p == nil || p.id != r.ProfileID || c.ctx.Err() != nil {
@@ -219,7 +228,9 @@ func (c *V3Client) prepareChat(
 		}
 		// Never spend a loss on a different carrier or silently
 		// change the approved relay direction or address constraint.
-		if (x.route != nil) != udp || x.relay != r.RelayInstallation ||
+		if (x.route != nil) != (carrier == brokerUDP) ||
+			(x.direct != nil) != (carrier == directUDP) ||
+			x.relay != r.RelayInstallation ||
 			x.relay != "" &&
 				(x.listen != r.Listen || x.handle.Address != r.Address) {
 			return nil, nil, ErrV3Chat
@@ -248,15 +259,7 @@ func (c *V3Client) launch(
 	x *v3Chat, previous string,
 	open func(context.Context) (peer.V3TestBrokerChat, error),
 ) {
-	p := c.active
-	if previous != "" {
-		p.chats[previous].stop()
-		delete(p.chats, previous)
-	}
-	if p.chats == nil {
-		p.chats = make(map[string]*v3Chat)
-	}
-	p.chats[x.handle.ChatID] = x
+	c.registerChat(x, previous)
 	var cancel context.CancelFunc
 	budget := 2 * time.Minute
 	if x.budget > 0 {
@@ -268,6 +271,18 @@ func (c *V3Client) launch(
 	}
 	x.setup, cancel = context.WithTimeout(x.ctx, budget)
 	go x.run(x.ctx, x.setup, cancel, open)
+}
+
+func (c *V3Client) registerChat(x *v3Chat, previous string) {
+	p := c.active
+	if previous != "" {
+		p.chats[previous].stop()
+		delete(p.chats, previous)
+	}
+	if p.chats == nil {
+		p.chats = make(map[string]*v3Chat)
+	}
+	p.chats[x.handle.ChatID] = x
 }
 
 func (x *v3Chat) emit(e V3ChatEvent) {
@@ -284,6 +299,8 @@ func (x *v3Chat) emit(e V3ChatEvent) {
 
 func failureKind(err error) string {
 	switch {
+	case errors.Is(err, peer.ErrDirectPunch):
+		return "udp_path_failed"
 	case errors.Is(err, relayleg.ErrV3HandshakeRejected):
 		return "relay_handshake_rejected"
 	case errors.Is(err, peer.ErrVerification):

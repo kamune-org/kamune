@@ -68,6 +68,9 @@ func (r V3TestBrokerRoute) selection(
 func (c V3TestBrokerChat) search(
 	ctx context.Context, o *localOwner, s retrySelection, deny bool,
 ) (*ownedSearch, retryDecision, error) {
+	if c.directUDP {
+		return nil, retryDecision{}, ErrRouting
+	}
 	position, err := pairOrder(s.before.Local, s.before.Remote)
 	if err != nil || position == pairLo && !s.enabled(listener) ||
 		position == pairHi && !s.enabled(dialer) {

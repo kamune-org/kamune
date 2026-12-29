@@ -127,6 +127,16 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 			return
 		}
 		result, err = v.storage.ResumeBroker(r.ProfileID, r.Previous, r.DenyFallback)
+	case "open_direct_udp":
+		var r client.V3DirectUDPRequest
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"local_address": &r.Local, "peer_address": &r.Peer,
+			"previous_chat_id": &r.Previous, "listen": &r.Listen,
+		}) {
+			return
+		}
+		result, err = v.storage.OpenDirectUDP(r)
 	case "open_chat":
 		var r client.V3ChatRequest
 		if !parse(map[string]any{

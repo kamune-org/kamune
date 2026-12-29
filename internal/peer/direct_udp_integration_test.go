@@ -274,3 +274,20 @@ func TestPairedDirectUDPRevokeUnderLoad(t *testing.T) {
 	a.Error(y.Send([]byte("closed")))
 	checkDrained(t, l.pool)
 }
+
+func TestDirectUDPUnclaimedSocket(t *testing.T) {
+	a := require.New(t)
+	u := pairedUDP(t, false, 1)
+	app := &V3TestApplication{relay: &relayPeers{V3TestBrokerPeers: u.dial.peers}, tcp: u.listener.pool}
+	local := netip.MustParseAddrPort("127.0.0.1:0")
+	wait, err := app.PrepareUDP(u.ctx, local, u.addr, true, nil)
+	a.NoError(err)
+	address := wait.Address()
+	a.NoError(u.client.peers.owner.shutdown())
+	a.Empty(u.client.peers.pending)
+	free, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp4", address)
+	a.NoError(err)
+	a.NoError(free.Close())
+	_, err = wait.Open(u.ctx)
+	a.ErrorIs(err, ErrRouting)
+}

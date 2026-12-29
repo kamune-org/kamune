@@ -148,7 +148,7 @@ func (c *V3Client) StartPaired(
 	if !udp {
 		req.RelayInstallation = info.Route.Installation
 	}
-	x, _, err := c.prepareChat(req, udp)
+	x, _, err := c.prepareChat(req, ordinaryChat)
 	if err != nil {
 		return zero, err
 	}

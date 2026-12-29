@@ -55,6 +55,7 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		{"events/shared_invitation", struct {
 			Link string `json:"link"`
 		}{}},
+		{"commands/open_direct_udp", client.V3DirectUDPRequest{}},
 		{"commands/open_chat", client.V3ChatRequest{}},
 		{"commands/chat_command", client.V3ChatCommand{}},
 		{"commands/revoke_pair", v3RevokeParams{}},

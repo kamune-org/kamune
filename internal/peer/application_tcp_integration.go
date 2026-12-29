@@ -91,17 +91,17 @@ func (a *V3TestApplication) Retryable(
 	return err == nil
 }
 
-// A selected TCP listener authorizes exactly one New or the original
+// A selected direct listener authorizes exactly one New or the original
 // request. Generation disagreement still reaches the durable comparison
 // before any request constraint can reject it.
-func (x *setup) selectTCP(loss *droppedChat) error {
+func (x *setup) selectDirect(loss *droppedChat) error {
 	o := x.owner
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
 	if err := x.live(); err != nil {
 		return err
 	}
-	x.selectedTCP = true
+	x.selectedDirect = true
 	if loss == nil {
 		return nil
 	}
@@ -135,7 +135,7 @@ func (a *V3TestApplication) tcpAttempt(
 	if err != nil {
 		return directResult{}, err
 	}
-	if err = x.selectTCP(loss); err != nil {
+	if err = x.selectDirect(loss); err != nil {
 		return directResult{}, errors.Join(err, x.abandon())
 	}
 	if ln == nil {
@@ -185,7 +185,8 @@ func (a *V3TestApplication) OpenTCP(
 		if previous.r.recordState == nil {
 			return zero, ErrRouting
 		}
-		if _, ok := previous.r.wire.(stream); !ok {
+		wire, ok := previous.r.wire.(stream)
+		if _, tcp := wire.Conn.(*net.TCPConn); !ok || !tcp {
 			return zero, ErrRouting
 		}
 		var err error

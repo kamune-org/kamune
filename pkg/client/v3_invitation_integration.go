@@ -270,7 +270,7 @@ func (c *V3Client) ConfirmInvitation(
 	if !udp {
 		r.RelayInstallation = hex.EncodeToString(i.ref[:])
 	}
-	x, _, err := c.prepareChat(r, udp)
+	x, _, err := c.prepareChat(r, ordinaryChat)
 	if err != nil {
 		return zero, err
 	}
@@ -346,7 +346,7 @@ func (c *V3Client) ResumeBroker(
 	}
 	x, prev, err := c.prepareChat(V3ChatRequest{ProfileID: profile,
 		ContactID: old.handle.ContactID, Previous: previous,
-		Address: old.handle.Address}, true)
+		Address: old.handle.Address}, brokerUDP)
 	if err != nil {
 		return zero, err
 	}

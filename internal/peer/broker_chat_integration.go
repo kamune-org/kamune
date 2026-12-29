@@ -60,9 +60,10 @@ func (o V3TestPeerOrder) bind(
 
 type V3TestBrokerChat struct {
 	routingSecret
-	r       records
-	id      sessionID
-	reading *atomic.Bool
+	r         records
+	id        sessionID
+	reading   *atomic.Bool
+	directUDP bool
 }
 
 // Dial spends this order even if path setup fails. The broker callback

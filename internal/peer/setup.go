@@ -30,7 +30,7 @@ type setup struct {
 	final                     [sha512.Size]byte
 	side                      role
 	armed, resolved, reserved bool
-	selectedTCP               bool // exact New or prior ID
+	selectedDirect            bool // exact New or prior ID
 }
 
 func (o *localOwner) beginFor(

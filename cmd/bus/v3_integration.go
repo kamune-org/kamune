@@ -141,6 +141,12 @@ func (v *V3Service) ChangePassphrase(
 	return v.profiles.ChangePassphrase(profile, old, next, save)
 }
 
+func (v *V3Service) OpenDirectUDP(
+	r client.V3DirectUDPRequest,
+) (client.V3ChatHandle, error) {
+	return v.profiles.OpenDirectUDP(r)
+}
+
 func (v *V3Service) OpenChat(
 	r client.V3ChatRequest,
 ) (client.V3ChatHandle, error) {

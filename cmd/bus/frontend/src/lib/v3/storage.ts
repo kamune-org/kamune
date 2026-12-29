@@ -127,6 +127,14 @@ export interface V3Service {
   ConfirmInvitation(profile: string, id: string, accepted: boolean): Promise<Chat>;
   ShareInvitation(profile: string, chat: string): Promise<string>;
   ResumeBroker(profile: string, previous: string, deny: boolean): Promise<Chat>;
+  OpenDirectUDP(request: {
+    profile_id: string;
+    contact_id: string;
+    local_address: string;
+    peer_address: string;
+    previous_chat_id: string;
+    listen: boolean;
+  }): Promise<Chat>;
   OpenChat(request: ChatRequest): Promise<Chat>;
   NextChat(profile: string, id: string): Promise<Update>;
   ChatCommand(request: {

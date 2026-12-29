@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,12 @@ func TestV3StdioPeer(t *testing.T) {
 	for reader.Scan() {
 		if len(reader.Bytes()) == 0 {
 			pool.Drop(t)
+			continue
+		}
+		if id, ok := strings.CutPrefix(reader.Text(), "drop_direct "); ok {
+			profile, chat, found := strings.Cut(id, " ")
+			a.True(found)
+			a.NoError(v.storage.V3TestDropDirect(profile, chat))
 			continue
 		}
 		v.handleLine(reader.Bytes())

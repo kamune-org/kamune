@@ -26,6 +26,9 @@ func (a *V3TestApplication) ResumeBroker(
 	listen, dial V3TestBrokerConnect,
 ) (V3TestBrokerChat, error) {
 	var zero V3TestBrokerChat
+	if previous.directUDP {
+		return zero, ErrRouting
+	}
 	loss, err := a.loss(ctx, previous, false)
 	if err != nil {
 		return zero, err
