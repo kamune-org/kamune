@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"math"
+	"slices"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -49,9 +51,10 @@ func (s *v3Context) checkPairUse(table v3PinTable, next *peerstate.Ledger) {
 // commits earlier and independently. A new pin and the unchanged ledger
 // must be resealed together because the peer AD includes sealed pins.
 type v3Change struct {
-	enroll *v3Pin
-	pin    *peerpin.Revision
-	apply  func(*peerstate.Ledger) error
+	enroll  *v3Pin
+	replace *v3Pin
+	pin     *peerpin.Revision
+	apply   func(*peerstate.Ledger) error
 }
 
 func (s *v3Context) matches(
@@ -59,7 +62,7 @@ func (s *v3Context) matches(
 ) bool {
 	i, ok := table.find(pin.Contact)
 	return ok && pin.Scope == s.scope && pin.ValidFor(s.key) &&
-		table[i].identity == pin.Identity && pin.Number == 1
+		table[i].identity == pin.Identity && pin.Number == table[i].number
 }
 
 func (s *v3Context) checkLedger(
@@ -99,12 +102,28 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			return err
 		}
 		switch {
+		case change.replace != nil:
+			pin, replacement := change.pin, change.replace
+			if pin == nil || !s.matches(table, *pin) ||
+				change.apply == nil || change.enroll != nil ||
+				pin.Number == math.MaxUint64 || replacement.number != pin.Number+1 ||
+				pin.Contact != replacement.contact ||
+				replacement.identity == s.key.Identity() ||
+				table.contains(replacement.identity) {
+				return peerpin.ErrChanged
+			}
+			if _, err := replacement.identity.MarshalBinary(); err != nil {
+				return peerpin.ErrChanged
+			}
+			i, _ := table.find(pin.Contact)
+			table = slices.Clone(table)
+			table[i] = *replacement
 		case change.enroll != nil:
 			candidate := peerpin.Revision{
 				Scope: s.scope, Contact: change.enroll.contact,
 				Identity: change.enroll.identity, Number: 1,
 			}
-			if change.apply != nil || change.pin != nil ||
+			if change.enroll.number != 1 || change.apply != nil || change.pin != nil ||
 				!candidate.ValidFor(s.key) {
 				return peerpin.ErrChanged
 			}
@@ -112,11 +131,6 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			table, err = table.insert(*change.enroll)
 			if err != nil {
 				return err
-			}
-			if b != nil {
-				if err := s.pins.save(b, table); err != nil {
-					return err
-				}
 			}
 		case change.apply == nil:
 			return ErrV3Peers
@@ -128,7 +142,9 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 		if change.apply != nil {
 			editErr = change.apply(next)
 		}
-		s.checkPairUse(table, next)
+		if change.replace == nil {
+			s.checkPairUse(table, next)
+		}
 		if editErr != nil {
 			return editErr
 		}
@@ -139,6 +155,11 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			return err
 		}
 		if b != nil {
+			if change.enroll != nil || change.replace != nil {
+				if err := s.pins.save(b, table); err != nil {
+					return err
+				}
+			}
 			if err := s.pins.savePeers(b, next); err != nil {
 				return err
 			}
@@ -155,7 +176,7 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 		if err := stage(nil, s.memory); err != nil {
 			return err
 		}
-		if change.enroll != nil {
+		if change.enroll != nil || change.replace != nil {
 			clear(s.memory)
 			s.memory = pins
 		}
@@ -175,6 +196,9 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			return err
 		}
 		s.image = image
+	}
+	if change.replace != nil {
+		s.checkPairUse(pins, next)
 	}
 	s.ledger.Discard()
 	s.ledger = next.Clone()

@@ -29,7 +29,8 @@ the terminal and Bus test builds. It requires a Go test binary.
   empty. Loading and saving in one command is invalid. A failed unlock
   leaves the previous profile active. A new selection invalidates the
   earlier ID.
-- `ready` includes the complete `own_fingerprint`. Its `saved` flag
+- `ready` includes a fresh `profile_id` for the active lifetime and the
+  complete `own_fingerprint`. Its `saved` flag
   reports whether this request saved the passphrase. A failed keychain
   save leaves the database open. The v3 service uses a separate OS
   keychain namespace and the store ID as the account.
@@ -39,6 +40,14 @@ the terminal and Bus test builds. It requires a Go test binary.
   using `verify_response` with `request_id` and `accepted`. A successful
   reply acknowledges the answer only. Reopening closes the previous
   chats and invalidates outstanding verification requests.
+
+- To replace a pin, send `replace_contact` with `profile_id`, the local
+  `contact_id` and `identity`, the complete RFC007 identity encoded in
+  standard Base64. The response presents the previous, candidate and
+  local fingerprints. After independent comparison, use the separate
+  `confirm_replacement` command with `request_id` and `accepted`.
+  Approval ends the affected chats and requires a fresh connection and
+  fresh pairing. An ordinary verification answer cannot replace a pin.
 
 Run the workflows from `cmd/daemon` with
 `go test -race -tags kamune_v3_integration -run '^TestV3' .`.

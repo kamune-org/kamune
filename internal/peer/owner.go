@@ -161,6 +161,9 @@ func (o *localOwner) edit(
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, ErrPinChanged) {
+			return err
+		}
 		return o.fence(err)
 	}
 	return result
@@ -178,6 +181,9 @@ func (o *localOwner) read(
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, ErrPinChanged) {
+			return err
+		}
 		return o.fence(err)
 	}
 	return result

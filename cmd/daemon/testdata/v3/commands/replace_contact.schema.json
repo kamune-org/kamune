@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-replace_contact",
+  "title": "replace_contact data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "contact_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "identity": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{2648}$"
+    }
+  },
+  "required": [
+    "profile_id",
+    "contact_id",
+    "identity"
+  ],
+  "additionalProperties": false
+}

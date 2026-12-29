@@ -48,11 +48,13 @@ func TestEnrollmentRevisions(t *testing.T) {
 	present := empty
 	present.Identity, present.Number = remote.Identity(), 1
 	a.True(present.ValidFor(local))
+	present.Number = 2
+	a.True(present.ValidFor(local))
 	for _, r := range []Revision{
 		{}, {Scope: empty.Scope}, {Contact: empty.Contact},
 		{Scope: empty.Scope, Contact: empty.Contact, Number: 1},
 		{Scope: empty.Scope, Contact: empty.Contact, Identity: remote.Identity()},
-		{Scope: empty.Scope, Contact: empty.Contact, Identity: remote.Identity(), Number: 2},
+		{Scope: empty.Scope, Contact: empty.Contact, Identity: remote.Identity(), Number: 0},
 		{Scope: empty.Scope, Contact: empty.Contact, Identity: local.Identity(), Number: 1},
 	} {
 		a.False(r.ValidFor(local))

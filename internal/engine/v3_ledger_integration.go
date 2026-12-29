@@ -10,6 +10,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 // Test-only storage port. Cloning a handle never permits two live
@@ -140,4 +141,28 @@ func (p V3TestLedger) Apply(
 		s.stopPairUse()
 	}
 	return err
+}
+
+// Replace consumes a separately approved selection. Removing the
+// relationship also removes the authority to retry any of its IDs.
+func (p V3TestLedger) Replace(
+	ctx context.Context, pin peerpin.Revision, before peerstate.PairRevision,
+	next attest.PublicIdentity,
+) error {
+	if !testing.Testing() || p.testLedgerOwner == nil ||
+		p.contact != pin.Contact ||
+		pin.Number == 0 || pin.Identity != before.Remote {
+		return peerpin.ErrChanged
+	}
+	s := p.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !p.claimed {
+		return ErrV3Closed
+	}
+	return s.updateLocked(ctx, v3Change{
+		pin:     &pin,
+		replace: &v3Pin{contact: p.contact, identity: next, number: pin.Number + 1},
+		apply:   func(l *peerstate.Ledger) error { return l.Forget(before) },
+	})
 }

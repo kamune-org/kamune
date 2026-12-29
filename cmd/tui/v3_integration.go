@@ -96,3 +96,25 @@ func (p prompter) compareV3(
 	}
 	return scope.Answer(q.ID, answer == "yes")
 }
+
+func (p prompter) replaceV3(
+	ctx context.Context, c *client.V3Client, r client.V3ReplacementRequest,
+) (bool, error) {
+	q, err := c.BeginReplacement(r)
+	if err != nil {
+		return false, err
+	}
+	const prompt = "Replace contact %s and end its chats?\n" +
+		"Your fingerprint\n%s\nPrevious fingerprint\n%s\n" +
+		"New fingerprint\n%s\n" +
+		"Compare all sentences independently. Type replace to confirm: "
+	_, err = fmt.Fprintf(p.out, prompt, q.ContactID, q.Own,
+		q.Previous, q.Candidate)
+	var answer string
+	if err == nil {
+		answer, err = p.readLine()
+	}
+	accept := err == nil && ctx.Err() == nil && answer == "replace"
+	err = errors.Join(err, ctx.Err(), c.ConfirmReplacement(ctx, q.ID, accept))
+	return accept && err == nil, err
+}

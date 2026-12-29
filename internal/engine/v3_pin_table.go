@@ -13,8 +13,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// One sealed table, with a visible count through its length. This is an
-// enrollment-only prototype. No revision can be replaced or deleted.
+// The sealed table reveals a count through its length. Slots are never reused.
 const (
 	v3MaxPins     = 32
 	v3ContactSize = len(peerpin.Contact{})
@@ -45,6 +44,7 @@ type v3PinCipher struct {
 type v3Pin struct {
 	identity attest.PublicIdentity
 	contact  peerpin.Contact
+	number   uint64
 }
 
 type v3PinTable []v3Pin
@@ -113,14 +113,14 @@ func parseV3Pins(raw []byte, local attest.PublicIdentity) (v3PinTable, error) {
 	for i := range table {
 		contact := peerpin.Contact(raw[:v3ContactSize])
 		revision := binary.BigEndian.Uint64(raw[v3ContactSize:])
-		if bytes.Compare(previous[:], contact[:]) >= 0 || revision != 1 {
+		if bytes.Compare(previous[:], contact[:]) >= 0 || revision == 0 {
 			return nil, ErrV3Pins
 		}
 		id, err := attest.ParsePublicIdentity(raw[v3ContactSize+8 : v3EntrySize])
 		if err != nil || id == local || table[:i].contains(id) {
 			return nil, ErrV3Pins
 		}
-		table[i] = v3Pin{identity: id, contact: contact}
+		table[i] = v3Pin{identity: id, contact: contact, number: revision}
 		previous = contact
 		raw = raw[v3EntrySize:]
 	}
@@ -138,7 +138,7 @@ func (p v3PinCipher) save(b *bolt.Bucket, table v3PinTable) error {
 			return err
 		}
 		copy(dst, entry.contact[:])
-		binary.BigEndian.PutUint64(dst[v3ContactSize:], 1)
+		binary.BigEndian.PutUint64(dst[v3ContactSize:], entry.number)
 		copy(dst[v3ContactSize+8:], wire)
 		dst = dst[v3EntrySize:]
 	}

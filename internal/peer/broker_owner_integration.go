@@ -325,6 +325,7 @@ func (q *brokerPeerOrder) checkLocked(
 			q.expected != (attest.PublicIdentity{}) && q.expected != candidate {
 			return ErrPeerKeyMismatch
 		}
+		x.candidate = candidate
 		if s := x.owner.book.peers[candidate]; s != nil {
 			s.reap()
 			if x.start.revision < s.changed {

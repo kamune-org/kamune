@@ -45,8 +45,7 @@ type Revision struct {
 	Contact  Contact
 }
 
-// ValidFor checks the prototype's enrollment-only revisions. A present
-// pin has revision one. No operation can remove or replace it here.
+// A pin starts at one and advances on each explicit replacement.
 func (r Revision) ValidFor(k peercred.Key) bool {
 	if r.Scope == nil || r.Contact == (Contact{}) || !k.SameActive(r.Scope.key) {
 		return false
@@ -54,7 +53,7 @@ func (r Revision) ValidFor(k peercred.Key) bool {
 	if r.Identity == (attest.PublicIdentity{}) {
 		return r.Number == 0
 	}
-	return r.Number == 1 && r.Identity != k.Identity()
+	return r.Number != 0 && r.Identity != k.Identity()
 }
 
 // Owner is bound to one contact. Serialize commit with cancellation,

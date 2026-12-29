@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -42,6 +43,9 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/replace_contact", client.V3ReplacementRequest{}},
+		{"commands/confirm_replacement", v3ReplacementAnswer{}},
+		{"events/replacement", client.V3ReplacementQuestion{}},
 		{"commands/open_storage", v3OpenParams{}},
 		{"commands/submit_passphrase", v3SubmitParams{}},
 		{"events/storage_selection", v3SelectionData{}},
@@ -456,11 +460,67 @@ func TestV3DaemonStorageSwitch(t *testing.T) {
 		a.Same(profile, v.service.storage.Active())
 	}
 	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: current.ID, Passphrase: testPassphrase}, EvtReady, &again)
-	a.Equal(ready, again)
+	a.NotEqual(ready.ProfileID, again.ProfileID)
+	a.Equal(ready.OwnFingerprint, again.OwnFingerprint)
 	a.NotSame(profile.Prompts(), v.service.storage.Active().Prompts())
 	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &again)
 	a.NotEqual(ready.OwnFingerprint, again.OwnFingerprint)
 	raw, err := os.ReadFile(legacy)
 	a.NoError(err)
 	a.Equal("legacy", string(raw))
+}
+
+func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "db")
+	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
+	relay := relayconn.V3TestClient{}
+	local, old, next := openV3App(t, path, relay), openV3App(t, "", relay), openV3App(t, "", relay)
+	v := local.contact(t, peerpin.Contact{3})
+	x, y := directV3(t, ctx, v, old)
+	v.answer(t, v.ask(t, ctx, old, "initiator", false), true, "")
+	old.answer(t, old.ask(t, ctx, v, "responder", false), true, "")
+	left, right := waitV3(t, x), waitV3(t, y)
+	a.NoError(left.err)
+	a.NoError(right.err)
+	defer right.chat.Interrupt()
+	stale, err := v.SelectRevocation(ctx, old.own())
+	a.NoError(err)
+	info, err := v.profile.Ready()
+	a.NoError(err)
+	raw, err := next.own().MarshalBinary()
+	a.NoError(err)
+	r := client.V3ReplacementRequest{ProfileID: info.ProfileID, ContactID: fmt.Sprintf("%x", v.ref), Identity: base64.StdEncoding.EncodeToString(raw)}
+	var prompt client.V3ReplacementQuestion
+	v.command(t, "replace_contact", r, EvtResponse, &prompt)
+	full, err := next.own().PeerFingerprint()
+	a.NoError(err)
+	a.Equal(fingerprint.EnglishV1(full), prompt.Candidate)
+	a.NotEqual(prompt.Previous, prompt.Candidate)
+	v.answer(t, prompt.ID, true, "verification_not_found")
+	var applied map[string]bool
+	v.command(t, "confirm_replacement", v3ReplacementAnswer{ID: prompt.ID}, EvtResponse, &applied)
+	a.False(applied["replaced"])
+	a.Equal(old.own(), v.pin(t))
+	a.NoError(left.chat.Send([]byte("still live")))
+	v.command(t, "replace_contact", r, EvtResponse, &prompt)
+	accept := v3ReplacementAnswer{ID: prompt.ID, Accepted: true}
+	v.command(t, "confirm_replacement", accept, EvtResponse, &applied)
+	a.True(applied["replaced"])
+	a.ErrorIs(left.chat.Send([]byte("late")), peer.ErrRetired)
+	a.ErrorIs(stale.Revoke(), peerpin.ErrChanged)
+	var failure MapS
+	v.command(t, "confirm_replacement", accept, EvtError, &failure)
+	a.Equal("replacement_failed", failure["code"])
+	a.Equal(next.own(), v.pin(t))
+	x, y = directV3(t, ctx, v, next)
+	v.answer(t, v.ask(t, ctx, next, "initiator", true), true, "")
+	next.answer(t, next.ask(t, ctx, v, "responder", false), true, "")
+	exchangeV3(t, x, y)
+	local.stop()
+	reopened := openV3App(t, path, relay)
+	a.Equal(next.own(), reopened.contact(t, v.ref).pin(t))
+	reopened.command(t, "replace_contact", r, EvtError, &failure)
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"net"
 	"os"
 	"path/filepath"
@@ -69,7 +70,8 @@ func TestV3TerminalChat(t *testing.T) {
 	defer cancel()
 	var left, right bytes.Buffer
 	p, q := scripted(&left, nil, []string{"yes"}), scripted(&right, nil, []string{"yes"})
-	local, err := p.openV3(terminalV3(t), client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+	terminal := terminalV3(t)
+	local, err := p.openV3(terminal, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
 	a.NoError(err)
 	other, err := q.openV3(terminalV3(t), client.V3StorageRequest{Mode: client.V3Incognito}, nil)
 	a.NoError(err)
@@ -112,6 +114,22 @@ func TestV3TerminalChat(t *testing.T) {
 	a.Contains(left.String(), "Your fingerprint\n"+own.OwnFingerprint)
 	a.Contains(left.String(), "Peer fingerprint\n"+remote.OwnFingerprint)
 	a.Contains(right.String(), "Peer fingerprint\n"+own.OwnFingerprint)
+	candidate, err := peercred.Generate()
+	a.NoError(err)
+	defer candidate.Close()
+	wire, err := candidate.Identity().MarshalBinary()
+	a.NoError(err)
+	r := client.V3ReplacementRequest{ProfileID: own.ProfileID, ContactID: "04000000000000000000000000000000", Identity: base64.StdEncoding.EncodeToString(wire)}
+	ui := scripted(&left, nil, []string{"yes", "replace"})
+	ok, err := ui.replaceV3(ctx, terminal, r)
+	a.NoError(err)
+	a.False(ok)
+	ok, err = ui.replaceV3(ctx, terminal, r)
+	a.NoError(err)
+	a.True(ok)
+	pin, err := local.Pinned(ctx, [16]byte{4})
+	a.NoError(err)
+	a.Equal(candidate.Identity(), pin)
 }
 
 func TestV3TerminalDisplayFailureRejects(t *testing.T) {

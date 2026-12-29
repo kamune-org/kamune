@@ -82,3 +82,13 @@ func (v *V3Service) NextComparison() (V3Comparison, error) {
 func (v *V3Service) AnswerComparison(id string, accept bool) error {
 	return v.profiles.Answer(id, accept)
 }
+
+func (v *V3Service) BeginReplacement(
+	r client.V3ReplacementRequest,
+) (client.V3ReplacementQuestion, error) {
+	return v.profiles.BeginReplacement(r)
+}
+
+func (v *V3Service) ConfirmReplacement(id string, accept bool) error {
+	return v.profiles.ConfirmReplacement(v.ctx, id, accept)
+}

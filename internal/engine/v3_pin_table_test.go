@@ -121,8 +121,6 @@ func TestV3SealedPinRefusals(t *testing.T) {
 		"duplicate":            rows(first, v3PinEntry(t, 1, two)),
 		"identity alias":       rows(first, v3PinEntry(t, 2, one)),
 		"absent revision":      rows(first, withByte(second, 23, 0)),
-		"unknown revision":     rows(first, withByte(second, 23, 2)),
-		"revision high byte":   rows(first, withByte(second, 16, 1)),
 		"self":                 rows(first, v3PinEntry(t, 2, id)),
 		"invalid remote suite": rows(first, withByte(second, 25, 2)),
 	} {
@@ -164,7 +162,7 @@ func FuzzV3PinTable(f *testing.F) {
 			raw, err := pin.identity.MarshalBinary()
 			a.NoError(err)
 			encoded = append(encoded, pin.contact[:]...)
-			encoded = binary.BigEndian.AppendUint64(encoded, 1)
+			encoded = binary.BigEndian.AppendUint64(encoded, pin.number)
 			encoded = append(encoded, raw...)
 			last = pin.contact
 		}

@@ -103,6 +103,50 @@ func (r V3TestRevocation) Revoke() error {
 	return r.owner.revoke(r.pin, r.before)
 }
 
+// A distinct local operation. The new identity is supplied explicitly,
+// never by a failed handshake. Both pins and the old pairing revision
+// are fixed before the caller displays the replacement question.
+type V3TestReplacement struct {
+	routingSecret
+	commit func(context.Context) error
+}
+
+func (a *V3TestApplication) SelectReplacement(
+	ctx context.Context, old, next attest.PublicIdentity,
+) (V3TestReplacement, error) {
+	var zero V3TestReplacement
+	b := a.relay.peers
+	if _, err := next.MarshalBinary(); err != nil || next == old ||
+		next == b.owner.book.key.Identity() {
+		return zero, ErrPinChanged
+	}
+	r, err := a.SelectRevocation(ctx, old)
+	if err != nil {
+		return zero, err
+	}
+	var spent atomic.Bool
+	return V3TestReplacement{commit: func(ctx context.Context) error {
+		if !spent.CompareAndSwap(false, true) {
+			return ErrPinChanged
+		}
+		return r.owner.retireContact(r.pin, r.before, next, func() error {
+			err := b.ledger.Replace(ctx, r.pin, r.before, next)
+			if errors.Is(err, engine.ErrV3Uncertain) ||
+				errors.Is(err, engine.ErrV3Closed) {
+				return r.owner.fence(err)
+			}
+			return err
+		})
+	}}, nil
+}
+
+func (r V3TestReplacement) Approve(ctx context.Context) error {
+	if r.commit == nil {
+		return ErrPinChanged
+	}
+	return r.commit(ctx)
+}
+
 func (a *V3TestApplication) Prompts() *peerprompt.Scope { return a.prompts }
 
 func (a *V3TestApplication) Close() error {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 // Explicitly arranged TCP only. Neither a generic stream nor the
@@ -38,11 +39,41 @@ type directResult struct {
 	reason  reason
 }
 
+// A replacement can invalidate a pending comparison even if it was
+// addressed to an empty slot. Serialize its approval with retirement.
+type directPins struct {
+	peerpin.Owner
+	x *setup
+}
+
+func (p directPins) Commit(
+	ctx context.Context, before peerpin.Revision, id attest.PublicIdentity,
+) (peerpin.Revision, error) {
+	x := p.x
+	x.owner.book.mu.Lock()
+	defer x.owner.book.mu.Unlock()
+	if err := x.live(); err != nil {
+		return peerpin.Revision{}, err
+	}
+	return p.Owner.Commit(ctx, before, id)
+}
+
 func (p directOptions) policy(x *setup) policy {
 	o := x.owner
 	before := x.pin
-	return policy{pair: x.start, key: o.book.key, pins: x.pins, original: &before,
-		verify: p.verify, path: path{expected: p.expected}}
+	return policy{pair: x.start, key: o.book.key, original: &before,
+		pins: directPins{x.pins, x}, path: path{expected: p.expected},
+		verify: func(ctx context.Context, c comparison) error {
+			o.book.mu.Lock()
+			x.candidate = c.candidate
+			err := x.live()
+			o.book.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			return p.verify(ctx, c)
+		},
+	}
 }
 
 func (p directOptions) approveFor(v *verified, blocked bool) error {

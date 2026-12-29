@@ -6,6 +6,7 @@ import (
 
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/pkg/attest"
 )
 
 // Keep quiet chats checkpointed. Retirement closes done before any
@@ -136,10 +137,25 @@ func (o *localOwner) disconnect(r records) error {
 func (o *localOwner) revoke(
 	pin peerpin.Revision, before peerstate.PairRevision,
 ) error {
+	return o.retireContact(pin, before, attest.PublicIdentity{}, func() error {
+		return o.edit(pin, func(l *peerstate.Ledger) error {
+			return l.Revoke(before)
+		})
+	})
+}
+
+func (o *localOwner) retireContact(
+	pin peerpin.Revision, before peerstate.PairRevision,
+	replacement attest.PublicIdentity, commit func() error,
+) error {
 	o.book.mu.Lock()
 	if o.drained != nil {
 		o.book.mu.Unlock()
 		return ErrShutdown
+	}
+	if err := o.available(); err != nil {
+		o.book.mu.Unlock()
+		return err
 	}
 	if pin.Identity != before.Remote || pin.Scope != o.book.scope ||
 		!pin.ValidFor(o.book.key) {
@@ -154,11 +170,22 @@ func (o *localOwner) revoke(
 			held = append(held, r)
 		}
 	}
-	err := o.edit(pin, func(l *peerstate.Ledger) error { return l.Revoke(before) })
+	err := commit()
 	var cleanups []func()
 	if err == nil || errors.Is(err, ErrOwnerUnavailable) {
 		_ = o.book.invalidate(pin.Identity, nil)
 		o.cancelPeer(pin.Identity, nil)
+		if replacement != (attest.PublicIdentity{}) {
+			for x := range o.pending {
+				if x.pin.Contact == pin.Contact || x.candidate == pin.Identity ||
+					x.candidate == replacement {
+					x.cancel()
+					x.release(false)
+				}
+			}
+			delete(o.book.peers, pin.Identity)
+			_ = o.book.invalidate(replacement, nil)
+		}
 		for id, link := range o.links {
 			if link.intent.pin.Identity != pin.Identity {
 				continue

@@ -217,6 +217,7 @@ func TestV3KeychainFailureLeavesStoreOpen(t *testing.T) {
 	a.Equal(1, calls)
 	got, err := c.Submit(again.ID(), []byte("synthetic"), false, false)
 	a.NoError(err)
-	a.Equal(ready, got)
+	a.NotEqual(ready.ProfileID, got.ProfileID)
+	a.Equal(ready.OwnFingerprint, got.OwnFingerprint)
 	a.Equal(1, calls)
 }

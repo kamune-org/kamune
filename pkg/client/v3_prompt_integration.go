@@ -12,6 +12,7 @@ import (
 // V3Ready is safe to display. A keychain save failure is distinct
 // from an unlock failure. The owner is already active at this point.
 type V3Ready struct {
+	ProfileID      string `json:"profile_id"`
 	OwnFingerprint string `json:"own_fingerprint"`
 	Saved          bool   `json:"saved"`
 }
@@ -21,7 +22,8 @@ func (p *V3Profile) Ready() (V3Ready, error) {
 	if err != nil {
 		return V3Ready{}, err
 	}
-	return V3Ready{OwnFingerprint: fingerprint.EnglishV1(digest)}, nil
+	return V3Ready{ProfileID: p.id,
+		OwnFingerprint: fingerprint.EnglishV1(digest)}, nil
 }
 
 // Submit a manual or saved passphrase, never both. Use only the

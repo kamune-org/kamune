@@ -130,7 +130,7 @@ func TestV3FullPinTable(t *testing.T) {
 		pin, err := p.Commit(t.Context(), before, id)
 		a.NoError(err)
 		a.Equal(id, pin.Identity)
-		expected = append(expected, v3Pin{contact: ref, identity: id})
+		expected = append(expected, v3Pin{contact: ref, identity: id, number: 1})
 		_, v := readV3Table(t, s)
 		a.Len(v, 41+len(expected)*2010)
 		a.False(nonces[[24]byte(v)])
@@ -186,7 +186,7 @@ func TestV3RecheckEntirePinTable(t *testing.T) {
 	// Correctly sealed, but the unrelated last entry has a bad revision.
 	raw := bytes.Join([][]byte{{2}, v3PinEntry(t, 1, a1), v3PinEntry(t, 3, a2)}, nil)
 	copy(raw[1:], present.Contact[:])
-	raw[1+2010+23] = 2
+	raw[1+2010+23] = 0
 	a.NoError(s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(v3Bucket))
 		return b.Put([]byte("pins"), s.pins.cipher.EncryptWithAD(raw, s.pins.ad))

@@ -65,6 +65,7 @@ type v3ClientState struct {
 	keychain V3Keychain
 	active   *V3Profile
 	answer   *peerprompt.Scope
+	replace  *replacement
 	pending  *V3Selection
 	mu       sync.Mutex
 	closed   bool
@@ -89,6 +90,7 @@ type V3Profile struct {
 	file  *engine.V3TestFile
 	owner engine.V3TestOwner
 	path  string
+	id    string
 }
 
 func (p *V3Profile) Identity() attest.PublicIdentity {
@@ -127,6 +129,7 @@ func (c *V3Client) Close() error {
 	defer c.mu.Unlock()
 	old := c.active
 	c.answer = nil
+	c.replace = nil
 	c.closed, c.pending, c.active = true, nil, nil
 	if old != nil {
 		return old.close()
@@ -340,13 +343,14 @@ func (s *V3Selection) unlock(pass []byte) (*V3Profile, error) {
 	if err != nil {
 		return nil, errors.Join(err, owner.Close())
 	}
-	p := &V3Profile{app: app, owner: owner, file: s.file, path: s.path}
+	p := &V3Profile{app: app, owner: owner, file: s.file, path: s.path, id: s.id}
 	if old != nil {
 		c.active, c.answer = nil, nil
 		if err := old.close(); err != nil {
 			return nil, errors.Join(err, p.close())
 		}
 	}
+	c.replace = nil
 	c.active = p
 	return p, nil
 }

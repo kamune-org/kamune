@@ -169,7 +169,7 @@ func (p v3Contact) snapshotLocked(
 	}
 	r := peerpin.Revision{Scope: s.scope, Contact: p.ref}
 	if i, ok := table.find(p.ref); ok {
-		r.Number = 1
+		r.Number = table[i].number
 		r.Identity = table[i].identity
 	}
 	if err := p.check(ctx); err != nil {
@@ -201,12 +201,12 @@ func (p v3Contact) Commit(
 		if err != nil {
 			return zero, err
 		}
-		if current != before || current != after {
+		if current != before || current.Identity != id {
 			return zero, peerpin.ErrChanged
 		}
 		return current, nil
 	}
-	pin := v3Pin{contact: p.ref, identity: id}
+	pin := v3Pin{contact: p.ref, identity: id, number: 1}
 	if err := p.enrollLocked(ctx, pin); err != nil {
 		return zero, err
 	}

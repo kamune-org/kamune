@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-replacement",
+  "title": "replacement data",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "contact_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "own_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "previous_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "request_id",
+    "contact_id",
+    "own_fingerprint",
+    "previous_fingerprint",
+    "candidate_fingerprint"
+  ],
+  "additionalProperties": false
+}

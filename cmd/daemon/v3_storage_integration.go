@@ -29,6 +29,11 @@ func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
 	return &v3Daemon{d: d, storage: c}, nil
 }
 
+type v3ReplacementAnswer struct {
+	ID       string `json:"request_id"`
+	Accepted bool   `json:"accepted"`
+}
+
 type v3OpenParams struct {
 	Mode client.V3Mode `json:"mode"`
 	Path string        `json:"path"`
@@ -72,6 +77,30 @@ func (v *v3Daemon) handleLine(line []byte) {
 		}
 		if v3Fields(cmd.Params, params) && len(params) == 0 {
 			v.submit(cmd.ID, p)
+			return
+		}
+	case "replace_contact":
+		var r client.V3ReplacementRequest
+		params := map[string]any{"profile_id": &r.ProfileID,
+			"contact_id": &r.ContactID, "identity": &r.Identity}
+		if v3Fields(cmd.Params, params) && len(params) == 0 {
+			q, err := v.storage.BeginReplacement(r)
+			if err != nil {
+				v.d.emitError(cmd.ID, "replacement_failed", "check the selected contact")
+			} else {
+				v.d.emit(EvtResponse, cmd.ID, q)
+			}
+			return
+		}
+	case "confirm_replacement":
+		var p v3ReplacementAnswer
+		params := map[string]any{"request_id": &p.ID, "accepted": &p.Accepted}
+		if v3Fields(cmd.Params, params) && len(params) == 0 {
+			if err := v.storage.ConfirmReplacement(v.d.ctx, p.ID, p.Accepted); err != nil {
+				v.d.emitError(cmd.ID, "replacement_failed", "replacement not confirmed")
+			} else {
+				v.d.emit(EvtResponse, cmd.ID, map[string]bool{"replaced": p.Accepted})
+			}
 			return
 		}
 	case CmdVerifyResponse:

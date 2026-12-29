@@ -10,11 +10,16 @@
     },
     "saved": {
       "type": "boolean"
+    },
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
     }
   },
   "required": [
     "own_fingerprint",
-    "saved"
+    "saved",
+    "profile_id"
   ],
   "additionalProperties": false
 }

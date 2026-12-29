@@ -24,6 +24,7 @@ type setup struct {
 	slot                      *slot
 	check                     peerstate.Check
 	pin                       peerpin.Revision
+	candidate                 attest.PublicIdentity
 	plan                      peerstate.Attachment
 	received                  generation
 	final                     [sha512.Size]byte
@@ -40,7 +41,9 @@ func (o *localOwner) beginFor(
 	if localRole(side) == 0 || prior != "" && (side != dialer || !prior.valid()) {
 		return nil, ErrState
 	}
-	start, err := o.book.start()
+	o.book.mu.Lock()
+	defer o.book.mu.Unlock()
+	start, err := o.book.startLocked()
 	if err != nil {
 		return nil, err
 	}
@@ -48,8 +51,6 @@ func (o *localOwner) beginFor(
 	if err != nil {
 		return nil, err
 	}
-	o.book.mu.Lock()
-	defer o.book.mu.Unlock()
 	if o.drained != nil {
 		return nil, ErrShutdown
 	}

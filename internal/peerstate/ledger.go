@@ -223,3 +223,28 @@ func (s *Session) lastEvent() Stamp {
 	}
 	return s.Attached
 }
+
+// Forget removes all rights tied to a superseded pin, including
+// replacement decisions. Only a transaction replacing the pin may
+// use this. Ordinary revocation retains the pin and its revision.
+func (l *Ledger) Forget(before PairRevision) error {
+	if before.Local != l.Local || !before.Valid() {
+		return ErrStale
+	}
+	if r := l.Peers[before.Remote]; r != nil {
+		if r.PairRevision != before {
+			return ErrStale
+		}
+		*r = Relationship{}
+		delete(l.Peers, before.Remote)
+	} else if before.Number != 0 {
+		return ErrStale
+	}
+	for id, entry := range l.Sessions {
+		if entry.Remote == before.Remote {
+			*entry = Entry{}
+			delete(l.Sessions, id)
+		}
+	}
+	return nil
+}

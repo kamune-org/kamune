@@ -78,6 +78,10 @@ type pairStart struct {
 func (b *pairBook) start() (*pairStart, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.startLocked()
+}
+
+func (b *pairBook) startLocked() (*pairStart, error) {
 	if b.owner == nil || b.scope == nil || b.budget <= 0 ||
 		!b.key.SameActive(b.key) {
 		return nil, ErrPairState
