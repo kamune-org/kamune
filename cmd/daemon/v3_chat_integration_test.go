@@ -157,3 +157,27 @@ func TestV3ChatCommandFields(t *testing.T) {
 		a.Equal("invalid_params", failure["code"])
 	}
 }
+
+func TestV3RouteFields(t *testing.T) {
+	v := newV3App(t, relayconn.V3TestClient{})
+	a := require.New(t)
+	var ready client.V3Ready
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	key := map[string]any{"profile_id": ready.ProfileID, "contact_id": "01000000000000000000000000000000", "service": "broker"}
+	var route client.V3RouteInfo
+	v.command(t, "get_route", key, EvtResponse, &route)
+	a.Empty(route.Route.Address)
+	a.False(route.Route.AllowPrivatePeers)
+	var failure MapS
+	v.command(t, "set_route", key, EvtError, &failure)
+	a.Equal("invalid_params", failure["code"])
+	key["deny_fallback"] = true
+	v.command(t, "start_paired", key, EvtError, &failure)
+	a.Equal("chat_failed", failure["code"])
+	for _, field := range []string{"session_id", "previous_chat_id", "allow_private_peers", "listen", "generation", "token", "address"} {
+		key[field] = "unexpected"
+		v.command(t, "start_paired", key, EvtError, &failure)
+		a.Equal("invalid_params", failure["code"])
+		delete(key, field)
+	}
+}

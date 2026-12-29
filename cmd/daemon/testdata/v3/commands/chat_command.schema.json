@@ -15,6 +15,7 @@
     "action": {
       "enum": [
         "send",
+        "send_paired",
         "pair",
         "approve_pair",
         "decline_pair",
@@ -45,6 +46,7 @@
           "action": {
             "enum": [
               "approve_pair",
+              "send_paired",
               "decline_pair"
             ]
           }
@@ -70,7 +72,7 @@
       "if": {
         "properties": {
           "action": {
-            "const": "send"
+            "enum": ["send", "send_paired"]
           }
         }
       },

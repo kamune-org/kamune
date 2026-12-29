@@ -88,7 +88,36 @@ the terminal and Bus test builds. It requires a Go test binary.
     commands and responses containing links from logs and history.
     A close response with `status` of `canceled_locally` ends local
     participation. Remote cancellation is unconfirmed.
-- After a paired UDP chat reports `interrupted`, call `resume_broker`
+- Use `get_contacts` with the current `profile_id` to list verified
+  contacts even when history is off. Each entry includes its local
+  `contact_id`, `peer_fingerprint`, `paired` and `pair_eligible`. A
+  suspended pair remains listed with `pair_eligible` false. Check
+  service preferences separately.
+- For a confirmed contact, use `get_route` with `profile_id`,
+  `contact_id` and `service` (`relay` or `broker`). Use `set_route` with
+  these fields plus `installation`, `address` and `allow_private_peers`
+  to save an already verified endpoint. Keep the last field false
+  unless explicitly opting in for that broker. Both commands return
+  `route` and the local `listen` direction. An empty address and
+  installation with `allow_private_peers` false disable that service.
+  The two preferences are independent. Setting one starts no network
+  activity. Changing it cancels pending work and future retries on the
+  old route while preserving the pairing and any attached chat.
+- After opening or reopening storage, use `start_paired` with
+  `profile_id`, `contact_id`, `service` and `deny_fallback` on both
+  clients. For a relay, start the listener first and wait for
+  `relay_listening`. Either side can register first with a broker.
+  The initial `new` event identifies a fresh authenticated session.
+  The client automatically verifies both stored identities.
+- Chats opened by `start_paired` use `chat_command` with action
+  `send_paired`, the current `chat_id` and `profile_id`, the latest
+  attachment's `request_id` from `new` or `continued`, and `text`.
+  After eligible loss, pause sending at `reconnecting`. The same
+  chat handle reports `continued` or an allowed fallback `new` with
+  a fresh `request_id`. Never replay an earlier send. A disabled
+  route reports `route_disabled` when pending work stops or the
+  connection is lost. Use `close` to cancel the chat or retry.
+- After a paired UDP invitation chat reports `interrupted`, call `resume_broker`
   on each side with `profile_id`, `previous_chat_id` and
   `deny_fallback`. The peer owner chooses the stable direction and
   rechecks the original installation and contact. The response gives a
@@ -98,7 +127,8 @@ the terminal and Bus test builds. It requires a Go test binary.
   separate from peer verification failures. `broker_uncertain` means
   the remote outcome is unknown. Use a fresh one-time invitation.
 - Send `chat_command` with the profile and chat IDs, `action`, `text`
-  and `request_id`. Leave unused fields empty. Use `send` for text.
+  and `request_id`. Leave unused fields empty. Use `send` for text on
+  chats opened manually or through an invitation.
   Incoming `message` updates carry Base64 data. Use `pair` to request
   permanent pairing. Both peers decide independently on `pair_request`
   using the displayed fingerprints and their own one-use request IDs

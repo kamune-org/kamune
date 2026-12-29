@@ -47,6 +47,10 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		{"commands/confirm_invitation", v3RevokeAnswer{}},
 		{"commands/share_invitation", v3ShareParams{}},
 		{"commands/resume_broker", v3ResumeParams{}},
+		{"commands/get_route", v3RouteParams{}},
+		{"commands/set_route", client.V3Route{}},
+		{"commands/start_paired", v3PairedParams{}},
+		{"events/route", client.V3RouteInfo{}},
 		{"events/invitation", client.V3InvitationQuestion{}},
 		{"events/shared_invitation", struct {
 			Link string `json:"link"`
@@ -60,6 +64,8 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		{"events/chat_update", client.V3ChatEvent{}},
 		{"commands/change_passphrase", v3RotateParams{}},
 		{"events/passphrase_changed", client.V3Rotation{}},
+		{"commands/get_contacts", v3ProfileParams{}},
+		{"events/contacts", client.V3Contacts{}},
 		{"commands/get_history", v3ProfileParams{}},
 		{"commands/get_settings", v3ProfileParams{}},
 		{"commands/set_settings", v3SettingsParams{}},

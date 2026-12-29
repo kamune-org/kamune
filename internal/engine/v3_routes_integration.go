@@ -21,10 +21,10 @@ type V3TestEndpoint struct {
 // setup, never grant authority to register or resume.
 type V3TestRendezvous struct {
 	testBrokerSecret
-	Endpoint V3TestEndpoint
 	Pin      peerpin.Revision
 	service  servicepin.Snapshot
 	before   peerstate.PairRevision
+	Endpoint V3TestEndpoint
 }
 
 func (r V3TestRendezvous) matches(

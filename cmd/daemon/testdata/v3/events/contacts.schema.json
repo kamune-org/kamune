@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-contacts",
+  "title": "contacts data",
+  "type": "object",
+  "properties": {
+    "contacts": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+          },
+          "peer_fingerprint": {
+            "type": "string"
+          },
+          "paired": {
+            "type": "boolean"
+          },
+          "pair_eligible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contact_id",
+          "peer_fingerprint",
+          "paired",
+          "pair_eligible"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "contacts"
+  ],
+  "additionalProperties": false
+}

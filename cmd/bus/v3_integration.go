@@ -186,3 +186,25 @@ func (v *V3Service) ResumeBroker(
 ) (client.V3ChatHandle, error) {
 	return v.profiles.ResumeBroker(profile, previous, deny)
 }
+
+func (v *V3Service) Route(
+	profile, contact, service string,
+) (client.V3RouteInfo, error) {
+	return v.profiles.Route(profile, contact, service)
+}
+
+func (v *V3Service) SetRoute(
+	r client.V3Route,
+) (client.V3RouteInfo, error) {
+	return v.profiles.SetRoute(r)
+}
+
+func (v *V3Service) StartPaired(
+	profile, contact, service string, deny bool,
+) (client.V3ChatHandle, error) {
+	return v.profiles.StartPaired(profile, contact, service, deny)
+}
+
+func (v *V3Service) Contacts(profile string) (client.V3Contacts, error) {
+	return v.profiles.Contacts(profile)
+}

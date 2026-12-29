@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-route",
+  "title": "route data",
+  "type": "object",
+  "properties": {
+    "route": {
+      "type": "object",
+      "properties": {
+        "profile_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "contact_id": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
+        "service": {
+          "enum": [
+            "relay",
+            "broker"
+          ]
+        },
+        "installation": {
+          "type": "string",
+          "pattern": "^(?:|(?!(?:0){32}$)[0-9a-f]{32})$"
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "allow_private_peers": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile_id",
+        "contact_id",
+        "service",
+        "installation",
+        "address",
+        "allow_private_peers"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "address": {
+                "const": ""
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "installation": {
+                "const": ""
+              },
+              "allow_private_peers": {
+                "const": false
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "installation": {
+                "minLength": 32
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "service": {
+                "const": "relay"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "allow_private_peers": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "listen": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "route",
+    "listen"
+  ],
+  "additionalProperties": false
+}

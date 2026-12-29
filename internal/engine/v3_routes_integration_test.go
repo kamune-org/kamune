@@ -101,3 +101,47 @@ func TestV3RouteEncoding(t *testing.T) {
 	d.Routes[0].AllowPrivatePeers = true
 	a.False(validRoutes(d.Routes))
 }
+
+func TestV3ContactsWithoutHistory(t *testing.T) {
+	a := require.New(t)
+	store, path, pass := testV3Writer(t)
+	o, err := v3TestOwner(store, nil)
+	a.NoError(err)
+	a.NoError(o.Ledger.EnableClient(2))
+	p := pairForBrokerV3(t, o)
+	_, err = p.Ledger.Settings(&V3Settings{DisableHistory: true})
+	a.NoError(err)
+	a.NoError(p.Close())
+
+	reopened, err := V3TestReopen(path, pass)
+	a.NoError(err)
+	defer func() { a.NoError(reopened.Close()) }()
+	a.NoError(reopened.Ledger.EnableClient(2))
+	r := pairForBrokerV3(t, reopened)
+	check := func(paired, eligible bool) {
+		t.Helper()
+		rows, err := r.Ledger.Contacts()
+		a.NoError(err)
+		a.Len(rows, 1)
+		a.True(rows[0].Identity == p.pin.Identity && rows[0].Ref == p.pin.Contact)
+		a.Equal(paired, rows[0].Paired)
+		a.Equal(eligible, rows[0].Eligible)
+	}
+	history, _, err := r.Ledger.History()
+	a.NoError(err)
+	a.Empty(history)
+	check(true, true)
+	a.NoError(r.edit(func(v *peerstate.Relationship) error {
+		check, err := v.Arm(v.PairRevision)
+		if err != nil {
+			return err
+		}
+		_, _, err = v.Compare(check, peerstate.Generation{}, false)
+		return err
+	}))
+	check(true, false)
+	a.NoError(r.edit(func(v *peerstate.Relationship) error {
+		return v.Revoke(v.PairRevision)
+	}))
+	check(false, false)
+}

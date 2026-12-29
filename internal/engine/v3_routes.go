@@ -23,9 +23,9 @@ type v3RouteKey struct {
 // of authority. No generation, credential or prior session is copied.
 type v3RoutePreference struct {
 	Address                        string
+	Peer, Pair, Authority, Service uint64
 	Key                            v3RouteKey
 	Installation                   servicepin.Installation
-	Peer, Pair, Authority, Service uint64
 	AllowPrivatePeers              bool
 }
 

@@ -164,3 +164,38 @@ func (p V3TestLedger) WaitHistoryWarning(ctx context.Context) (string, error) {
 	}
 	return s.warning, nil
 }
+
+type V3TestContact struct {
+	Identity attest.PublicIdentity
+	Ref      peerpin.Contact
+	Paired   bool
+	Eligible bool
+}
+
+// Contact discovery is independent of message retention. These facts
+// describe one snapshot and cannot authorize any network operation.
+func (p V3TestLedger) Contacts() ([]V3TestContact, error) {
+	s := p.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.app == 0 || !p.claimed {
+		return nil, ErrV3Closed
+	}
+	table, err := s.pinTableLocked()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkLedger(table, s.ledger); err != nil {
+		return nil, err
+	}
+	out := make([]V3TestContact, len(table))
+	for i, pin := range table {
+		c := V3TestContact{Ref: pin.contact, Identity: pin.identity}
+		if pair := s.ledger.Peers[pin.identity]; pair != nil {
+			c.Paired = pair.Generation != (peerstate.Generation{})
+			c.Eligible = pair.Automatic(pair.PairRevision)
+		}
+		out[i] = c
+	}
+	return out, nil
+}

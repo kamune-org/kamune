@@ -38,6 +38,8 @@
         "pair_failed",
         "closed",
         "interrupted",
+        "reconnecting",
+        "route_disabled",
         "failed",
         "verification_failed",
         "peer_key_mismatch",

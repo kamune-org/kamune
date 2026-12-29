@@ -8,6 +8,19 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
+type v3RouteParams struct {
+	ProfileID string `json:"profile_id"`
+	ContactID string `json:"contact_id"`
+	Service   string `json:"service"`
+}
+
+type v3PairedParams struct {
+	ProfileID    string `json:"profile_id"`
+	ContactID    string `json:"contact_id"`
+	Service      string `json:"service"`
+	DenyFallback bool   `json:"deny_fallback"`
+}
+
 type v3RevokeParams struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
@@ -41,6 +54,36 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 	var err error
 	var result any
 	switch string(cmd.CMD) {
+	case "get_route":
+		var r v3RouteParams
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"service": &r.Service,
+		}) {
+			return
+		}
+		result, err = v.storage.Route(r.ProfileID, r.ContactID, r.Service)
+	case "set_route":
+		var r client.V3Route
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"service": &r.Service, "address": &r.Address,
+			"installation": &r.Installation, "allow_private_peers": &r.AllowPrivatePeers,
+		}) {
+			return
+		}
+		result, err = v.storage.SetRoute(r)
+	case "start_paired":
+		var r v3PairedParams
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"service": &r.Service, "deny_fallback": &r.DenyFallback,
+		}) {
+			return
+		}
+		result, err = v.storage.StartPaired(
+			r.ProfileID, r.ContactID, r.Service, r.DenyFallback,
+		)
 	case "begin_invitation":
 		var r client.V3InvitationRequest
 		var link string

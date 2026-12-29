@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-start_paired",
+  "title": "start_paired data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "contact_id": {
+      "type": "string",
+      "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+    },
+    "service": {
+      "enum": [
+        "relay",
+        "broker"
+      ]
+    },
+    "deny_fallback": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "profile_id",
+    "contact_id",
+    "service",
+    "deny_fallback"
+  ],
+  "additionalProperties": false
+}

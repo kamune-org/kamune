@@ -30,6 +30,8 @@ import (
 // independently of the peer drivers and count service connections.
 type Relay struct {
 	clients map[string]*client.V3Client
+	live    map[net.Conn]struct{}
+	mu      sync.Mutex
 	sockets chan net.Conn
 	Client  relayconn.V3TestClient
 	id      attest.PublicIdentity
@@ -37,6 +39,19 @@ type Relay struct {
 }
 
 func NewRelay(t *testing.T) *Relay {
+	t.Helper()
+	return newRelay(t, false)
+}
+
+// During automatic rediscovery a dialer can issue many short-lived
+// attempts while the listener finishes its pool phase. Observe live
+// legs only, without backpressure from the manual test event queue.
+func NewWorkflowRelay(t *testing.T) *Relay {
+	t.Helper()
+	return newRelay(t, true)
+}
+
+func newRelay(t *testing.T, automatic bool) *Relay {
 	t.Helper()
 	a := require.New(t)
 	d, err := peercred.DeploymentFromSeeds(
@@ -62,6 +77,9 @@ func NewRelay(t *testing.T) *Relay {
 		Client:  relayconn.V3TestClient{Access: access},
 		target: engine.V3TestRelayTarget{Address: addr, Mode: relaywire.Create,
 			Installation: servicepin.Installation{1}}}
+	if automatic {
+		r.live = make(map[net.Conn]struct{})
+	}
 	var group sync.WaitGroup
 	group.Go(func() {
 		for {
@@ -69,13 +87,26 @@ func NewRelay(t *testing.T) *Relay {
 			if err != nil {
 				return
 			}
-			select {
-			case r.sockets <- conn:
-			case <-ctx.Done():
-				_ = conn.Close()
-				return
+			if automatic {
+				r.mu.Lock()
+				r.live[conn] = struct{}{}
+				r.mu.Unlock()
+			} else {
+				select {
+				case r.sockets <- conn:
+				case <-ctx.Done():
+					_ = conn.Close()
+					return
+				}
 			}
-			group.Go(func() { _ = s.Serve(ctx, conn) })
+			group.Go(func() {
+				_ = s.Serve(ctx, conn)
+				if automatic {
+					r.mu.Lock()
+					delete(r.live, conn)
+					r.mu.Unlock()
+				}
+			})
 		}
 	})
 	t.Cleanup(func() { stop(); _ = ln.Close(); h.Close(); group.Wait() })
@@ -218,5 +249,21 @@ func (r *Relay) Exercise(
 	a.Contains([]string{"interrupted", "closed"}, event.Kind)
 	if event.Kind == "interrupted" {
 		d.command("close", "", "")
+	}
+}
+
+// The mixed-client test shares a synthetic public deployment through
+// the same independent input used for invitation enrollment.
+func (r *Relay) Deployment() (string, attest.PublicIdentity) {
+	return r.target.Address.String(), r.id
+}
+
+func (r *Relay) DropChat(t *testing.T) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.New(t).Len(r.live, 2)
+	for conn := range r.live {
+		_ = conn.Close()
 	}
 }

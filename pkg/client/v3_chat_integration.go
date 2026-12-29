@@ -59,7 +59,8 @@ type V3ChatEvent struct {
 
 func (e V3ChatEvent) Terminal() bool {
 	switch e.Kind {
-	case "broker_uncertain", "broker_busy", "broker_quota", "broker_match_failed",
+	case "route_disabled", "broker_uncertain", "broker_busy", "broker_quota",
+		"broker_match_failed",
 		"broker_path_failed", "broker_setup_failed", "service_untrusted",
 		"relay_handshake_rejected", "closed", "interrupted",
 		"failed", "verification_failed",
@@ -84,6 +85,7 @@ var ErrV3CancellationUnknown = errors.New(
 var ErrV3Chat = errors.New("chat is no longer available")
 
 type v3Chat struct {
+	saved      *v3SavedChat
 	offer      atomic.Pointer[v3Offer]
 	route      *broker.V3TestRoute
 	budget     time.Duration
@@ -211,7 +213,8 @@ func (c *V3Client) prepareChat(
 	var prev *peer.V3TestBrokerChat
 	if r.Previous != "" {
 		x := p.chats[r.Previous]
-		if x == nil || x.handle.ContactID != r.ContactID || !x.retry.Load() {
+		if x == nil || x.saved != nil || x.handle.ContactID != r.ContactID ||
+			!x.retry.Load() {
 			return nil, nil, ErrV3Chat
 		}
 		// Never spend a loss on a different carrier or silently
@@ -341,6 +344,16 @@ func (x *v3Chat) run(
 	}
 	x.emit(V3ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own, Peer: x.peer,
 		Paired: a.Paired})
+	x.readChat(chat)
+	kind = "closed"
+	if x.app.Retryable(life, chat) {
+		kind = "interrupted"
+		x.retry.Store(true)
+	}
+	x.emit(V3ChatEvent{Kind: kind})
+}
+
+func (x *v3Chat) readChat(chat peer.V3TestBrokerChat) {
 	// This is the only reader, including while approval is outstanding.
 	for {
 		e, err := chat.Next()
@@ -348,12 +361,6 @@ func (x *v3Chat) run(
 			select {
 			case <-chat.Done():
 				x.finishPair(chat)
-				kind := "closed"
-				if x.app.Retryable(life, chat) {
-					kind = "interrupted"
-					x.retry.Store(true)
-				}
-				x.emit(V3ChatEvent{Kind: kind})
 				return
 			default:
 				// A rejected inner operation consumes one record only.
@@ -432,6 +439,10 @@ func (x *v3Chat) deliver(e V3ChatEvent) bool {
 			return false
 		}
 	}
+	if x.saved != nil {
+		// A single reader orders messages before every transition.
+		return x.ctx.Err() == nil
+	}
 	switch e.Kind {
 	case "message", "pair_request", "new", "continued":
 		select {
@@ -444,6 +455,21 @@ func (x *v3Chat) deliver(e V3ChatEvent) bool {
 }
 
 func (c *V3Client) ChatCommand(r V3ChatCommand) error {
+	if r.Action == "send_paired" {
+		x, err := c.lookup(r.ProfileID, r.ChatID)
+		if err != nil || x.saved == nil || r.RequestID == "" {
+			return ErrV3Chat
+		}
+		s := x.saved
+		c.mu.Lock()
+		wire := x.wire.Load()
+		current := x.ctx.Err() == nil && s.attachment == r.RequestID
+		c.mu.Unlock()
+		if !current || wire == nil {
+			return ErrV3Chat
+		}
+		return wire.Send([]byte(r.Text))
+	}
 	decision := r.Action == "approve_pair" || r.Action == "decline_pair"
 	if r.Action != "send" && r.Text != "" || decision != (r.RequestID != "") {
 		return ErrV3Request
@@ -463,7 +489,7 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 		return nil
 	}
 	chat := x.wire.Load()
-	if chat == nil {
+	if chat == nil || x.saved != nil {
 		return ErrV3Chat
 	}
 	if r.Action == "send" {
@@ -480,6 +506,9 @@ func (c *V3Client) CompareChat(
 	x, err := c.lookup(profile, id)
 	if err != nil {
 		return peerprompt.Question{}, err
+	}
+	if x.saved != nil {
+		return peerprompt.Question{}, ErrV3Chat
 	}
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()

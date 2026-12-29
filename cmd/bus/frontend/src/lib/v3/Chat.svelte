@@ -1,9 +1,18 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import SavedRoute from './SavedRoute.svelte';
   import Invitation from './Invitation.svelte';
   import ShareInvitation from './ShareInvitation.svelte';
   import Comparison from './Comparison.svelte';
-  import type { Chat, ChatAction, Revocation, Update, V3Service } from './storage';
+  import type {
+    Chat,
+    ChatAction,
+    Revocation,
+    RouteInfo,
+    RouteService,
+    Update,
+    V3Service,
+  } from './storage';
 
   // Mount one view per selected profile and contact.
   let { service, profile, contact }: { service: V3Service; profile: string; contact: string } =
@@ -24,6 +33,10 @@
   let live = $state(false);
   let interrupted = $state(false);
   let paired = $state(false);
+  let saved = $state(false);
+  let attachment = $state('');
+  let routeRevision = $state(0);
+  const kinds: RouteService[] = ['relay', 'broker'];
   let proposal = $state<Update>();
   let revoke = $state<Revocation>();
   let pending = $state(false);
@@ -48,6 +61,8 @@
     status = '';
     error = '';
     handle = undefined;
+    saved = false;
+    attachment = '';
     if (broker || fromInvite) {
       relay = broker = fromInvite = false;
       relayAddress = installation = '';
@@ -104,12 +119,23 @@
           case 'relay_listening':
             status = 'Listening at the selected relay.';
             break;
+          case 'reconnecting':
+            opening = true;
+            live = false;
+            attachment = '';
+            status = 'Connection lost. Reconnecting through the selected service…';
+            break;
+          case 'route_disabled':
+            reset();
+            status = 'Route disabled. The pairing is still saved.';
+            return;
           case 'continued':
           case 'new':
             expires = 0;
             if (e.kind === 'new') messages = [];
             status = e.kind === 'continued' ? 'Conversation continued' : 'New conversation';
             paired = e.paired;
+            if (saved) attachment = e.request_id;
             opening = false;
             live = true;
             break;
@@ -160,6 +186,35 @@
     }
   }
 
+  async function startSaved(info: RouteInfo) {
+    if (opening || handle || destroyed) return;
+    const route = info.route;
+    opening = saved = true;
+    error = '';
+    status = info.listen ? 'Waiting for the paired contact…' : 'Contacting the paired peer…';
+    try {
+      const h = await service.StartPaired(profile, contact, route.service, deny);
+      if (
+        destroyed ||
+        !opening ||
+        h.contact_id !== contact ||
+        h.profile_id !== profile ||
+        h.address !== route.address
+      ) {
+        await command(h, 'close');
+        reset();
+        return;
+      }
+      handle = h;
+      broker = route.service === 'broker';
+      relay = !broker;
+      void read(h);
+    } catch {
+      reset();
+      error = 'Cannot start this chat. Check the saved route and pairing.';
+    }
+  }
+
   async function connect() {
     if (opening || live) return;
     if (relay && !installation) {
@@ -207,14 +262,19 @@
     const h = handle;
     if (!h || !live) return;
     const body = action === 'send' ? text : '';
+    const sending = attachment;
     const id =
       action === 'approve_pair' || action === 'decline_pair' ? (proposal?.request_id ?? '') : '';
     if (id) proposal = undefined;
     error = '';
     if (action === 'pair') pending = true;
     try {
-      await command(h, action, id, body);
-      if (handle?.chat_id === h.chat_id && action === 'send') {
+      if (saved && action === 'send') {
+        await command(h, 'send_paired', sending, body);
+      } else {
+        await command(h, action, id, body);
+      }
+      if (handle?.chat_id === h.chat_id && action === 'send' && attachment === sending) {
         message('You', body);
         if (body === text) text = '';
       }
@@ -244,6 +304,7 @@
       await service.ConfirmRevocation(profile, id, accept);
       if (accept) {
         reset();
+        routeRevision++;
         status = 'Pairing revoked.';
       }
     } catch {
@@ -296,7 +357,24 @@
     {/if}
   {/if}
   <p role="status">{status}</p>
-  {#if opening && handle && !interrupted}
+  {#if !inviting && !interrupted}
+    {#key routeRevision}
+      {#each kinds as kind}
+        <SavedRoute
+          {service}
+          {profile}
+          {contact}
+          {kind}
+          available={!opening && !live && !handle}
+          suggested={paired && fromInvite && handle && (kind === 'broker') === broker
+            ? { address: handle.address, installation }
+            : undefined}
+          start={startSaved}
+        />
+      {/each}
+    {/key}
+  {/if}
+  {#if opening && handle && !interrupted && !saved}
     {#if expires}
       <ShareInvitation {service} chat={handle} {expires} />
     {/if}

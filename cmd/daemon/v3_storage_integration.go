@@ -92,13 +92,13 @@ func (v *v3Daemon) handleLine(line []byte) {
 		}
 	case "open_chat", "chat_command", "revoke_pair", "confirm_revocation",
 		"begin_invitation", "confirm_invitation", "share_invitation",
-		"resume_broker":
+		"resume_broker", "get_route", "set_route", "start_paired":
 		v.chatCommand(cmd)
 		return
 	case CmdChangePassphrase:
 		v.changePassphrase(cmd)
 		return
-	case "get_history", "get_settings", "set_settings":
+	case "get_contacts", "get_history", "get_settings", "set_settings":
 		v.localData(cmd)
 		return
 	case "replace_contact":
@@ -223,9 +223,12 @@ func (v *v3Daemon) localData(cmd Command) {
 	}
 	var result any
 	var err error
-	if cmd.CMD == "get_history" {
+	switch cmd.CMD {
+	case "get_contacts":
+		result, err = v.storage.Contacts(profile)
+	case "get_history":
 		result, err = v.storage.History(profile)
-	} else {
+	default:
 		result, err = v.storage.Settings(profile, next)
 	}
 	if err != nil {

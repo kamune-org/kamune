@@ -58,8 +58,24 @@ export type ChatRequest = {
   listen: boolean;
   deny_fallback: boolean;
 };
+export type Contact = {
+  contact_id: string;
+  peer_fingerprint: string;
+  paired: boolean;
+  pair_eligible: boolean;
+};
+export type RouteService = 'relay' | 'broker';
+export type Route = {
+  profile_id: string;
+  contact_id: string;
+  service: RouteService;
+  installation: string;
+  address: string;
+  allow_private_peers: boolean;
+};
+export type RouteInfo = { route: Route; listen: boolean };
 export type ChatAction =
-  'send' | 'pair' | 'approve_pair' | 'decline_pair' | 'cancel_pair' | 'close';
+  'send' | 'send_paired' | 'pair' | 'approve_pair' | 'decline_pair' | 'cancel_pair' | 'close';
 export type Update = {
   profile_id: string;
   contact_id: string;
@@ -98,6 +114,15 @@ export type InvitationQuestion = {
 };
 
 export interface V3Service {
+  Contacts(profile: string): Promise<{ contacts: Contact[] }>;
+  Route(profile: string, contact: string, service: RouteService): Promise<RouteInfo>;
+  SetRoute(route: Route): Promise<RouteInfo>;
+  StartPaired(
+    profile: string,
+    contact: string,
+    service: RouteService,
+    deny: boolean
+  ): Promise<Chat>;
   BeginInvitation(request: InvitationRequest, link: string): Promise<InvitationQuestion>;
   ConfirmInvitation(profile: string, id: string, accepted: boolean): Promise<Chat>;
   ShareInvitation(profile: string, chat: string): Promise<string>;
