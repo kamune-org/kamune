@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kamune-org/kamune/internal/serviceaddr"
@@ -112,7 +113,10 @@ const (
 
 // Membership by pointer is authoritative. A ticket identifies one
 // setup or prompt generation only, even within the same operation.
-type v3Ticket struct{ done chan struct{} }
+type v3Ticket struct {
+	done      chan struct{}
+	committed atomic.Bool
+}
 
 type v3ServicePlan struct {
 	before v3ServiceRevision

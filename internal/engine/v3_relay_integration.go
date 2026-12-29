@@ -27,6 +27,7 @@ func (o V3TestOwner) Relays() V3TestRelays {
 }
 
 type V3TestRelayTarget struct {
+	Review       *V3TestServiceReview
 	Address      serviceaddr.Address
 	Installation servicepin.Installation
 	Mode         relaywire.Mode
@@ -92,6 +93,9 @@ func (b V3TestRelays) Begin(
 	if err != nil {
 		return zero, err
 	}
+	if err := t.Review.bind(b.store, ticket); err != nil {
+		return zero, err
+	}
 	return V3TestRelaySetup{&testRelaySetup{store: b.store, ticket: ticket}}, nil
 }
 
@@ -110,6 +114,23 @@ func (b V3TestRelays) IssueAt(
 ) (V3TestRelaySetup, error) {
 	if t.Automatic || t.Mode != relaywire.Create || expiry == 0 {
 		return V3TestRelaySetup{}, ErrV3ServiceTrust
+	}
+	if t.Review != nil && t.Review.replace {
+		if advertised != nil {
+			return V3TestRelaySetup{}, ErrV3ServiceTrust
+		}
+		q, err := b.Replace(ctx, t, prior, expiry)
+		if err != nil {
+			return V3TestRelaySetup{}, err
+		}
+		x, err := b.Approve(q, prior)
+		if err != nil {
+			return V3TestRelaySetup{}, err
+		}
+		if err := t.Review.bind(b.store, x.setup.ticket); err != nil {
+			return V3TestRelaySetup{}, err
+		}
+		return x, nil
 	}
 	if advertised != nil {
 		if b.store == nil || advertised.revision == nil {

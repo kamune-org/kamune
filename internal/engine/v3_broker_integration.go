@@ -31,6 +31,7 @@ const (
 )
 
 type V3TestBrokerTarget struct {
+	Review       *V3TestServiceReview
 	Address      serviceaddr.Address
 	Installation servicepin.Installation
 	Role         V3TestBrokerRole
@@ -83,6 +84,9 @@ func (b V3TestBrokers) Begin(
 	prior := v3Provision{verified: v3Expectation{pin: provisioned}}
 	ticket, err := b.store.startService(ctx, t, prior)
 	if err != nil {
+		return V3TestBrokerSetup{}, err
+	}
+	if err := target.Review.bind(b.store, ticket); err != nil {
 		return V3TestBrokerSetup{}, err
 	}
 	return V3TestBrokerSetup{store: b.store, ticket: ticket}, nil

@@ -189,7 +189,7 @@ func (c V3TestClient) Invite(
 	if target.Role != engine.V3TestListen || ready == nil {
 		return zero, route, errV3Association
 	}
-	setup, err := services.Begin(ctx, target, deployment)
+	setup, err := services.Issue(ctx, target, deployment)
 	if err != nil {
 		return zero, route, err
 	}

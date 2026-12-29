@@ -152,6 +152,9 @@ func (s *v3Context) commitServiceLocked(
 		}
 	}
 	s.services = next
+	if d.winner != nil {
+		d.winner.committed.Store(true)
+	}
 	s.serviceChanged(before.Snapshot, after, d.winner)
 	if err := s.checkDecision(ctx, d); err != nil {
 		return zero, err
