@@ -3,6 +3,7 @@
 package invitation
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -65,13 +66,18 @@ type V3TestRelayDestination struct {
 func V3TestParseRelay(
 	text string, now time.Time,
 ) (V3TestRelayLink, V3TestRelayDestination, error) {
+	return V3TestImportRelay(context.Background(), text, now)
+}
+
+func V3TestImportRelay(
+	ctx context.Context, text string, now time.Time,
+) (V3TestRelayLink, V3TestRelayDestination, error) {
 	var zero V3TestRelayLink
 	var dest V3TestRelayDestination
 	if !testing.Testing() {
 		return zero, dest, ErrLink
 	}
-	c := &timeline{start: now}
-	p, d, err := parseLink(text, c.at(now))
+	p, d, err := imported(ctx, text, now)
 	defer p.discard()
 	if err != nil {
 		return zero, dest, err

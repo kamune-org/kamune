@@ -119,7 +119,11 @@ func (o *localOwner) disconnect(r records) error {
 			err = w.SetWriteDeadline(time.Now().Add(finishBudget))
 			if err == nil {
 				err = writeFrame(r.wire, raw)
-				if s, ok := r.wire.(stream); ok && err == nil {
+				w := r.wire
+				if leg, ok := w.(*reconnectLeg); ok {
+					w = leg.carrier
+				}
+				if s, ok := w.(stream); ok && err == nil {
 					s.lingerClose()
 				}
 			}

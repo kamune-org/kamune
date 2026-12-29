@@ -37,6 +37,35 @@ func brokerDeployment(t testing.TB) (attest.PublicIdentity, [32]byte, serviceadd
 	return dep, id, endpoint
 }
 
+func TestV3PreviewOneUse(t *testing.T) {
+	a := require.New(t)
+	now := testTime().start
+	for _, id := range []string{"invite.tcp", "invite.udp"} {
+		var v example
+		a.NoError(json.Unmarshal(source(t, "invitations.json", id), &v))
+		preview, summary, err := V3TestInspect(v.Expected.Link, now)
+		a.NoError(err)
+		a.Equal(v.Expected.Expiry, summary.Expires)
+		a.Equal(v.Input.Endpoint, summary.Endpoint.String())
+		ctx := preview.Bind(t.Context())
+		clock := preview.d
+		_, d, err := imported(ctx, "", now.Add(time.Second))
+		a.NoError(err)
+		a.Same(clock, d)
+		_, _, err = imported(ctx, "", now)
+		a.ErrorIs(err, ErrLink)
+		for _, decline := range []bool{true, false} {
+			p, info, err := V3TestInspect(v.Expected.Link, now)
+			a.NoError(err)
+			if decline {
+				p.Discard()
+			}
+			_, _, err = imported(p.Bind(t.Context()), "", info.Until)
+			a.Error(err)
+		}
+	}
+}
+
 func TestV3BrokerInvitationInputs(t *testing.T) {
 	a := require.New(t)
 	dep, id, endpoint := brokerDeployment(t)

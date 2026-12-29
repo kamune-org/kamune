@@ -3,6 +3,7 @@
 package invitation
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -83,12 +84,17 @@ func V3TestIssueBroker(
 
 // V3TestParseBroker starts the redemption clock before any setup.
 func V3TestParseBroker(text string, now time.Time) (V3TestBrokerLink, error) {
+	return V3TestImportBroker(context.Background(), text, now)
+}
+
+func V3TestImportBroker(
+	ctx context.Context, text string, now time.Time,
+) (V3TestBrokerLink, error) {
 	var zero V3TestBrokerLink
 	if !testing.Testing() {
 		return zero, ErrLink
 	}
-	c := &timeline{start: now}
-	p, d, err := parseLink(text, c.at(now))
+	p, d, err := imported(ctx, text, now)
 	defer p.discard()
 	if err != nil {
 		return zero, err

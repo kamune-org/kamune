@@ -138,7 +138,7 @@ func (b V3TestRelays) Redeem(
 	if t.Automatic || t.Mode != relaywire.Join {
 		return zero, ErrV3ServiceTrust
 	}
-	link, dest, err := invitation.V3TestParseRelay(text, time.Now())
+	link, dest, err := invitation.V3TestImportRelay(ctx, text, time.Now())
 	if err != nil {
 		return zero, err
 	}

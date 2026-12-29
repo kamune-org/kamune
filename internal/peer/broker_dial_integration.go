@@ -32,6 +32,14 @@ func (p V3TestBrokerPeers) SelectBrokerDial(
 	ctx context.Context, expected attest.PublicIdentity,
 	target engine.V3TestBrokerTarget,
 ) (V3TestBrokerDialChoice, error) {
+	return p.brokerChoice(ctx, expected, target, nil, false)
+}
+
+func (p V3TestBrokerPeers) brokerChoice(
+	ctx context.Context, expected attest.PublicIdentity,
+	target engine.V3TestBrokerTarget, origin *engine.V3TestBrokerOrigin,
+	listen bool,
+) (V3TestBrokerDialChoice, error) {
 	var zero V3TestBrokerDialChoice
 	b := p.peers
 	if !testing.Testing() || b == nil || !b.pairing ||
@@ -48,13 +56,18 @@ func (p V3TestBrokerPeers) SelectBrokerDial(
 	if err := o.checkBrokerPin(pin, expected); err != nil {
 		return zero, err
 	}
-	pref, err := b.ledger.SelectBrokerDial(ctx, b.brokers, pin, target)
+	var pref engine.V3TestBrokerPreference
+	if origin == nil {
+		pref, err = b.ledger.SelectBrokerDial(ctx, b.brokers, pin, target)
+	} else {
+		pref, err = b.ledger.SelectBrokerResume(ctx, b.brokers, pin, *origin, listen)
+	}
 	if err != nil {
 		return zero, err
 	}
 	deployment, before, epoch := pref.Selection()
 	pos, err := pairOrder(before.Local, before.Remote)
-	if err != nil || pos != pairHi || before.Remote != expected {
+	if err != nil || (pos == pairLo) != listen || before.Remote != expected {
 		return zero, ErrRouting
 	}
 	enabled := &brokerPreference{disabled: make(chan struct{})}
@@ -62,6 +75,9 @@ func (p V3TestBrokerPeers) SelectBrokerDial(
 		pins:  b.pins,
 		owner: o.brokerStop(), epoch: epoch, dial: enabled.disabled,
 		deployment: deployment, pin: pin, before: before, service: viaBroker,
+	}
+	if listen {
+		s.listen, s.dial = enabled.disabled, nil
 	}
 	return V3TestBrokerDialChoice{choice: &brokerDialChoice{
 		brokerPreference: enabled, local: p, pref: pref, route: s,

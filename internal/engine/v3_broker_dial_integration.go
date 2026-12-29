@@ -36,6 +36,50 @@ func (p V3TestLedger) SelectBrokerDial(
 	ctx context.Context, brokers V3TestBrokers, pin peerpin.Revision,
 	selected V3TestBrokerTarget,
 ) (V3TestBrokerPreference, error) {
+	if selected.Role != V3TestDial || !selected.Automatic {
+		return V3TestBrokerPreference{}, ErrV3ServiceTrust
+	}
+	target, err := selected.target()
+	if err != nil {
+		return V3TestBrokerPreference{}, err
+	}
+	return p.selectBroker(ctx, brokers, pin, target, nil)
+}
+
+// The authenticated endpoint, including its post-adoption revision.
+// No channel, service credential or registration survives in this value.
+type V3TestBrokerOrigin struct {
+	testBrokerSecret
+	current v3ServiceRevision
+	target  v3ServiceTarget
+}
+
+func (a V3TestBrokerAuthority) Origin() V3TestBrokerOrigin {
+	if a.active == nil {
+		return V3TestBrokerOrigin{}
+	}
+	return V3TestBrokerOrigin{
+		current: a.active.current, target: a.active.target,
+	}
+}
+
+func (p V3TestLedger) SelectBrokerResume(
+	ctx context.Context, brokers V3TestBrokers, pin peerpin.Revision,
+	origin V3TestBrokerOrigin, listen bool,
+) (V3TestBrokerPreference, error) {
+	target := origin.target
+	target.automatic = true
+	target.operation = v3Dial
+	if listen {
+		target.operation = v3Listen
+	}
+	return p.selectBroker(ctx, brokers, pin, target, &origin.current)
+}
+
+func (p V3TestLedger) selectBroker(
+	ctx context.Context, brokers V3TestBrokers, pin peerpin.Revision,
+	target v3ServiceTarget, prior *v3ServiceRevision,
+) (V3TestBrokerPreference, error) {
 	var zero V3TestBrokerPreference
 	if p.testLedgerOwner == nil || brokers.store == nil ||
 		p.store == nil || brokers.store.v3Context != p.store {
@@ -43,13 +87,6 @@ func (p V3TestLedger) SelectBrokerDial(
 	}
 	if pin.Contact != p.contact || pin.Number == 0 {
 		return zero, peerpin.ErrChanged
-	}
-	if selected.Role != V3TestDial || !selected.Automatic {
-		return zero, ErrV3ServiceTrust
-	}
-	target, err := selected.target()
-	if err != nil {
-		return zero, err
 	}
 	want, err := target.expectations()
 	if err != nil {
@@ -66,7 +103,8 @@ func (p V3TestLedger) SelectBrokerDial(
 			return err
 		}
 		if !view.Associated() || view.Number() == 0 ||
-			!want.matches(view.Identity()) {
+			!want.matches(view.Identity()) ||
+			prior != nil && (prior.scope != s.scope || prior.Snapshot != view) {
 			return ErrV3ServiceTrust
 		}
 		w, err := s.pairEpoch(ctx, pin, l.Peers[pin.Identity])
@@ -221,7 +259,7 @@ func (p V3TestLedger) BindBrokerTrial(
 		c.epoch.pin != pin || b == nil || !b.trial || b.setup != q.setup ||
 		b.gate != &p.store.trust.gate || b.target != c.target ||
 		b.current != c.current || ch.Identity != c.current.Identity() ||
-		ch.Role != V3TestDial || b.previous != nil {
+		ch.Role != b.channel.Role || b.previous != nil {
 		return zero, ErrV3Grant
 	}
 	if end, ok := ctx.Deadline(); !ok || end != q.limit.end ||

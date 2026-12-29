@@ -259,6 +259,20 @@ func (a *V3TestApplication) Invite(
 	return link, V3TestIncoming{ch}, err
 }
 
+func (a *V3TestApplication) OfferRelay(
+	ctx context.Context, target engine.V3TestRelayTarget,
+	deployment attest.PublicIdentity, expiry uint64,
+	ready func(func() (string, error)),
+) (V3TestBrokerChat, error) {
+	share, ch, err := a.relay.offer(ctx, target, deployment,
+		attest.PublicIdentity{}, expiry, a.verify, nil)
+	if err != nil {
+		return V3TestBrokerChat{}, err
+	}
+	ready(share)
+	return V3TestIncoming{ch}.Wait()
+}
+
 func (a *V3TestApplication) Redeem(
 	ctx context.Context, target engine.V3TestRelayTarget,
 	deployment attest.PublicIdentity, link string,

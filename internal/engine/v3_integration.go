@@ -3,12 +3,15 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"io"
 	"testing"
 
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/serviceaddr"
+	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
 // Test-only bridge across the two private packages. A custom build tag
@@ -80,4 +83,16 @@ func v3TestOwner(s *v3Store, err error) (V3TestOwner, error) {
 		},
 		Key: s.key, Pins: s.pinsFor(peerpin.Contact{1}), Closer: s,
 	}, nil
+}
+
+// Inspection cannot associate an endpoint or change an installation.
+// Callers compare the complete selection again after local approval.
+func (o V3TestOwner) ServiceSelection(
+	ctx context.Context, ref servicepin.Installation, key serviceaddr.Key,
+) (servicepin.Snapshot, error) {
+	if err := o.CheckBrokerOwner(); err != nil {
+		return servicepin.Snapshot{}, err
+	}
+	view, err := o.Brokers.store.servicePin(ctx, ref, key)
+	return view.Snapshot, err
 }

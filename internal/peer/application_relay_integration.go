@@ -139,6 +139,13 @@ func (r *relayRoute) candidate(
 	}
 	defer x.owner.drivers.Done()
 	chat, _, err := r.attach(x, w, at)
+	return q.acceptCandidate(x, chat, err)
+}
+
+func (q *ownedSearch) acceptCandidate(
+	x *setup, chat V3TestBrokerChat, err error,
+) (V3TestBrokerChat, bool, error) {
+	var zero V3TestBrokerChat
 	p := x.paired.reconnect
 	if err != nil {
 		// An authenticated unrelated New cannot spend the wait.
@@ -152,7 +159,7 @@ func (r *relayRoute) candidate(
 	// The outcome may be fallback New. Match the authenticated
 	// request and its live wait, never the resulting session ID.
 	if p.window != q.wait || p.search != q || !p.committed ||
-		x.plan.Requested != prior.Requested {
+		x.plan.Requested != q.loss.prior.Requested {
 		chat.Interrupt()
 		return zero, false, ErrRouting
 	}

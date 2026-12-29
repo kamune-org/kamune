@@ -89,7 +89,7 @@ func (b V3TestBrokers) Redeem(
 	if selected.Automatic || selected.Role != V3TestDial {
 		return noSetup, zero, ErrV3ServiceTrust
 	}
-	link, err := invitation.V3TestParseBroker(text, time.Now())
+	link, err := invitation.V3TestImportBroker(ctx, text, time.Now())
 	if err != nil {
 		return noSetup, zero, err
 	}

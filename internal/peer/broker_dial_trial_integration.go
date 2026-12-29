@@ -45,6 +45,14 @@ func (d brokerReconnect) reserved(
 		return err
 	}
 	p := x.paired.reconnect
+	if l := p.shared; l != nil {
+		if x.side != listener || l.standing || !l.active() ||
+			l.choice != c.route || l.owner != x.owner ||
+			d.local.peers != c.local.peers || x.pin != c.route.pin {
+			return ErrAssociation
+		}
+		return peerpin.CheckContext(ctx)
+	}
 	q := p.search
 	if q == nil || q.prepared != x || q.selection != c.route ||
 		q.clock.stage != findingRoute || !q.clock.current(p.ticket) ||

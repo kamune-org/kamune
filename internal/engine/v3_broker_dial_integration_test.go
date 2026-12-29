@@ -108,6 +108,26 @@ func TestV3BrokerDialSelection(t *testing.T) {
 	a.Empty(p.Brokers.store.trust.pending)
 }
 
+func TestV3BrokerResumeOrigin(t *testing.T) {
+	a := require.New(t)
+	p := brokerDialFixtureV3(t)
+	origin := p.live.owner.Origin()
+	other := brokerDialFixtureV3(t)
+	p.live.grant.Close()
+	for _, listen := range []bool{true, false} {
+		pref, err := p.Ledger.SelectBrokerResume(p.ctx, p.Brokers, p.pin, origin, listen)
+		a.NoError(err)
+		a.Equal(listen, pref.choice.target.operation == v3Listen)
+		a.True(pref.choice.current == p.pref.choice.current)
+		_, err = p.Ledger.SelectBrokerResume(p.ctx, p.Brokers, p.pin, other.live.owner.Origin(), listen)
+		a.ErrorIs(err, ErrV3ServiceTrust)
+	}
+	origin.current = v3ServiceRevision{}
+	_, err := p.Ledger.SelectBrokerResume(p.ctx, p.Brokers, p.pin, origin, true)
+	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.Empty(p.Brokers.store.trust.pending)
+}
+
 func TestV3BrokerDialTrialOnce(t *testing.T) {
 	a := require.New(t)
 	p := brokerDialFixtureV3(t)
