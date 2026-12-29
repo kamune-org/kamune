@@ -128,6 +128,47 @@ authentication, signature, sequence and route before acting on a record.
 [limits]: rfc/RFC007_handshake-v2.md#traffic-key-limits
 [signed]: rfc/RFC007_handshake-v2.md#signed-message-access
 
+### Inspecting a chat in Go
+
+The [client inspection API](../pkg/client/inspection.go) works on the
+same event stream as `NextChat`. Use keyed fields when constructing
+`client.ChatEvent` literals. The type now has a private field. Its JSON
+representation and the daemon schema are unchanged.
+
+**Signed messages.** Call `c.SetSignedMessages(profileID, true)` before
+starting a chat. Check the returned error. Each chat handle keeps its
+choice across automatic reconnects. Opening any profile, including the
+same file again, resets the preference to off.
+
+For an accepted incoming message, `event.SignedMessage()` returns a
+detached copy when requested. Otherwise it returns nil. The copy
+contains the exact metadata, payload, signing context, signature and
+public identity. Its `Verify()` method checks the context and Ed25519
+signature even after closing the client or disabling history. Only the
+Ed25519 component signs these bytes. Verify trust in the complete peer
+identity separately. The signature cannot establish delivery, timestamp
+accuracy or completeness of a conversation.
+
+Applications choose whether to keep a copy. To retain the complete
+public identity, use `Signer.MarshalBinary()`. Ordinary history and
+event JSON omit the signed envelope.
+
+**Capabilities.** Call `c.Capabilities(profileID, chatID, attachment)`
+on a live chat. For `StartPaired`, take `attachment` from `RequestID` on
+the latest `new` or `continued` event. Use an empty string for other
+chat handles. A reconnect invalidates the old attachment even when
+`SessionID` stays the same. Discard stale snapshots.
+
+`Local` and `Remote` preserve the advertised order. A nil list means
+no valid list has arrived. A non-nil empty list offers no features.
+`RemoteSpent` with a nil `Remote` identifies a rejected first attempt.
+`Selected` is nil until both lists are installed. It then contains the
+highest common version per exact identifier. A peer can advertise
+after chat begins, so inspect again when needed. Reading a snapshot
+sends no frame and grants no authorization. The shipping clients
+currently advertise no extensions. See the
+[capability lifecycle](rfc/RFC007_handshake-v2.md#capability-lifecycle).
+
 ## Pairing, continuation and recovery
 
 First contact can use a direct connection or a [one-time link](RELAY.md).

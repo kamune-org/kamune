@@ -6,24 +6,30 @@ The [release gate](RFC006_protocol-rework.md#101-review-gates) remains open.
 Test names identify where to reproduce a check. Only the runs listed
 under [local evidence](#local-evidence) have been verified in this pass.
 
-## Blockers for the next implementation step
+## Application interfaces
 
-1. **Signed messages on request.** The record layer retains exact bytes
-   for an accepted chat when requested. The [chat reader](../../internal/peer/broker_pair.go)
-   always disables that option. Expose the verified bytes, context,
-   signature and public verification information to the application.
-   Test both choices against the same input with history disabled.
-   Keep default history unchanged. Rejected messages must expose nothing.
-2. **Capability inspection.** The [connection](../../internal/peer/discovery.go)
-   owns the offers and selected versions. Applications cannot read them.
-   Expose connection-scoped snapshots, verify independence from consent
-   and test reset on reconnect with the same logical ID.
+The [Go client](../SPEC.md#inspecting-a-chat-in-go) implements both
+[§7.1](RFC006_protocol-rework.md#71-provider-and-user) inspection
+interfaces. Independent design and incremental implementation reviews
+found no blocking issues. The session still authenticates live records
+and advertisements if classical signatures fail. Separate Ed25519
+authorship evidence degrades under that assumption.
 
-Both interfaces require design review under §10.1. Neither changes
-the wire format. See [§7.1](RFC006_protocol-rework.md#71-provider-and-user).
+- [Signed message tests](../../pkg/client/inspection_integration_test.go)
+  verify the original bytes after shutdown with and without history.
+  The default is off on every profile open. Neither history nor event
+  JSON includes the envelope.
+- [Capability tests](../../pkg/client/inspection_integration_test.go)
+  use a test-only catalog with the production record path. A paired
+  relay continuation keeps the session ID, rejects stale attachments
+  and negotiates a different version from fresh offers.
 
-## Other release gates
+## Remaining release gates
 
+- Exercise availability changes and per-operation consent under
+  [RFC007 check 15](RFC007_handshake-v2.md#implementation-and-release-checks).
+  The shipping clients have no extension handlers. Reading a snapshot
+  does not exercise a handler's authorization decisions.
 - Run the workflow on the candidate commit. Review actual native
   failures, skipped cases and measurements against §6.5 and the owning
   RFCs. Record the runner, limits, observed results and disposition.
@@ -96,10 +102,10 @@ bindings. The [14 frozen files](testdata/v3/) are read without regeneration.
 | Error handling | `TestExtensionRejectionKeepsSelections`, `TestInvalidFirstAdvertisement`, `TestFailedRecordRetiresBothKeys` |
 | Forward secrecy per connection | `TestFreshConnectionMaterial`, `TestNoKeysAfterRefusal`, `TestPeerLedgerLayout`. Review key disposal separately. |
 | Signed frames | `TestSignedRoutes`, `TestRecordInnerFailures`, `TestMalformedControlNeverClosesSession` |
-| Signed message history | `TestSignedApplicationRecord`, `TestSignedRoutes`, `TestClientHistoryContinues`. Application access is blocked as described above. |
+| Signed message history | `TestSignedApplicationRecord`, `TestSignedRoutes`, `TestRecordVectors`, `TestBrokerChatInspection`, `TestSignedMessages`, `TestClientHistoryContinues` |
 | Application version | `TestLiveAdmission` checks all four presence combinations for new, continued and recovery handshakes. |
-| Capability advertisement | `TestAdvertisementOrderAndOwnership`, `TestExplicitEmptyAndUnknownAdvertisement`, `TestNoAdvertisementDeadline` |
-| Capability lifecycle | `TestImmediateExtensionBeforeWriteReturn`, `TestContinuationStartsWithoutAdvertisements`. Application inspection and availability checks remain open. |
+| Capability advertisement | `TestAdvertisementOrderAndOwnership`, `TestExplicitEmptyAndUnknownAdvertisement`, `TestNoAdvertisementDeadline`, `TestBrokerChatInspection`, `TestChatCapabilities` |
+| Capability lifecycle | `TestImmediateExtensionBeforeWriteReturn`, `TestContinuationStartsWithoutAdvertisements`, `TestPairedCapabilities`. See the availability and consent gate above. |
 | Feature identifiers | `TestSharedFeatureIdentifiers`, `TestAdvertisementBounds`, `TestExtensionNamespaces` |
 | Feature versions | `TestVersionExamples`, `TestAdvertisementOrderAndOwnership`, `TestExtensionRejectionKeepsSelections` |
 | Extension routing | `TestExtensionNamespaces`, `TestExtensionEnvelopeBytes`, `TestAdvertisementPreflightAndCompetingSends` |
@@ -153,6 +159,11 @@ profile, Wails and QR cases. The peer, hub, UDP, broker and client
 regressions also ran with the race detector. Focused vet, workflow
 lint, a one-second metadata fuzz run and a two-iteration relay
 benchmark smoke check passed. No frozen files changed.
+
+Focused macOS race runs passed for the signed record vectors, rejected
+frames and Go inspection workflows, including paired relay continuation.
+Production and offline API checks, the daemon payload schema test and
+vet of the affected packages also passed.
 
 Native Windows and Linux results, the full five-module runs, sustained
 resource measurements and final review remain pending. The controlled
