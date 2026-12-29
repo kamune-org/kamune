@@ -41,8 +41,8 @@ type budgets struct {
 	hostRate, networkRate, totalRate admit.Rate
 }
 
-// Provisional for measurement. RFC007 does not fix the aggregate
-// authenticated bound. No shipping listener uses these settings.
+// Provisional listener defaults. RFC007 leaves the aggregate
+// authenticated bound to the implementation.
 func initialBudgets() budgets {
 	rate := 512 * runtime.GOMAXPROCS(0)
 	return budgets{

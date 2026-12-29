@@ -16,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Prototype bounds for local storage measurements.
+// Provisional limits for the deployment table in each profile.
 const (
 	InstallationLimit = 16
 	EndpointLimit     = 32

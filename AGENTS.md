@@ -7,7 +7,7 @@ Monorepo with 5 Go 1.27 modules:
 | Directory     | Module                                    | Purpose                                           |
 | ------------- | ----------------------------------------- | ------------------------------------------------- |
 | `.` (root)    | `github.com/kamune-org/kamune`            | Core library (protocol, transport, crypto)        |
-| `cmd/relay/`  | `github.com/kamune-org/kamune/cmd/relay`  | Blind token-based session switch (WebSocket, TCP) |
+| `cmd/relay/`  | `github.com/kamune-org/kamune/cmd/relay`  | TCP, TLS, WS and WSS relay with optional UDP broker |
 | `cmd/tui/`    | `github.com/kamune-org/kamune/cmd/tui`    | TUI example client (Bubble Tea)                   |
 | `cmd/bus/`    | `github.com/kamune-org/kamune/cmd/bus`    | GUI client (Wails)                                |
 | `cmd/daemon/` | `github.com/kamune-org/kamune/cmd/daemon` | JSON-over-stdio daemon for external apps          |
@@ -19,16 +19,20 @@ All sub-modules use `replace github.com/kamune-org/kamune => ../../` in their `g
 Each module builds and tests from its own directory. There is no `go.work`,
 so a root command such as `go build ./cmd/daemon` fails.
 
-- **Test any module**: `go test -race ./...` in root, `cmd/relay/`, `cmd/tui/`
-  or `cmd/daemon/`. `make test` runs it with `-v` in root (root module only)
-  and in `cmd/relay/`
+- **Focused tests** — Select a package and test name. For example, run
+  `go test -run '^TestProductionBoundary$' ./pkg/client` in the root.
+  Add `-tags kamune_v3_integration` for the integration harness and
+  `-race` where supported. The offline build uses `kamune_v3_profile`.
+- **Module tests** — `go test -race ./...` covers one module. Root
+  `make test` runs it with `-v` in the root module only. See the
+  [release workflow](.github/workflows/v3-storage.yml) for the native
+  integration matrix, build tags and frontend prerequisites.
 - **Test bus**: `go test -race ./...` in `cmd/bus/` where the native Wails
   build works. On Linux without the GTK 4 and WebKitGTK 6.0 development
   packages, run `CGO_ENABLED=0 go test -tags server ./...` there instead
   (see the bus notes below)
-- **Test single package**: `go test -v ./pkg/storage` (any sub-package)
 - **Benchmarks**: `go test ./... -bench .`
-- **Fuzz** (root only): `make fuzz` runs each fuzz target for `FUZZ_TIME`
+- **Fuzz** (root only) — `make fuzz` runs the listed targets for `FUZZ_TIME`
   (default `10s`)
 - **Vet**: `go vet ./...` in any module
 - **Format**: in root, `gofmt -s -w .` and
@@ -46,11 +50,13 @@ so a root command such as `go build ./cmd/daemon` fails.
   `make align-structs` is an alias of `make lint` and does not reorder
   fields.
 - **Regenerate protobuf** (root only): `make gen-proto` regenerates
-  `internal/box/pb` and `pkg/relayconn/pb`; requires `protoc` and
+  `internal/box/pb` and `internal/relaywire/pb` using `protoc` and
   `protoc-gen-go`
 - **Build relay**: `make relay` from root or `bash scripts/build.sh` in `cmd/relay/`
-- **Run relay**: `go run . -c <path>` in `cmd/relay/` (`make run` there uses
-  `assets/config.toml`)
+- **Run relay** — Follow the [operator guide](cmd/relay/README.md).
+  From `cmd/relay/`, run `go run . -c <path> -init` once for a new
+  deployment. Start it with `go run . -c <path>`. The local `make run`
+  target uses `assets/config.toml`.
 - **Build daemon**: `go build -o daemon .` in `cmd/daemon/`, or `make daemon`
   from root for cross-platform release builds
 - **Build chat TUI**: `go build -o tui .` in `cmd/tui/`
@@ -90,29 +96,43 @@ runs have no race detector.
 
 ## Architecture notes
 
-- Core abstraction: `Server`, `Dialer`, `Transport`, `Conn` — bidirectional encrypted channels
-- Protocol flow: ClientHello, ServerHello and ResponderAuth,
-  InitiatorAuth, Confirm, then communication. `ver` is `0x02`.
-- Session resumption runs that handshake again, with new keys, within
-  24 hours of the refreshed time and 7 days of the cold handshake.
-  The verifier still runs. See SPEC §6.8.
-- Cipher suite: `Ed25519_MLKEM768_HKDF-SHA512_ChaCha20-Poly1305X`
-- `pkg/` public packages: `attest`, `exchange`, `fingerprint`, `relayconn`, `storage`
-- `internal/` private packages: `admit`, `box/pb`, `clock`, `engine`, `enigma`
-- Key verification: verifiers should show `fingerprint.Numeric` (about 132.9
-  bits) for users to compare. Bus and the TUI show two labelled codes and
-  do not show emoji or hex on the verify screen. The daemon sends
-  `own_code`, `peer_code` and `safety_number` in `verify_peer`.
-  `fingerprint.Emoji` (about 52.7 bits) is not enough on its own, and
-  `fingerprint.Pseudonym` (about 29.6 bits) is a display nickname, never a
-  fingerprint
-- Relay is a stateless blind session switch with optional PSK auth
+Use the [v3 guide](docs/SPEC.md) and the owning RFCs 006–011. Follow
+[RFC006 §10](docs/rfc/RFC006_protocol-rework.md#10-implementation-plan)
+for review and integration gates. Generate frozen vectors only on explicit
+request. See the [release checks](docs/rfc/release-validation.md).
+
+- Start with `pkg/client.New`, an explicit relay access policy and an
+  unlocked profile. The other public packages are `pkg/attest`,
+  `pkg/fingerprint` and `pkg/relayconn` including `broker` and `relayleg`.
+- `internal/peer` runs the peer handshake (0x03) on every connection.
+  ClientHello, ServerHello plus ResponderAuth, InitiatorAuth and Confirm
+  form four flights. Use fresh X-Wing, HKDF-SHA512 and both Ed25519
+  and ML-DSA-65 proofs. Session records use XChaCha20-Poly1305 and
+  carry an Ed25519 signature inside the encrypted envelope.
+- Verify the complete identity. Compare all four `fingerprint.EnglishV1`
+  sentences in both directions over an independently authenticated
+  channel. The daemon sends `own_fingerprint` and `peer_fingerprint` in
+  `verify_peer`. Deployment trust, peer trust and pairing are separate.
+- `internal/peerstate` tracks logical sessions. Continuation requires an
+  eligible pair and fresh verification. Both peers must be below the
+  24-hour idle and seven-day age limits. A continued ID restores no
+  traffic keys, counters or capability selections.
+- The [relay and broker](docs/RELAY.md) use separate authenticated v3
+  channels. Relay access may be public or private. The public UDP
+  broker coordinates direct paths. `internal/udppath` uses version 0x01
+  below KCP. Bus and the daemon support UDP. The TUI uses TCP and relay.
 
 ## Storage
 
-- Root uses BoltDB with optional passphrase encryption
-- Relay keeps sessions and tokens in memory only; it writes to disk only its
-  self-signed TLS certificate and key, kept in `server.data_dir`
+- `internal/engine` owns encrypted bbolt profiles. Require a nonempty
+  passphrase, optionally saved in an OS keychain. Validate the selected
+  file read-only before writable reopen. Create exclusively. Leave v2
+  files untouched. Incognito uses an independent in-memory identity.
+- A full identity belongs to one contact. Replacement keeps old history
+  in a separate read-only archive. History grants no session rights.
+- The relay and broker share a persistent deployment identity under
+  `server.data_dir`. Generated TLS material also lives there. Live relay
+  registrations and broker matches stay in memory.
 
 ## Conventions
 
@@ -121,10 +141,9 @@ runs have no race detector.
 - CHANGELOG.md is immutable, and entries should only be added or updated when
   **explicitly** stated.
 - Go 1.27 style (no `//go:build` tags needed for tool directives)
-- Error sentinels use `Err` prefix, defined in the package they belong to
-  (e.g. `errors.go` for the root package, `pkg/storage/storage.go`,
-  `pkg/attest/attest.go`)
-- `ErrPeerDisconnected` returned by `Transport.Receive()` when the remote peer sends `RouteCloseTransport` (graceful close). `ErrConnClosed` indicates an abrupt/network drop.
+- Error sentinels use the `Err` prefix in the owning package, such as
+  `client.ErrChat` and `client.ErrSelection`. Distinguish authenticated
+  close from transport loss when handling chat events.
 - Logging uses `log/slog` with structured attributes (`slog.String`, `slog.Any`)
 - No mock framework — tests use real implementations, interfaces, and standard
   `testing.T`. Use `require` from `testify` with the instance pattern:

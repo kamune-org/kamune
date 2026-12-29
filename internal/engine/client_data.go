@@ -16,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Prototype limits for the separate local client leaf. Reserve space
+// Provisional limits for the separate local client leaf. Reserve space
 // for settings even when no more whole messages fit.
 const (
 	historyLimit = 256 << 10

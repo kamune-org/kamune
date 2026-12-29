@@ -1,5 +1,5 @@
-// Package peer implements the isolated RFC007 protocol. No client or
-// listener selects it until the coordinated RFC006 integration gates.
+// Package peer implements RFC007 peer handshakes and records, RFC010
+// pairing and reconnects for the v3 clients.
 package peer
 
 import (

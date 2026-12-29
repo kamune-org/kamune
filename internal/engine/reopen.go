@@ -85,8 +85,8 @@ type storeCandidate struct {
 	sum   [32]byte
 }
 
-// reopen is private to the engine prototype. Replacements, compaction
-// and client entry points still require the coordinated RFC006 §10.4 gate.
+// reopen validates a path in one operation. Client prompts use File and
+// prepareBound to keep the original selection across the unlock step.
 func reopen(path string, pass []byte) (*profileStore, error) {
 	c, err := prepare(path, pass, promoteFile)
 	if err != nil {

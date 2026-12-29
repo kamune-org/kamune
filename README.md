@@ -10,7 +10,7 @@ The default Bus, terminal and daemon builds use the experimental v3
 protocol. Use them with the v3 relay and broker. See
 the [protocol specification](docs/SPEC.md), the
 [relay and broker guide](docs/RELAY.md) and the
-[remaining release checks](docs/rfc/RFC006_protocol-rework.md#101-review-gates).
+[release checklist](docs/rfc/release-validation.md).
 
 ## Moving from v2
 
@@ -55,9 +55,9 @@ separate decisions.
 
 ## Roadmap
 
-- [x] Application-level ping/pong keep-alive
-- [x] Client-side minor version warning — surface the core warning to users in clients
-- [x] Generate connection QR code in clients
+- [x] Authenticated peer ping and pong records
+- [x] Inspect negotiated feature versions through the Go client
+- [x] Share and scan invitation QR codes in Bus
 - [x] NAT traversal / hole punching
 - [x] Session continuity with fresh peer authentication
 - [ ] Chunked reads/writes for large messages
