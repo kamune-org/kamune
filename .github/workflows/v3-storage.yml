@@ -65,6 +65,11 @@ jobs:
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
           . ./internal/config ./internal/deployment ./run
+      - name: Check scoped peer comparison deadlines
+        run: go test -race -count=1 ./internal/peerprompt
+      - name: Check direct and relayed daemon verification
+        working-directory: cmd/daemon
+        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
       - name: Check live UDP chat and verifier capacity
         run: >-
           go test -race -count=1

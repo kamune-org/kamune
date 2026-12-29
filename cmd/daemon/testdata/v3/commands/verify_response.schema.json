@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-verify_response",
+  "title": "verify_response params",
+  "description": "Answer one pending peer comparison. An acknowledgement consumes this answer only. Pairing and pin replacement require separate operations.",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "accepted": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "request_id",
+    "accepted"
+  ],
+  "additionalProperties": false
+}

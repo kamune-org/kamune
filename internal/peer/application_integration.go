@@ -1,0 +1,139 @@
+//go:build kamune_v3_integration
+
+package peer
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/peerprompt"
+	"github.com/kamune-org/kamune/pkg/attest"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+// V3TestApplication binds one explicit contact, store, prompt scope
+// and session owner across TCP and relay. The caller owns the store
+// and closes it only after the application has stopped.
+type V3TestApplication struct {
+	relay   *relayPeers
+	tcp     *admission
+	prompts *peerprompt.Scope
+}
+
+func V3TestOpenApplication(
+	ctx context.Context, o engine.V3TestOwner,
+	client relayconn.V3TestClient,
+) (*V3TestApplication, error) {
+	if !testing.Testing() {
+		return nil, engine.ErrV3TestOnly
+	}
+	prompts, err := peerprompt.New(ctx, o.Key.Identity())
+	if err != nil {
+		return nil, err
+	}
+	b, err := openRelayPeers(ctx, o, client)
+	if err != nil {
+		prompts.Close()
+		return nil, err
+	}
+	return &V3TestApplication{
+		relay: b, tcp: newAdmission(initialBudgets()), prompts: prompts,
+	}, nil
+}
+
+func (a *V3TestApplication) Prompts() *peerprompt.Scope { return a.prompts }
+
+func (a *V3TestApplication) Close() error {
+	a.prompts.Close()
+	a.tcp.shutdown()
+	return a.relay.close()
+}
+
+func (a *V3TestApplication) verify(
+	ctx context.Context, c V3TestBrokerComparison,
+) error {
+	if c.Role != V3TestBrokerDial && c.Role != V3TestBrokerListen {
+		return ErrVerification
+	}
+	return a.prompts.Verify(ctx, c.Local, c.Candidate,
+		c.Role == V3TestBrokerDial, c.Pinned)
+}
+
+func (a *V3TestApplication) direct() directOptions {
+	return directOptions{verify: func(ctx context.Context, c comparison) error {
+		return a.verify(ctx, V3TestBrokerComparison{
+			Local: c.local, Candidate: c.candidate, Role: V3TestBrokerRole(c.side),
+			Pinned: c.pinned,
+		})
+	}}
+}
+
+func applicationChat(
+	r directResult, err error,
+) (V3TestBrokerChat, error) {
+	if err != nil {
+		return V3TestBrokerChat{}, err
+	}
+	return V3TestBrokerChat{
+		r: r.records, id: r.id, reading: new(atomic.Bool),
+	}, nil
+}
+
+func (a *V3TestApplication) Dial(
+	ctx context.Context, addr string,
+) (V3TestBrokerChat, error) {
+	return applicationChat(a.relay.peers.owner.dialDirect(ctx, addr, a.direct()))
+}
+
+// Accept owns the one-shot test listener. Capture the order before
+// waiting. Cancellation and owner shutdown both interrupt AcceptTCP.
+func (a *V3TestApplication) Accept(
+	ctx context.Context, ln *net.TCPListener,
+) (V3TestBrokerChat, error) {
+	defer func() { _ = ln.Close() }()
+	w, err := a.relay.peers.owner.waitDirect(ctx, a.tcp, a.direct())
+	if err != nil {
+		return V3TestBrokerChat{}, err
+	}
+	//nolint:contextcheck // Child of ctx also canceled by owner shutdown.
+	stop := context.AfterFunc(w.setup.ctx, func() { _ = ln.Close() })
+	defer stop()
+	c, err := ln.AcceptTCP()
+	if err != nil {
+		return V3TestBrokerChat{}, errors.Join(err, w.cancel())
+	}
+	return applicationChat(w.accept(c, time.Now()))
+}
+
+type V3TestIncoming struct{ waiting <-chan relayResult }
+
+func (i V3TestIncoming) Wait() (V3TestBrokerChat, error) {
+	if i.waiting != nil {
+		if result, ok := <-i.waiting; ok {
+			return result.chat, result.err
+		}
+	}
+	return V3TestBrokerChat{}, ErrState
+}
+
+func (a *V3TestApplication) Invite(
+	ctx context.Context, target engine.V3TestRelayTarget,
+	deployment attest.PublicIdentity, expiry uint64,
+) (string, V3TestIncoming, error) {
+	link, ch, err := a.relay.invite(ctx, target, deployment,
+		attest.PublicIdentity{}, expiry, a.verify, nil)
+	return link, V3TestIncoming{ch}, err
+}
+
+func (a *V3TestApplication) Redeem(
+	ctx context.Context, target engine.V3TestRelayTarget,
+	deployment attest.PublicIdentity, link string,
+) (V3TestBrokerChat, error) {
+	return a.relay.redeem(ctx, target, deployment, attest.PublicIdentity{},
+		link, a.verify)
+}

@@ -1,0 +1,329 @@
+//go:build kamune_v3_integration && (darwin || linux || windows)
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/admit"
+	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/peer"
+	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerprompt"
+	"github.com/kamune-org/kamune/internal/relayhub"
+	"github.com/kamune-org/kamune/internal/relaywire"
+	"github.com/kamune-org/kamune/internal/serviceaddr"
+	"github.com/kamune-org/kamune/internal/servicepin"
+	"github.com/kamune-org/kamune/pkg/attest"
+	"github.com/kamune-org/kamune/pkg/fingerprint"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
+)
+
+func TestV3ComparisonSchemas(t *testing.T) {
+	a := require.New(t)
+	for _, tc := range []struct {
+		file string
+		body any
+	}{
+		{"commands/verify_response", v3PeerAnswer{}},
+		{"events/verify_peer", v3PeerQuestion{}},
+	} {
+		b, err := os.ReadFile("testdata/v3/" + tc.file + ".schema.json")
+		a.NoError(err)
+		var schema map[string]any
+		a.NoError(json.Unmarshal(b, &schema))
+		required := requiredNames(schema)
+		sort.Strings(required)
+		a.Equal(jsonFields(tc.body), propertyNames(schema))
+		a.Equal(jsonFields(tc.body), required)
+		a.Equal(false, schema["additionalProperties"])
+	}
+}
+
+const testPassphrase = "synthetic application passphrase"
+
+type v3App struct {
+	*peer.V3TestApplication
+	store    engine.V3TestOwner
+	verifier v3Verifier
+	output   *bytes.Buffer
+	stop     func()
+}
+
+func openV3App(t *testing.T, path string, client relayconn.V3TestClient) *v3App {
+	t.Helper()
+	a := require.New(t)
+	var o engine.V3TestOwner
+	var err error
+	if path == "" {
+		o, err = engine.V3TestMemory()
+	} else {
+		o, err = engine.V3TestReopen(path, []byte(testPassphrase))
+	}
+	a.NoError(err)
+	d := NewDaemon()
+	out := new(bytes.Buffer)
+	d.output = json.NewEncoder(out)
+	app, err := peer.V3TestOpenApplication(d.ctx, o, client)
+	a.NoError(err)
+	v := &v3App{app, o, v3Verifier{d, app.Prompts()}, out, nil}
+	v.stop = sync.OnceFunc(func() {
+		d.cancel()
+		a.NoError(app.Close())
+		a.NoError(o.Close())
+	})
+	t.Cleanup(v.stop)
+	return v
+}
+
+func (v *v3App) own() attest.PublicIdentity { return v.store.Key.Identity() }
+
+func (v *v3App) pin(t *testing.T) attest.PublicIdentity {
+	t.Helper()
+	p, err := v.store.Pins.Snapshot(t.Context())
+	require.New(t).NoError(err)
+	return p.Identity
+}
+
+func (v *v3App) read(t *testing.T, evt Evt, id ID, body any) {
+	t.Helper()
+	a := require.New(t)
+	var event struct {
+		Type string
+		Evt  Evt
+		ID   ID
+		Data json.RawMessage
+	}
+	a.NoError(json.Unmarshal(v.output.Bytes(), &event))
+	v.output.Reset()
+	a.Equal("evt", event.Type)
+	a.Equal(evt, event.Evt)
+	a.Equal(id, event.ID)
+	dec := json.NewDecoder(bytes.NewReader(event.Data))
+	dec.DisallowUnknownFields()
+	a.NoError(dec.Decode(body))
+}
+
+func (v *v3App) ask(t *testing.T, ctx context.Context, other *v3App, role string, pinned bool) string {
+	t.Helper()
+	a := require.New(t)
+	a.NoError(v.verifier.prompt(ctx))
+	var q v3PeerQuestion
+	v.read(t, EvtVerifyPeer, "", &q)
+	own, err := v.own().PeerFingerprint()
+	a.NoError(err)
+	candidate, err := other.own().PeerFingerprint()
+	a.NoError(err)
+	a.Equal(fingerprint.EnglishV1(own), q.Own)
+	a.Equal(fingerprint.EnglishV1(candidate), q.Peer)
+	a.Len(strings.Split(q.Peer, "\n"), 4)
+	a.Equal(role, q.Role)
+	a.Equal(pinned, q.Pinned)
+	a.Regexp("^[0-9a-f]{32}$", q.RequestID)
+	return q.RequestID
+}
+
+func (v *v3App) reply(t *testing.T, params, code string) {
+	t.Helper()
+	a := require.New(t)
+	v.verifier.reply([]byte(fmt.Sprintf(`{"type":"cmd","cmd":"verify_response","id":"reply","params":%s}`, params)))
+	var out MapS
+	if code == "" {
+		v.read(t, EvtResponse, "reply", &out)
+		a.Equal(MapS{"status": "ok"}, out)
+	} else {
+		v.read(t, EvtError, "reply", &out)
+		a.Equal(code, out["code"])
+	}
+}
+
+func (v *v3App) answer(t *testing.T, id string, accept bool, code string) {
+	t.Helper()
+	v.reply(t, fmt.Sprintf(`{"request_id":%q,"accepted":%t}`, id, accept), code)
+}
+
+type v3Result struct {
+	chat peer.V3TestBrokerChat
+	err  error
+}
+
+func startV3(fn func() (peer.V3TestBrokerChat, error)) <-chan v3Result {
+	c := make(chan v3Result, 1)
+	go func() { chat, err := fn(); c <- v3Result{chat, err} }()
+	return c
+}
+
+func directV3(t *testing.T, ctx context.Context, dial, listen *v3App) (<-chan v3Result, <-chan v3Result) {
+	t.Helper()
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp4", "127.0.0.1:0")
+	require.New(t).NoError(err)
+	addr := ln.Addr().String()
+	left := startV3(func() (peer.V3TestBrokerChat, error) { return listen.Accept(ctx, ln.(*net.TCPListener)) })
+	right := startV3(func() (peer.V3TestBrokerChat, error) { return dial.Dial(ctx, addr) })
+	return right, left
+}
+
+func waitV3(t *testing.T, c <-chan v3Result) v3Result {
+	t.Helper()
+	select {
+	case r := <-c:
+		return r
+	case <-time.After(8 * time.Second):
+		t.Fatal("peer setup stalled")
+	}
+	return v3Result{}
+}
+
+func exchangeV3(t *testing.T, dial, listen <-chan v3Result) {
+	t.Helper()
+	a := require.New(t)
+	x, y := waitV3(t, dial), waitV3(t, listen)
+	a.NoError(x.err)
+	a.NoError(y.err)
+	a.True(x.chat.SameSession(y.chat))
+	defer x.chat.Interrupt()
+	defer y.chat.Interrupt()
+	for _, text := range []string{"first message", "reply"} {
+		a.NoError(x.chat.Send([]byte(text)))
+		msg, err := y.chat.Next()
+		a.NoError(err)
+		a.Equal(text, string(msg.Data))
+		x, y = y, x
+	}
+}
+
+func TestV3DaemonDirectApproval(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	client := relayconn.V3TestClient{}
+	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
+	x, y := directV3(t, ctx, dial, listen)
+	id := dial.ask(t, ctx, listen, "initiator", false)
+	for _, bad := range []string{
+		`{"accepted":true}`,
+		`{"request_id":1,"accepted":true}`,
+		`{"request_id":"ID"}`,
+		`{"request_id":"ID","accepted":null}`,
+		`{"request_id":"ID","accepted":false,"accepted":true}`,
+		`{"request_id":"ID","request_id":"ID","accepted":true}`,
+		`{"request_id":"ID","Accepted":true}`,
+		`{"request_id":"ID","accepted":true,"pair":true}`,
+	} {
+		dial.reply(t, strings.ReplaceAll(bad, "ID", id), "invalid_params")
+	}
+	a.Zero(dial.pin(t))
+	dial.answer(t, id, true, "")
+	dial.answer(t, id, true, "verification_not_found")
+	other := listen.ask(t, ctx, dial, "responder", false)
+	a.NotEqual(id, other)
+	listen.answer(t, id, true, "verification_not_found")
+	a.Zero(listen.pin(t))
+	listen.answer(t, other, true, "")
+	exchangeV3(t, x, y)
+	a.Equal(dial.own(), listen.pin(t))
+	a.Equal(listen.own(), dial.pin(t))
+}
+
+func TestV3DaemonRefusalAndReopen(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "v3")
+	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
+	client := relayconn.V3TestClient{}
+	dial, listen := openV3App(t, path, client), openV3App(t, "", client)
+	x, y := directV3(t, ctx, dial, listen)
+	first := dial.ask(t, ctx, listen, "initiator", false)
+	dial.answer(t, first, true, "")
+	id := listen.ask(t, ctx, dial, "responder", false)
+	listen.answer(t, id, false, "")
+	a.Error(waitV3(t, x).err)
+	a.ErrorIs(waitV3(t, y).err, peerprompt.ErrRefused)
+	a.Zero(listen.pin(t))
+	a.Equal(listen.own(), dial.pin(t))
+	local := dial.own()
+	dial.stop()
+	again := openV3App(t, path, client)
+	a.Equal(local, again.own())
+	a.Equal(listen.own(), again.pin(t))
+	x, y = directV3(t, ctx, again, listen)
+	id = again.ask(t, ctx, listen, "initiator", true)
+	again.answer(t, first, true, "verification_not_found")
+	again.answer(t, id, false, "")
+	a.ErrorIs(waitV3(t, x).err, peerprompt.ErrRefused)
+	a.Error(waitV3(t, y).err)
+	a.Zero(listen.pin(t))
+}
+
+func TestV3DaemonCanceledComparison(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	client := relayconn.V3TestClient{}
+	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
+	first, stop := context.WithCancel(ctx)
+	x, y := directV3(t, first, dial, listen)
+	old := dial.ask(t, ctx, listen, "initiator", false)
+	stop()
+	a.Error(waitV3(t, x).err)
+	a.Error(waitV3(t, y).err)
+	x, y = directV3(t, ctx, dial, listen)
+	current := dial.ask(t, ctx, listen, "initiator", false)
+	dial.answer(t, old, true, "verification_not_found")
+	a.Zero(dial.pin(t))
+	dial.stop()
+	dial.answer(t, current, true, "verification_not_found")
+	a.Error(waitV3(t, x).err)
+	a.Error(waitV3(t, y).err)
+	a.Zero(listen.pin(t))
+}
+
+func TestV3DaemonRelayInvitation(t *testing.T) {
+	a := require.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
+	defer stop()
+	d, err := peercred.DeploymentFromSeeds(bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32))
+	a.NoError(err)
+	t.Cleanup(d.Close)
+	hub, err := relayhub.New(relayhub.Limits{Sessions: 8, Queue: 8, TTLSecs: 120})
+	a.NoError(err)
+	t.Cleanup(hub.Close)
+	access := relayleg.PublicAccess()
+	t.Cleanup(access.Close)
+	service, err := relayconn.NewService(hub, access, d.Relay(), 8, admit.Rate{PerSecond: 16, Burst: 16})
+	a.NoError(err)
+	srv := httptest.NewServer(service.WebSocket(ctx))
+	t.Cleanup(srv.Close)
+	addr, err := serviceaddr.Parse("ws"+strings.TrimPrefix(srv.URL, "http"), serviceaddr.Relay, serviceaddr.Manual)
+	a.NoError(err)
+	target := engine.V3TestRelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
+	client := relayconn.V3TestClient{Access: access}
+	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
+	link, incoming, err := listen.Invite(ctx, target, d.Identity(), uint64(time.Now().Unix())+60)
+	a.NoError(err)
+	target.Mode = relaywire.Join
+	y := startV3(incoming.Wait)
+	x := startV3(func() (peer.V3TestBrokerChat, error) { return dial.Redeem(ctx, target, d.Identity(), link) })
+	id := dial.ask(t, ctx, listen, "initiator", false)
+	a.Zero(dial.pin(t))
+	dial.answer(t, id, true, "")
+	id = listen.ask(t, ctx, dial, "responder", false)
+	listen.answer(t, id, true, "")
+	exchangeV3(t, x, y)
+}

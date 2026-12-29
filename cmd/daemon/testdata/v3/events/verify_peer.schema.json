@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-verify_peer",
+  "title": "verify_peer data",
+  "description": "Compare both complete fingerprints independently. Each string contains all four sentences for the indicated identity. Pinned means the verified candidate already matches a stored pin.",
+  "type": "object",
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "role": {
+      "enum": [
+        "initiator",
+        "responder"
+      ]
+    },
+    "own_fingerprint": {
+      "type": "string"
+    },
+    "peer_fingerprint": {
+      "type": "string"
+    },
+    "pinned": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "request_id",
+    "role",
+    "own_fingerprint",
+    "peer_fingerprint",
+    "pinned"
+  ],
+  "additionalProperties": false
+}
