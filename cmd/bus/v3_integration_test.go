@@ -18,12 +18,13 @@ import (
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/pkg/client"
+	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
 func testV3Service(t *testing.T, ctx context.Context) *V3Service {
 	t.Helper()
 	a := require.New(t)
-	v, err := newV3Service(ctx)
+	v, err := newV3Service(ctx, relayconn.V3TestClient{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	return v
@@ -184,12 +185,16 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	defer cancel()
 
 	var deferRevoke []func()
+	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		v := testV3Service(t, ctx)
+		v, err := newV3Service(ctx, relay.Client)
+		a.NoError(err)
+		t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 		s, err := v.Select("incognito", "")
 		a.NoError(err)
 		ready, err := v.Submit(s.ID, "", false, false)
 		a.NoError(err)
+		relay.Enroll(t, ctx, v.profiles)
 		deferRevoke = append(deferRevoke, func() {
 			q, err := v.RevokePair(ready.ProfileID, contact)
 			a.NoError(err)
@@ -228,6 +233,7 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	}
 	left, right := open("01000000000000000000000000000000"), open("02000000000000000000000000000000")
 	clienttest.Exercise(t, ctx, left, right)
+	relay.Exercise(t, ctx, left, right)
 	for _, revoke := range deferRevoke {
 		revoke()
 	}

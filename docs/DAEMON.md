@@ -35,19 +35,30 @@ the terminal and Bus test builds. It requires a Go test binary.
   save leaves the database open. The v3 service uses a separate OS
   keychain namespace and the store ID as the account.
 - `verify_peer` carries the local `contact_id`, the role, pin status,
-  both English fingerprints and a one-use `request_id`. Compare all
+  the local `chat_id` when available, both English fingerprints and a
+  one-use `request_id`. Compare all
   four sentences for each identity over an independent channel. Reply
   using `verify_response` with `request_id` and `accepted`. A successful
   reply acknowledges the answer only. Reopening closes the previous
   chats and invalidates outstanding verification requests.
 
 - Use `open_chat` with `profile_id`, a local `contact_id` (a nonzero
-  16-byte value in lowercase hex), a numeric TCP `address` with port, `listen`,
+  16-byte value in lowercase hex), an empty `relay_installation`,
+  a numeric TCP `address` with port, `listen`,
   `deny_fallback` and an empty `previous_chat_id`. Port zero asks the
   listener to pick a port. The response gives the bound address and a
   fresh local `chat_id`. Answer `verify_peer` for that chat. Wait for a
   `chat_update` with kind `new` or `continued` before sending. Only this
   event identifies the authenticated session.
+- For a paired contact, set `relay_installation` to an already verified
+  local installation ID and `address` to its associated relay endpoint.
+  Use the configured relay access policy. Wait for `relay_listening` on
+  the listening side before dialing. To reconnect, repeat the same
+  installation, address (including any deployment constraint) and role.
+  This requests one bounded search. An unchanged paired reconnect checks
+  both identities without another comparison prompt. A rejected relay
+  reply is `relay_handshake_rejected`. A rejected peer handshake is
+  `handshake_rejected`.
 - Send `chat_command` with the profile and chat IDs, `action`, `text`
   and `request_id`. Leave unused fields empty. Use `send` for text.
   Incoming `message` updates carry Base64 data. Use `pair` to request
@@ -55,11 +66,13 @@ the terminal and Bus test builds. It requires a Go test binary.
   using the displayed fingerprints and their own one-use request IDs
   with `approve_pair` or `decline_pair`. Use `cancel_pair` to withdraw.
   Only `paired` reports local commit. This enables no service.
-- After `interrupted`, arrange an address and roles again. Pass that
-  chat's ID as `previous_chat_id` to `open_chat` on each side. This
+- After a direct `interrupted` event, arrange an address and roles
+  again. For either carrier, pass the interrupted chat's ID as
+  `previous_chat_id` to `open_chat` on each side. This
   consumes the interrupted handle. An authenticated `continued` keeps
   the session and history. `deny_fallback` forbids an agreed `new`
-  outcome. Use `close` to end a chat or abandon an attempt.
+  outcome. Use `close` to end a chat or abandon an attempt. If the
+  closing frame is lost, the remote peer sees an interruption.
 - To revoke pairing, send `revoke_pair` with `profile_id` and
   `contact_id`. Check the peer fingerprint, then send
   `confirm_revocation` with the profile ID, `request_id` and `accepted`.

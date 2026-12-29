@@ -95,10 +95,13 @@ func (a *relayReconnect) run() (V3TestBrokerChat, error) {
 	q, r, ctx := a.search, a.route, a.ctx
 	// A delegated wait already belongs to the standing listener.
 	// It needs a timer, never a second connection or admission slot.
-	if q.wait == nil {
+	exclusive := r.choice.shared != nil && !r.choice.shared.standing
+	if q.wait == nil || exclusive {
 		b := r.local
 		if err := b.acquire(ctx, r.verify); err != nil {
-			q.stopQueued(a.next.ticket)
+			if q.wait == nil {
+				q.stopQueued(a.next.ticket)
+			}
 			return zero, err
 		}
 		defer func() { <-b.peers.pending }()
@@ -106,6 +109,9 @@ func (a *relayReconnect) run() (V3TestBrokerChat, error) {
 	for {
 		d := a.next
 		if q.wait != nil {
+			if exclusive {
+				return r.resumeListener(q)
+			}
 			// The single standing listener delivers the peer channel
 			// exactly once, alongside unrelated incoming chats.
 			if q.awaitShared() == waitAttached {
@@ -166,6 +172,9 @@ func (a *relayReconnect) trial(
 			select {
 			case a.listening <- a.next.index:
 			default:
+			}
+			if r.registered != nil {
+				r.registered()
 			}
 			at, err = w.Accept(ctx)
 		} else {

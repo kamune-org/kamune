@@ -359,3 +359,57 @@ func TestRelayPeerLostConfirm(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayPeerExclusiveStable(t *testing.T) {
+	a := require.New(t)
+	r := startLiveRelay(t)
+	lo, hi := r.user(t), r.user(t)
+	pos, err := pairOrder(lo.id(), hi.id())
+	a.NoError(err)
+	if pos == pairHi {
+		lo, hi = hi, lo
+	}
+	x, y := r.pair(t, hi, lo)
+	a.NoError(r.initial[0].Close())
+	waitRelayLoss(t, x, y)
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	left, err := lo.chooseRelay(ctx, hi.id(), r.target,
+		relayDirections{listen: true}, lo.verify(hi), false)
+	a.NoError(err)
+	defer left.close()
+	right, err := hi.chooseRelay(ctx, lo.id(), r.join(),
+		relayDirections{dial: true}, hi.verify(lo), false)
+	a.NoError(err)
+	defer right.close()
+	l, err := left.interrupted(ctx, y, true)
+	a.NoError(err)
+	d, err := right.interrupted(ctx, x, true)
+	a.NoError(err)
+	a.NotNil(l.search.wait)
+	until := l.search.wait.end
+	in := relayRun(l)
+	readyRelay(t, left)
+	_, err = right.newChat(ctx)
+	// Either the protected refusal or a close can reach the dialer.
+	a.Error(err)
+	select {
+	case <-left.waiting:
+	case result := <-in:
+		t.Fatalf("unrelated New spent the wait: %v", result.err)
+	case <-ctx.Done():
+		t.Fatal("listener did not register again")
+	}
+	a.Equal(until, l.search.wait.end)
+	dial, err := d.run()
+	a.NoError(err)
+	defer dial.Interrupt()
+	listen := receiveRelay(t, in)
+	a.NoError(listen.err)
+	defer listen.chat.Interrupt()
+	left.close()
+	right.close()
+	a.True(listen.chat.SameSession(dial))
+	a.Equal(x.id, dial.id)
+	brokerPairMessage(t, dial, listen.chat)
+}

@@ -13,20 +13,26 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/internal/relaywire"
+	"github.com/kamune-org/kamune/internal/serviceaddr"
+	"github.com/kamune-org/kamune/internal/servicepin"
+	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
 // One local handle per attempt, including continuation. Previous is a
 // handle returned for an interrupted chat, never an on-wire session ID.
 type V3ChatRequest struct {
-	ProfileID    string `json:"profile_id"`
-	ContactID    string `json:"contact_id"`
-	Address      string `json:"address"`
-	Previous     string `json:"previous_chat_id"`
-	Listen       bool   `json:"listen"`
-	DenyFallback bool   `json:"deny_fallback"`
+	RelayInstallation string `json:"relay_installation"`
+	ProfileID         string `json:"profile_id"`
+	ContactID         string `json:"contact_id"`
+	Address           string `json:"address"`
+	Previous          string `json:"previous_chat_id"`
+	Listen            bool   `json:"listen"`
+	DenyFallback      bool   `json:"deny_fallback"`
 }
 
 type V3ChatHandle struct {
@@ -51,7 +57,8 @@ type V3ChatEvent struct {
 
 func (e V3ChatEvent) Terminal() bool {
 	switch e.Kind {
-	case "closed", "interrupted", "failed", "verification_failed",
+	case "relay_handshake_rejected", "closed", "interrupted",
+		"failed", "verification_failed",
 		"peer_key_mismatch", "handshake_rejected", "session_busy":
 		return true
 	}
@@ -81,6 +88,8 @@ type v3Chat struct {
 	attempt peer.V3TestPairAction
 	prompt  peer.V3TestPairPrompt
 	request string
+	relay   string
+	listen  bool
 	pairMu  sync.Mutex
 	retry   atomic.Bool
 	reading atomic.Bool
@@ -107,6 +116,9 @@ func (p *V3Profile) stopChats(contact string) {
 }
 
 func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
+	if r.RelayInstallation != "" {
+		return c.startRelay(r)
+	}
 	var zero V3ChatHandle
 	addr, err := netip.ParseAddrPort(r.Address)
 	if err != nil ||
@@ -136,6 +148,40 @@ func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
 	return x.handle, nil
 }
 
+func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
+	var zero V3ChatHandle
+	ref, err := contactRef(r.RelayInstallation)
+	if err != nil {
+		return zero, ErrV3Request
+	}
+	addr, err := serviceaddr.Parse(
+		r.Address, serviceaddr.Relay, serviceaddr.Manual,
+	)
+	if err != nil {
+		return zero, ErrV3Request
+	}
+	r.Address = addr.String()
+	target := engine.V3TestRelayTarget{Address: addr,
+		Installation: servicepin.Installation(ref), Mode: relaywire.Join}
+	if r.Listen {
+		target.Mode = relaywire.Create
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	x, prev, err := c.prepareChat(r)
+	if err != nil {
+		return zero, err
+	}
+	c.launch(x, r.Previous, func(
+		ctx context.Context,
+	) (peer.V3TestBrokerChat, error) {
+		return x.app.OpenRelay(ctx, target, prev, r.DenyFallback, func() {
+			x.emit(V3ChatEvent{Kind: "relay_listening"})
+		})
+	})
+	return x.handle, nil
+}
+
 func (c *V3Client) prepareChat(
 	r V3ChatRequest,
 ) (*v3Chat, *peer.V3TestBrokerChat, error) {
@@ -153,6 +199,12 @@ func (c *V3Client) prepareChat(
 		if x == nil || x.handle.ContactID != r.ContactID || !x.retry.Load() {
 			return nil, nil, ErrV3Chat
 		}
+		// Never spend a loss on a different carrier or silently
+		// change the approved relay direction or address constraint.
+		if x.relay != r.RelayInstallation || x.relay != "" &&
+			(x.listen != r.Listen || x.handle.Address != r.Address) {
+			return nil, nil, ErrV3Chat
+		}
 		prev = x.wire.Load()
 		if prev == nil || !x.app.Retryable(x.ctx, *prev) {
 			return nil, nil, ErrV3Chat
@@ -166,6 +218,7 @@ func (c *V3Client) prepareChat(
 	}
 	ctx, stop := context.WithCancel(c.ctx)
 	return &v3Chat{ctx: ctx, stop: stop, app: app, own: display(p.Identity()),
+		relay: r.RelayInstallation, listen: r.Listen,
 		events: make(chan V3ChatEvent, 8), handle: V3ChatHandle{
 			ProfileID: p.id, ContactID: r.ContactID, ChatID: localID(),
 			Address: r.Address,
@@ -186,7 +239,13 @@ func (c *V3Client) launch(
 	}
 	p.chats[x.handle.ChatID] = x
 	var cancel context.CancelFunc
-	x.setup, cancel = context.WithTimeout(x.ctx, 2*time.Minute)
+	budget := 2 * time.Minute
+	if x.relay != "" && previous != "" {
+		// The core owns the pool and stable deadlines. Leave room
+		// for a timely handoff to finish its peer handshake.
+		budget = 5 * time.Minute
+	}
+	x.setup, cancel = context.WithTimeout(x.ctx, budget)
 	go x.run(x.ctx, x.setup, cancel, open)
 }
 
@@ -204,6 +263,8 @@ func (x *v3Chat) emit(e V3ChatEvent) {
 
 func failureKind(err error) string {
 	switch {
+	case errors.Is(err, relayleg.ErrV3HandshakeRejected):
+		return "relay_handshake_rejected"
 	case errors.Is(err, peer.ErrVerification):
 		return "verification_failed"
 	case errors.Is(err, peer.ErrPeerKeyMismatch):

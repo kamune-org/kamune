@@ -245,6 +245,7 @@ func (x *setup) endPeer(
 	}
 	x.cancel()
 	if p.shared != nil {
+		p.cause = cause
 		return result, retryDecision{}, err
 	}
 	if p.committed {

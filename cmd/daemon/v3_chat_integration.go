@@ -30,7 +30,8 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		var r client.V3ChatRequest
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
-			"address": &r.Address, "listen": &r.Listen,
+			"relay_installation": &r.RelayInstallation,
+			"address":            &r.Address, "listen": &r.Listen,
 			"previous_chat_id": &r.Previous, "deny_fallback": &r.DenyFallback,
 		}) {
 			return

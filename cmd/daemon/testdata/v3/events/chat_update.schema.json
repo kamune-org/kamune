@@ -18,6 +18,8 @@
     },
     "kind": {
       "enum": [
+        "relay_listening",
+        "relay_handshake_rejected",
         "new",
         "continued",
         "message",

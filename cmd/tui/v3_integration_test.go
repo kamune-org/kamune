@@ -189,15 +189,17 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 	defer cancel()
 	var out bytes.Buffer
 	var deferRevoke []func()
+	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		c, err := client.NewV3(ctx, client.Terminal, relayconn.V3TestClient{}, client.V3Keychain{})
+		c, err := client.NewV3(ctx, client.Terminal, relay.Client, client.V3Keychain{})
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(c.Close()) })
-		ui := scripted(&out, nil, []string{"yes", "pair", "yes", "revoke"})
+		ui := scripted(&out, nil, []string{"yes", "pair", "yes", "yes", "revoke"})
 		profile, err := ui.openV3(c, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
 		a.NoError(err)
 		ready, err := profile.Ready()
 		a.NoError(err)
+		relay.Enroll(t, ctx, c)
 		deferRevoke = append(deferRevoke, func() {
 			a.NoError(ui.revokeV3(ctx, c, ready.ProfileID, contact))
 		})
@@ -227,6 +229,7 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 	}
 	left, right := open("01000000000000000000000000000000"), open("02000000000000000000000000000000")
 	clienttest.Exercise(t, ctx, left, right)
+	relay.Exercise(t, ctx, left, right)
 	for _, revoke := range deferRevoke {
 		revoke()
 	}

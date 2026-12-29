@@ -28,8 +28,9 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	var revoke []func()
+	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		v := newV3App(t, relayconn.V3TestClient{})
+		v := newV3App(t, relay.Client)
 		lines := make(eventLines, 16)
 		v.service.d.output = json.NewEncoder(lines)
 		type event struct {
@@ -72,6 +73,7 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 		}
 		var ready client.V3Ready
 		command(CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+		relay.Enroll(t, ctx, v.service.storage)
 		revoke = append(revoke, func() {
 			var q client.V3RevokeQuestion
 			command("revoke_pair", v3RevokeParams{ready.ProfileID, contact}, EvtResponse, &q)
@@ -107,7 +109,9 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 			},
 		}
 	}
-	clienttest.Exercise(t, ctx, open("11000000000000000000000000000000"), open("22000000000000000000000000000000"))
+	left, right := open("11000000000000000000000000000000"), open("22000000000000000000000000000000")
+	clienttest.Exercise(t, ctx, left, right)
+	relay.Exercise(t, ctx, left, right)
 	for _, fn := range revoke {
 		fn()
 	}

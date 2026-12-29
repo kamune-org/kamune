@@ -8,6 +8,9 @@
     $props();
   let address = $state('127.0.0.1:0');
   let listen = $state(true);
+  let relay = $state(false);
+  let installation = $state('');
+  let relayAddress = $state('');
   let deny = $state(false);
   let opening = $state(false);
   let comparison = $state(0);
@@ -63,6 +66,9 @@
         if (handle?.chat_id !== e.chat_id || e.profile_id !== profile || e.contact_id !== contact)
           return;
         switch (e.kind) {
+          case 'relay_listening':
+            status = 'Listening at the selected relay.';
+            break;
           case 'continued':
           case 'new':
             if (e.kind === 'new') messages = [];
@@ -95,7 +101,9 @@
             live = opening = pending = false;
             proposal = undefined;
             interrupted = true;
-            status = 'Connection lost. Choose a role and address to reconnect.';
+            status = relay
+              ? 'Connection lost. Reconnect through the same relay.'
+              : 'Connection lost. Choose a role and address to reconnect.';
             return;
           default:
             reset();
@@ -113,6 +121,10 @@
 
   async function connect() {
     if (opening || live) return;
+    if (relay && !installation) {
+      error = 'Choose a verified relay installation.';
+      return;
+    }
     opening = true;
     error = '';
     const prior = handle;
@@ -120,7 +132,8 @@
       const h = await service.OpenChat({
         profile_id: profile,
         contact_id: contact,
-        address,
+        address: relay ? relayAddress : address,
+        relay_installation: relay ? installation : '',
         listen,
         previous_chat_id: prior?.chat_id ?? '',
         deny_fallback: deny,
@@ -131,7 +144,8 @@
       }
       handle = h;
       interrupted = false;
-      status = (listen ? 'Listening on ' : 'Connecting to ') + h.address;
+      status =
+        (relay ? 'Contacting relay ' : listen ? 'Listening on ' : 'Connecting to ') + h.address;
       void read(h);
     } catch {
       opening = false;
@@ -189,15 +203,27 @@
 </script>
 
 <section>
-  <h2>Direct chat</h2>
+  <h2>Chat</h2>
   <p>Contact <code>{contact}</code></p>
   {#if !live && !opening}
     <label
-      >Role <select bind:value={listen}
+      >Connection <select disabled={interrupted} bind:value={relay}>
+        <option value={false}>Direct TCP</option>
+        <option value={true}>Verified relay for a paired contact</option>
+      </select></label
+    >
+    <label
+      >Role <select disabled={interrupted && relay} bind:value={listen}
         ><option value={true}>Listen</option><option value={false}>Dial</option></select
       ></label
     >
-    <label>TCP address <input bind:value={address} /></label>
+    {#if relay}
+      <label>Relay installation ID <input disabled={interrupted} bind:value={installation} /></label
+      >
+      <label>Relay address <input disabled={interrupted} bind:value={relayAddress} /></label>
+    {:else}
+      <label>TCP address <input bind:value={address} /></label>
+    {/if}
     <label
       ><input type="checkbox" bind:checked={deny} /> Never replace an unavailable chat with a new session</label
     >

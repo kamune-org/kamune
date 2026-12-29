@@ -4,6 +4,10 @@
   "title": "open_chat data",
   "type": "object",
   "properties": {
+    "relay_installation": {
+      "type": "string",
+      "pattern": "^(?:(?!0{32}$)[0-9a-f]{32})?$"
+    },
     "profile_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
@@ -28,6 +32,7 @@
     }
   },
   "required": [
+    "relay_installation",
     "profile_id",
     "contact_id",
     "address",

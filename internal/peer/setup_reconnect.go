@@ -22,6 +22,7 @@ type reconnectSetup struct {
 	window    *listenerWait
 	claimed   atomic.Bool
 	committed bool
+	cause     attemptResult // final result for a serial discovery listener
 }
 
 func (p *reconnectSetup) live(now time.Time) error {

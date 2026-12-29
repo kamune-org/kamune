@@ -23,6 +23,9 @@ func (p prompter) openChatV3(
 	if r.Listen {
 		verb = "Listening on"
 	}
+	if r.RelayInstallation != "" {
+		verb = "Contacting verified relay"
+	}
 	_, err = fmt.Fprintln(p.out, verb, h.Address)
 	if err != nil {
 		_ = c.ChatCommand(client.V3ChatCommand{
@@ -41,6 +44,8 @@ func (p prompter) nextChatV3(
 	}
 	var text string
 	switch e.Kind {
+	case "relay_listening":
+		text = "Listening at the selected relay."
 	case "new":
 		text = "New conversation " + e.SessionID
 	case "continued":

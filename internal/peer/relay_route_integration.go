@@ -18,6 +18,7 @@ import (
 // listener handles both New and all stable waits for this selection.
 type relayRoute struct {
 	routingSecret
+	registered   func()
 	cancel       context.CancelFunc
 	local        *relayPeers
 	verify       V3TestBrokerVerifier
@@ -35,6 +36,20 @@ func (b *relayPeers) selectRelay(
 	target engine.V3TestRelayTarget, enable relayDirections,
 	verify V3TestBrokerVerifier,
 ) (*relayRoute, error) {
+	r, err := b.chooseRelay(ctx, expected, target, enable, verify, true)
+	if err == nil && enable.listen {
+		go r.serve()
+	}
+	return r, err
+}
+
+// Choose permissions without opening a service leg. A one-shot
+// reconnect listener never accepts unrelated New requests.
+func (b *relayPeers) chooseRelay(
+	ctx context.Context, expected attest.PublicIdentity,
+	target engine.V3TestRelayTarget, enable relayDirections,
+	verify V3TestBrokerVerifier, allowNew bool,
+) (*relayRoute, error) {
 	if _, ok := ctx.Deadline(); !ok || verify == nil ||
 		!enable.listen && !enable.dial {
 		return nil, ErrRouting
@@ -51,7 +66,7 @@ func (b *relayPeers) selectRelay(
 		return nil, err
 	}
 	if enable.listen {
-		l, err := o.selectListener(r.choice, true)
+		l, err := o.selectListener(r.choice, allowNew)
 		if err != nil {
 			r.cancel()
 			return nil, err
@@ -59,7 +74,6 @@ func (b *relayPeers) selectRelay(
 		r.choice = l.choice
 		r.results = make(chan relayResult)
 		r.waiting = make(chan struct{}, 1)
-		go r.serve()
 	}
 	go func() {
 		select {
@@ -225,6 +239,12 @@ func (r *relayRoute) open(
 func (r *relayRoute) newChat(
 	ctx context.Context,
 ) (_ V3TestBrokerChat, err error) {
+	return r.dialNew(ctx, true)
+}
+
+func (r *relayRoute) dialNew(
+	ctx context.Context, deny bool,
+) (_ V3TestBrokerChat, err error) {
 	var zero V3TestBrokerChat
 	s, b := r.choice, r.local
 	if !s.enabled(dialer) {
@@ -239,6 +259,7 @@ func (r *relayRoute) newChat(
 	defer func() { err = errors.Join(err, q.release()) }()
 	end, _ := ctx.Deadline()
 	x.owner.book.mu.Lock()
+	x.plan.DenyFallback = deny
 	x.paired = &pairedSetup{
 		before: s.before, epoch: s.epoch, owner: s.owner, disabled: s.dial,
 		caller: ctx.Done(), end: end,
@@ -301,34 +322,8 @@ func (r *relayRoute) waitForForward() error {
 			<-b.peers.pending
 		}
 	}()
-	x, err := r.choice.shared.prepare(r.ctx, false)
+	x, w, at, err := r.forward(false, time.Time{})
 	if err != nil {
-		return err
-	}
-	if err = x.enter(); err != nil {
-		_, cleanup := x.failRoute(searchTerminal)
-		return errors.Join(err, cleanup)
-	}
-	stop := x.watchPaired()
-	w, err := r.open(x.ctx, x)
-	var at time.Time
-	if err == nil {
-		select {
-		case r.waiting <- struct{}{}:
-		default:
-		}
-		at, err = w.Accept(x.ctx)
-	}
-	stop()
-	if err != nil {
-		if w.V3TestConn != nil {
-			_ = w.Close()
-		}
-		_, cleanup := x.failRoute(searchTerminal)
-		x.owner.drivers.Done()
-		if cleanup != nil {
-			return errors.Join(err, cleanup)
-		}
 		return err
 	}
 	handed = true
@@ -343,6 +338,59 @@ func (r *relayRoute) waitForForward() error {
 		}
 	}()
 	return nil
+}
+
+// Transfer exactly one forward and its original timestamp. The caller
+// already owns a pending slot and must finish the driver after attach.
+func (r *relayRoute) forward(
+	deny bool, cutoff time.Time,
+) (*setup, relayCarrier, time.Time, error) {
+	x, err := r.choice.shared.prepare(r.ctx, deny)
+	if err != nil {
+		return nil, relayCarrier{}, time.Time{}, err
+	}
+	if err = x.enter(); err != nil {
+		_, cleanup := x.failRoute(searchTerminal)
+		return nil, relayCarrier{}, time.Time{}, errors.Join(err, cleanup)
+	}
+	stop := x.watchPaired()
+	w, at, err := r.receiveForward(x.ctx, x, cutoff)
+	stop()
+	if err != nil {
+		if w.V3TestConn != nil {
+			_ = w.Close()
+		}
+		_, cleanup := x.failRoute(searchTerminal)
+		x.owner.drivers.Done()
+		if cleanup != nil {
+			return nil, relayCarrier{}, time.Time{}, errors.Join(err, cleanup)
+		}
+		return nil, relayCarrier{}, time.Time{}, err
+	}
+	return x, w, at, nil
+}
+
+func (r *relayRoute) receiveForward(
+	ctx context.Context, x *setup, cutoff time.Time,
+) (relayCarrier, time.Time, error) {
+	if !cutoff.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, cutoff)
+		defer cancel()
+	}
+	w, err := r.open(ctx, x)
+	var at time.Time
+	if err == nil {
+		select {
+		case r.waiting <- struct{}{}:
+		default:
+		}
+		if r.registered != nil {
+			r.registered()
+		}
+		at, err = w.Accept(ctx)
+	}
+	return w, at, err
 }
 
 func (r *relayRoute) attach(

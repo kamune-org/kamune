@@ -50,6 +50,7 @@ export type Rotation = {
 
 export type Chat = { profile_id: string; contact_id: string; chat_id: string; address: string };
 export type ChatRequest = {
+  relay_installation: string;
   profile_id: string;
   contact_id: string;
   address: string;

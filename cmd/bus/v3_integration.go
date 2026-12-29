@@ -21,7 +21,9 @@ type V3Service struct {
 	profiles *client.V3Client
 }
 
-func newV3Service(ctx context.Context) (*V3Service, error) {
+func newV3Service(
+	ctx context.Context, relay relayconn.V3TestClient,
+) (*V3Service, error) {
 	keys := client.V3Keychain{
 		Get: keyring.Get, Set: keyring.Set,
 		Delete: func(service, account string) error {
@@ -32,7 +34,7 @@ func newV3Service(ctx context.Context) (*V3Service, error) {
 			return err
 		},
 	}
-	c, err := client.NewV3(ctx, client.Bus, relayconn.V3TestClient{}, keys)
+	c, err := client.NewV3(ctx, client.Bus, relay, keys)
 	if err != nil {
 		return nil, err
 	}
