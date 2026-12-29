@@ -18,8 +18,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// RFC006 §6.4 bootstrap prototype. Neither operation exposes a writable
-// store. Keep separate from NewBoltDB and its v2 repair and upgrade paths.
+// RFC006 §6.4. Never repair, convert or adopt an existing foreign store.
 const (
 	v3Bucket = "kamune/store/3"
 	// Schema, identity format, identity suite, local layout revision.

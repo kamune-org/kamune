@@ -40,7 +40,7 @@ var (
 // Backend exists only to reject an injected legacy store at the
 // boundary. Never call it, even to determine its format or close it.
 type V3StorageRequest struct {
-	Backend engine.Store
+	Backend any
 	Mode    V3Mode
 	Path    string
 }

@@ -3,14 +3,14 @@
 package client
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/kamune-org/kamune/internal/engine"
-	"github.com/kamune-org/kamune/pkg/storage"
+	"github.com/kamune-org/kamune/internal/legacytest"
 )
 
 func storageBoundary(t *testing.T) *V3Profile {
@@ -20,9 +20,7 @@ func storageBoundary(t *testing.T) *V3Profile {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	legacy := filepath.Join(home, ".config", "kamune", "db")
-	db, err := storage.OpenStorage(storage.WithDBPath(legacy), storage.WithNoPassphrase(), storage.WithCreateDB(true))
-	a.NoError(err)
-	a.NoError(db.Close())
+	legacytest.WithoutPassphrase(t, legacy)
 	if os.PathSeparator != '\\' {
 		a.NoError(os.Chmod(legacy, 0640))
 	}
@@ -42,7 +40,7 @@ func storageBoundary(t *testing.T) *V3Profile {
 		}
 	}
 	// A method call on this injected backend would panic.
-	_, err = c.Select(V3StorageRequest{Backend: struct{ engine.Store }{}, Mode: V3Incognito})
+	_, err = c.Select(V3StorageRequest{Backend: struct{ io.Closer }{}, Mode: V3Incognito})
 	a.ErrorIs(err, ErrV3Backend)
 	s, err := c.Select(V3StorageRequest{Mode: V3Incognito})
 	a.NoError(err)
@@ -73,6 +71,7 @@ func storageBoundary(t *testing.T) *V3Profile {
 	a.Equal(before, after)
 	now, err := os.Stat(legacy)
 	a.NoError(err)
+	a.True(os.SameFile(stat, now))
 	a.Equal(stat.Mode(), now.Mode())
 	a.Equal(stat.ModTime(), now.ModTime())
 	return fresh

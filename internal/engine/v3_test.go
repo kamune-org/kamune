@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 
+	"github.com/kamune-org/kamune/internal/legacytest"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
@@ -150,9 +151,13 @@ func checkV3Refusal(t *testing.T, path string, pass []byte, want error) {
 	a.NoError(err)
 	a.True(os.SameFile(info, end))
 	a.Equal(info.Mode(), end.Mode())
+	a.Equal(info.ModTime(), end.ModTime())
 	remaining, err := os.ReadDir(filepath.Dir(file))
 	a.NoError(err)
 	a.Len(remaining, len(files))
+	for i, file := range files {
+		a.Equal(file.Name(), remaining[i].Name())
+	}
 }
 
 func TestV3RejectForeignStores(t *testing.T) {
@@ -168,15 +173,16 @@ func TestV3RejectForeignStores(t *testing.T) {
 	}
 
 	old := filepath.Join(dir, "old")
-	legacy, err := NewBoltDB(old, nil)
-	a.NoError(err)
-	a.NoError(legacy.Command(func(root Namespace) error {
-		return root.Sub(defaultNamespace).PutEncrypted([]byte("attest"), []byte("old"))
-	}))
-	a.NoError(legacy.Close())
+	legacytest.WithoutPassphrase(t, old)
 	// Keep a recognizable v2 rewrite sibling present.
-	a.NoError(os.WriteFile(old+copyInfix+"12345", []byte("old copy"), 0600))
+	a.NoError(os.WriteFile(old+".rewrite-12345", []byte("old copy"), 0600))
 	checkV3Refusal(t, old, pass, ErrV3Format)
+	// Exercise the actual v3 file location as well. On macOS the store
+	// path itself is a private directory.
+	wrapped := filepath.Join(dir, "wrapped")
+	legacytest.WithPassphrase(t, newV3Fixture(t, wrapped))
+	assertNoV3Promotion(t, wrapped, []byte("synthetic old password"))
+	checkV3Refusal(t, wrapped, pass, ErrV3Format)
 	t.Setenv("KAMUNE_DB_PATH", old)
 	_, err = createV3Store(filepath.Join(dir, "fresh"), pass)
 	a.NoError(err)
@@ -325,7 +331,7 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		return b.Put([]byte("unknown"), []byte{1})
 	})
 	mutate("mixed root", ErrV3Format, func(b *bolt.Bucket) error {
-		_, err := b.Tx().CreateBucket(defaultNamespace)
+		_, err := b.Tx().CreateBucket([]byte("kamune-store"))
 		return err
 	})
 	mutate("substituted purpose", ErrV3Identity, func(b *bolt.Bucket) error {

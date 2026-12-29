@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/kamune-org/kamune/internal/legacytest"
 )
 
 func TestV3DarwinPrivateDirectory(t *testing.T) {
@@ -203,9 +205,7 @@ func TestV3DarwinForeignMetadata(t *testing.T) {
 	_, err := createV3Store(path, pass)
 	a.NoError(err)
 	legacy := filepath.Join(dir, "legacy")
-	old, err := NewBoltDB(legacy, nil)
-	a.NoError(err)
-	a.NoError(old.Close())
+	legacytest.WithoutPassphrase(t, legacy)
 	before := v3Metadata(t, legacy)
 	assertNoV3Promotion(t, legacy, pass)
 	a.Equal(before, v3Metadata(t, legacy))

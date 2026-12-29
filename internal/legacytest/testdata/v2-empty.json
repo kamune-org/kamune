@@ -1,0 +1,14 @@
+{
+  "kamune-store": {
+    "attest": "ACBIJpE19izuYBWt4NjEkygLLq1kSC6weQM9zdUIUQ9ePzRCo7+F2L7W7g==",
+    "derive-salt": "xJWH4Rc1T91V/03wgyBTmDtrKsnhv9arfuw1DK1Ezzk=",
+    "kdf-params": "AgAAAAAAAAAAAA==",
+    "secret-salt": "ewkaDiZJ13hUe844/qVPkyMYe+5Re2E6tk6yksgYNqM=",
+    "value-binding": "yvQRK6VjouwgTv/expsIxXhgndC2USUbCABle9iMzSZuS43ArV1IeBI=",
+    "wrapped-key": "YC1MPiKdebIjJdtW7onhQfCM4qDTd71XH9lpGadKrBtSCgVSCCpxh8s9GWheaUmnx8pCpajU+D/QpM0zp0vOFyc8j3vy0KR1",
+    "wrapped-salt": "l+EF1pgpm5vtNulNYf7mxTv7XS6hK9zl+X9OjsRcm9U="
+  },
+  "peers": {},
+  "sessions": {},
+  "settings": {}
+}

@@ -12,7 +12,7 @@ import (
 // bbolt uses flock on this same open file description and takes over
 // the existing exclusive lock when its OpenFile callback returns f.
 func excludeV3Writers(f *os.File, wait time.Duration) error {
-	if err := (&fileLock{f: f}).acquire(wait); err != nil {
+	if err := acquireFileLock(f, wait); err != nil {
 		return err
 	}
 	_, err := v3Source(f)

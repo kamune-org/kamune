@@ -62,8 +62,10 @@ jobs:
       - name: Check offline profile startup and legacy rejection
         shell: bash
         run: |
+          storage='SelectionReplacement|RejectForeignStores'
+          storage="$storage|NoPromotionBeforeValidation|DarwinForeignMetadata"
           go test -race -tags kamune_v3_profile -count=1 \
-            -run '^Test(V3SelectionReplacement|LegacyOpen|V3Client|V3Keychain)' \
+            -run "^TestV3($storage|Client|Keychain)" \
             ./internal/engine ./pkg/client
           for module in cmd/daemon cmd/tui; do
             (cd "$module" && go vet -tags kamune_v3_profile ./... &&

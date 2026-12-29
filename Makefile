@@ -5,31 +5,9 @@ test:
 FUZZ_TIME ?= 10s
 
 .PHONY: fuzz
-# The two udppath lines cap minimizer time, so that inputs bred from the
+# The udppath targets cap minimizer time, so that inputs bred from the
 # 65535-byte seed do not spend the fuzz budget in the minimizer.
 fuzz: fuzz-v3
-	go test . -run '^$$' -fuzz '^FuzzTransportReceiveEnvelope$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzTransportReceiveRaw$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzParseClientHello$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzParseServerHello$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzParseAuthPlain$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzParseConfirmPlain$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzServerServe$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test . -run '^$$' -fuzz '^FuzzSanitizePeerName$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/exchange -run '^$$' -fuzz '^FuzzParseMergedExchange$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/storage -run '^$$' -fuzz '^FuzzDecodeChatEntry$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/storage -run '^$$' -fuzz '^FuzzPackedListCodec$$' \
-		-fuzztime $(FUZZ_TIME)
 	go test ./internal/udppath -run '^$$' -fuzz '^FuzzServerInput$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 5s
 	go test ./internal/udppath -run '^$$' -fuzz '^FuzzClientInput$$' \
@@ -37,6 +15,8 @@ fuzz: fuzz-v3
 
 .PHONY: fuzz-v3
 fuzz-v3:
+	go test ./internal/udppath -run '^$$' -fuzz '^FuzzDirectRevisions$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 5s
 	go test ./pkg/attest -run '^$$' -fuzz '^FuzzPublicIdentity$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/engine -run '^$$' -fuzz '^FuzzV3PinTable$$' \
@@ -88,7 +68,7 @@ bench:
 gen-proto:
 	@protoc --go_out=. --go_opt=paths=source_relative \
 		internal/relaywire/pb/relay_v3.proto
-	@protoc -I=internal/box --go_out=internal/box internal/box/*.proto
+	@protoc -I=internal/box --go_out=internal/box internal/box/box.proto
 
 .PHONY: lint fmt align-structs
 

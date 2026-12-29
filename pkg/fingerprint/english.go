@@ -1,3 +1,4 @@
+// Package fingerprint renders Kamune peer and deployment fingerprints.
 package fingerprint
 
 import (

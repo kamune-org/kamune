@@ -79,7 +79,7 @@ func (l *v3Location) pin(path, name string, create bool) error {
 		return err
 	}
 	l.dir = os.NewFile(uintptr(fd), path)
-	if err := (&fileLock{f: l.dir}).acquire(5 * time.Second); err != nil {
+	if err := acquireFileLock(l.dir, 5*time.Second); err != nil {
 		return err
 	}
 	return l.checkDir()

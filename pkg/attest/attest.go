@@ -1,117 +1,15 @@
-// Package attest manages v2 Ed25519 keys and signatures. PublicIdentity
-// implements the independent RFC007 hybrid public identity encoding.
+// Package attest defines the hybrid public identity and signature
+// contexts shared by peers and deployments.
 package attest
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
 )
 
-var (
-	ErrInvalidKey = errors.New("invalid key type")
-)
-
-// Attest represents the peer's identity.
-type Attest struct {
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
-}
-
-func (e Attest) Sign(msg []byte) ([]byte, error) {
-	return ed25519.Sign(e.privateKey, msg), nil
-}
-
-func (Attest) Verify(remote, msg, sig []byte) bool {
-	return Verify(remote, msg, sig)
-}
-
-func (e Attest) MarshalPublicKey() []byte {
-	b, err := x509.MarshalPKIXPublicKey(e.publicKey)
-	if err != nil {
-		panic(fmt.Errorf("marshalling public key: %w", err))
-	}
-	return b
-}
-
-func (e Attest) EncodePublicKey() string {
-	return base64.RawURLEncoding.EncodeToString(e.MarshalPublicKey())
-}
-
-func (e Attest) MarshalPrivateKey() ([]byte, error) {
-	return x509.MarshalPKCS8PrivateKey(e.privateKey)
-}
-
-func New() (*Attest, error) {
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	return &Attest{privateKey: private, publicKey: public}, nil
-}
-
-func Load(data []byte) (*Attest, error) {
-	key, err := x509.ParsePKCS8PrivateKey(data)
-	if err != nil {
-		return nil, fmt.Errorf("parsing key: %w", err)
-	}
-	private, ok := key.(ed25519.PrivateKey)
-	if !ok {
-		return nil, ErrInvalidKey
-	}
-	return &Attest{
-		privateKey: private,
-		publicKey:  private.Public().(ed25519.PublicKey),
-	}, nil
-}
-
-// Verify reports whether sig is a valid signature of msg by remote, a
-// PKIX-encoded Ed25519 public key. It reports false for a key that
-// [IsValidPublicKey] rejects.
-//
-// Verify runs for every message, so it leaves the check that the point is
-// on the curve, the costly one, to [ed25519.Verify], which fails for such
-// a key.
-func Verify(remote, msg, sig []byte) bool {
-	p, err := parsePublicKey(remote)
-	if err == nil {
-		return ed25519.Verify(p, msg, sig)
-	}
-	return false
-}
-
-// IsValidPublicKey reports whether b is a PKIX-encoded Ed25519 public key
-// that holds the canonical encoding of a point on the curve whose order is
-// not small.
-//
-// Keys from [ed25519.GenerateKey] always pass. A point of small order would
-// let anyone forge signatures under the key: for the identity point one
-// signature verifies for every message. A non-canonical encoding names the
-// same point as the canonical one, so one key would have several
-// encodings, and thus several peer IDs and fingerprints.
-func IsValidPublicKey(b []byte) bool {
-	p, err := parsePublicKey(b)
-	return err == nil && onCurve(p)
-}
-
-func parsePublicKey(key []byte) (ed25519.PublicKey, error) {
-	pk, err := x509.ParsePKIXPublicKey(key)
-	if err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
-	}
-	edPub, ok := pk.(ed25519.PublicKey)
-	if !ok {
-		return nil, ErrInvalidKey
-	}
-	if err := checkPoint(edPub); err != nil {
-		return nil, err
-	}
-	return edPub, nil
-}
+var ErrInvalidKey = errors.New("invalid key type")
 
 // pointSize is the size of an encoded Ed25519 point (RFC 8032, 5.1.2): the
 // y-coordinate in little-endian order, with the sign of x in the top bit.

@@ -14,8 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kamune-org/kamune/internal/legacytest"
 	"github.com/kamune-org/kamune/pkg/client"
-	"github.com/kamune-org/kamune/pkg/storage"
 )
 
 // Build the actual program. In particular, testing.Testing is false.
@@ -36,14 +36,7 @@ func LegacyProfile(t *testing.T) string {
 	t.Helper()
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "legacy")
-	db, err := storage.OpenStorage(
-		storage.WithDBPath(path), storage.WithCreateDB(true),
-		storage.WithPassphraseHandler(func() ([]byte, error) {
-			return []byte("synthetic old password"), nil
-		}),
-	)
-	a.NoError(err)
-	a.NoError(db.Close())
+	legacytest.WithPassphrase(t, path)
 	if os.PathSeparator != '\\' {
 		a.NoError(os.Chmod(path, 0640))
 	}

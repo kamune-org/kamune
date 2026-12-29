@@ -1,7 +1,6 @@
 package enigma_test
 
 import (
-	"bytes"
 	"crypto/rand"
 	mathrand "math/rand/v2"
 	"testing"
@@ -12,28 +11,6 @@ import (
 )
 
 const benchSizePool = 1_000
-
-func TestNewFromKey_SealOpen(t *testing.T) {
-	a := require.New(t)
-	key := bytes.Repeat([]byte{0x07}, 32)
-	e, err := enigma.NewFromKey(key)
-	a.NoError(err)
-	nonce := bytes.Repeat([]byte{0x08}, 24)
-	ad := []byte("kamune/2 hs")
-	pt := []byte("plaintext")
-	ct, err := e.Seal(nonce, pt, ad)
-	a.NoError(err)
-	got, err := e.Open(nonce, ct, ad)
-	a.NoError(err)
-	a.Equal(pt, got)
-
-	_, err = enigma.NewFromKey(key[:31])
-	a.Error(err)
-	_, err = e.Seal(nonce[:23], pt, ad)
-	a.Error(err)
-	_, err = e.Open(nonce, ct, []byte("other"))
-	a.Error(err)
-}
 
 func TestChaCha20Poly1305(t *testing.T) {
 	var (
@@ -48,16 +25,16 @@ func TestChaCha20Poly1305(t *testing.T) {
 	a.NoError(err)
 	a.NotNil(cipher)
 
-	encrypted := cipher.Encrypt(msg)
+	encrypted := cipher.EncryptWithAD(msg, info)
 	a.NotNil(encrypted)
 	a.NotEqual(msg, encrypted)
 
-	decrypted, err := cipher.Decrypt(encrypted)
+	decrypted, err := cipher.DecryptWithAD(encrypted, info)
 	a.NoError(err)
 	a.NotNil(decrypted)
 	a.Equal(msg, decrypted)
 
-	secondEncryption := cipher.Encrypt(msg)
+	secondEncryption := cipher.EncryptWithAD(msg, info)
 	a.NotEqual(msg, secondEncryption)
 }
 
@@ -93,14 +70,8 @@ func TestAssociatedData(t *testing.T) {
 		})
 	}
 
-	// Encrypt uses empty associated data, so its output opens only without
-	// any.
-	plain := cipher.Encrypt(msg)
-	_, err = cipher.DecryptWithAD(plain, ad)
-	a.Error(err)
-	got, err := cipher.DecryptWithAD(plain, nil)
-	a.NoError(err)
-	a.Equal(msg, got)
+	_, err = cipher.DecryptWithAD(sealed[:1], ad)
+	a.ErrorIs(err, enigma.ErrInvalidCiphertext)
 }
 
 func BenchmarkEnigma_NewEnigma(b *testing.B) {
@@ -132,7 +103,7 @@ func BenchmarkEnigma_Encrypt(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_ = cipher.Encrypt(messages[mathrand.IntN(benchSizePool)])
+		_ = cipher.EncryptWithAD(messages[mathrand.IntN(benchSizePool)], info)
 	}
 }
 
@@ -145,12 +116,12 @@ func BenchmarkEnigma_Decrypt(b *testing.B) {
 	cipher, _ := enigma.NewEnigma(secret, salt, info)
 	messages := make([][]byte, benchSizePool)
 	for i := range messages {
-		messages[i] = cipher.Encrypt([]byte(rand.Text()))
+		messages[i] = cipher.EncryptWithAD([]byte(rand.Text()), info)
 	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_, _ = cipher.Decrypt(messages[mathrand.IntN(benchSizePool)])
+		_, _ = cipher.DecryptWithAD(messages[mathrand.IntN(benchSizePool)], info)
 	}
 }
