@@ -5,12 +5,14 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"io/fs"
 	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/kamune-org/kamune/cmd/bus/internal/window"
+	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/pkg/client"
 	"github.com/kamune-org/kamune/pkg/relayconn"
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
@@ -43,9 +46,21 @@ func TestV3Window(t *testing.T) {
 	defer stop()
 	_, err = v3Window(ctx, bundle, relayconn.V3TestClient{})
 	a.Error(err)
-	access := relayleg.PublicAccess()
-	t.Cleanup(access.Close)
-	relay := relayconn.V3TestClient{Access: access}
+	key, err := relayleg.GenerateAccessKey()
+	a.NoError(err)
+	private, err := relayleg.PrivateAccess(key)
+	a.NoError(err)
+	t.Cleanup(private.Close)
+	_, err = v3Window(ctx, bundle, relayconn.V3TestClient{Access: private})
+	a.Error(err)
+	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "public")
+	t.Setenv("KAMUNE_V3_RELAY_ENDPOINT", "")
+	t.Setenv("KAMUNE_V3_RELAY_KEY_FILE", "")
+	relay, err := relayconn.LocalV3Relay()
+	a.NoError(err)
+	t.Cleanup(relay.Access.Close)
+	first := clienttest.NewWorkflowRelay(t)
+	secondRelay := clienttest.NewReplacementRelay(t)
 	options, err := v3Window(ctx, bundle, relay)
 	a.NoError(err)
 
@@ -99,6 +114,34 @@ func TestV3Window(t *testing.T) {
 	a.Equal(y.ContactID, contacts[0].ContactID)
 	a.Equal(one.OwnFingerprint, contacts[0].Peer)
 	a.False(contacts[0].Paired)
+
+	deployment := func(r *clienttest.Relay) (string, string) {
+		address, id := r.Deployment()
+		raw, err := id.MarshalBinary()
+		a.NoError(err)
+		return address, base64.StdEncoding.EncodeToString(raw)
+	}
+	address, public := deployment(first)
+	req := client.V3InvitationRequest{
+		ProfileID: one.ProfileID, ContactID: x.ContactID, Installation: strings.Repeat("11", 16),
+		Address: address, Deployment: public, Issue: true, Expires: time.Now().Unix() + 120,
+	}
+	q := left("BeginInvitation", req, "").(client.V3InvitationQuestion)
+	a.True(q.Enrolling)
+	h := left("ConfirmInvitation", one.ProfileID, q.ID, true).(client.V3ChatHandle)
+	next(left, h, "invitation_ready")
+	address, public = deployment(secondRelay)
+	review := left("BeginDeploymentReplacement", client.V3DeploymentRequest{
+		ProfileID: req.ProfileID, ContactID: req.ContactID, Installation: req.Installation,
+		Address: address, Deployment: public, Expires: req.Expires,
+	}).(client.V3InvitationQuestion)
+	a.Equal(q.Deployment, review.Previous)
+	a.NotEqual(q.Deployment, review.Deployment)
+	a.Equal(req.Installation, review.Installation)
+	h = left("ConfirmDeploymentReplacement", one.ProfileID, review.ID, true).(client.V3ChatHandle)
+	next(left, h, "deployment_replaced")
+	next(left, h, "invitation_ready")
+	a.True(left("ShareInvitation", one.ProfileID, h.ChatID).(string) != "")
 }
 
 type windowCall func(string, ...any) any

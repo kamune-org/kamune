@@ -18,6 +18,14 @@ const service: V3Service = {
   async SetRoute(route) {
     return routeInfo(await api.SetRoute(route), route.service);
   },
+  async BeginDeploymentReplacement(request) {
+    const question = await api.BeginDeploymentReplacement(request);
+    if (question.pairing !== '' || !question.issue || !question.previous_deployment_fingerprint) {
+      await api.ConfirmDeploymentReplacement(request.profile_id, question.request_id, false);
+      throw new Error('Unexpected replacement');
+    }
+    return { ...question, pairing: '' as const };
+  },
   async BeginInvitation(request, link) {
     const question = await api.BeginInvitation(request, link);
     if (question.pairing !== request.pairing) {

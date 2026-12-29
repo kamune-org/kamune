@@ -117,7 +117,11 @@ export type InvitationRequest = {
   expires: number;
   allow_private_peers: boolean;
 };
+export type DeploymentRequest = Omit<InvitationRequest, 'pairing' | 'issue'>;
 export type InvitationQuestion = {
+  installation: string;
+  service: string;
+  previous_deployment_fingerprint: string;
   pairing: PairingPurpose;
   request_id: string;
   contact_id: string;
@@ -140,6 +144,8 @@ export interface V3Service {
     service: RouteService,
     deny: boolean
   ): Promise<Chat>;
+  BeginDeploymentReplacement(request: DeploymentRequest): Promise<InvitationQuestion>;
+  ConfirmDeploymentReplacement(profile: string, id: string, accepted: boolean): Promise<Chat>;
   BeginInvitation(request: InvitationRequest, link: string): Promise<InvitationQuestion>;
   ConfirmInvitation(profile: string, id: string, accepted: boolean): Promise<Chat>;
   ShareInvitation(profile: string, chat: string): Promise<string>;

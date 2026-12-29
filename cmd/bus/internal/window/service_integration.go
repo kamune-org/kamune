@@ -160,6 +160,18 @@ func (v *V3Service) ConfirmInvitation(
 	return v.profiles.ConfirmInvitation(profile, id, accepted)
 }
 
+func (v *V3Service) BeginDeploymentReplacement(
+	r client.V3DeploymentRequest,
+) (client.V3InvitationQuestion, error) {
+	return v.profiles.BeginDeploymentReplacement(r)
+}
+
+func (v *V3Service) ConfirmDeploymentReplacement(
+	profile, id string, accepted bool,
+) (client.V3ChatHandle, error) {
+	return v.profiles.ConfirmDeploymentReplacement(profile, id, accepted)
+}
+
 func (v *V3Service) ShareInvitation(profile, id string) (string, error) {
 	return v.profiles.ShareInvitation(profile, id)
 }

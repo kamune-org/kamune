@@ -28,11 +28,11 @@ func TestV3DaemonProcess(t *testing.T) {
 	}
 	out := os.Stdout
 	os.Stdout = os.Stderr // keep test runner output off the protocol stream
-	access := relayleg.PublicAccess()
-	defer access.Close()
-	err := runV3Daemon(t.Context(), os.Stdin, out,
-		relayconn.V3TestClient{Access: access})
-	require.New(t).NoError(err)
+	a := require.New(t)
+	relay, err := relayconn.LocalV3Relay()
+	a.NoError(err)
+	defer relay.Access.Close()
+	a.NoError(runV3Daemon(t.Context(), os.Stdin, out, relay))
 }
 
 type v3Stream struct {

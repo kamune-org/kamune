@@ -15,11 +15,13 @@
     service: V3Service;
     profile: string;
     contact: string;
-    onStart: (chat: Chat, installation: string, issue: boolean) => void;
+    onStart: (chat: Chat, installation: string, issue: boolean, replacing: boolean) => void;
     onCancel: () => void;
   } = $props();
   let pairing = $state<PairingPurpose>('');
-  let issue = $state(true);
+  let action = $state('issue');
+  let issue = $derived(action !== 'join');
+  let replace = $derived(action === 'replace');
   let address = $state('');
   let installation = $state('');
   let deployment = $state('');
@@ -31,10 +33,16 @@
   let error = $state('');
   let closed = false;
 
+  function confirm(q: InvitationQuestion, accepted: boolean) {
+    return q.previous_deployment_fingerprint
+      ? service.ConfirmDeploymentReplacement(profile, q.request_id, accepted)
+      : service.ConfirmInvitation(profile, q.request_id, accepted);
+  }
+
   function decline() {
     const q = question;
     question = undefined;
-    if (q) void service.ConfirmInvitation(profile, q.request_id, false).catch(() => {});
+    if (q) void confirm(q, false).catch(() => {});
   }
   onDestroy(() => {
     closed = true;
@@ -78,22 +86,28 @@
     pending = true;
     error = '';
     try {
-      const q = await service.BeginInvitation(
-        {
-          profile_id: profile,
-          contact_id: contact,
-          installation,
-          pairing,
-          deployment,
-          address: issue ? address : '',
-          issue,
-          expires: issue ? Math.floor(Date.now() / 1000) + minutes * 60 : 0,
-          allow_private_peers: allowPrivate,
-        },
-        issue ? '' : link
-      );
-      if (closed || q.contact_id !== contact || q.issue !== issue || q.pairing !== pairing) {
-        await service.ConfirmInvitation(profile, q.request_id, false);
+      const request = {
+        profile_id: profile,
+        contact_id: contact,
+        installation,
+        deployment: deployment.replace(/\r?\n$/, ''),
+        address: issue ? address : '',
+        expires: issue ? Math.floor(Date.now() / 1000) + minutes * 60 : 0,
+        allow_private_peers: allowPrivate,
+      };
+      const q = replace
+        ? await service.BeginDeploymentReplacement(request)
+        : await service.BeginInvitation({ ...request, pairing, issue }, issue ? '' : link);
+      if (
+        closed ||
+        q.contact_id !== contact ||
+        q.installation !== installation ||
+        q.issue !== issue ||
+        q.pairing !== pairing ||
+        !!q.previous_deployment_fingerprint !== replace ||
+        q.service !== (q.address.startsWith('udp://') ? 'broker' : 'relay')
+      ) {
+        await confirm(q, false);
         return;
       }
       question = q;
@@ -111,7 +125,7 @@
     pending = true;
     question = undefined;
     try {
-      const h = await service.ConfirmInvitation(profile, q.request_id, true);
+      const h = await confirm(q, true);
       if (closed || h.contact_id !== contact || h.profile_id !== profile) {
         await service.ChatCommand({
           profile_id: h.profile_id,
@@ -122,7 +136,7 @@
         });
         return;
       }
-      onStart(h, installation, q.issue);
+      onStart(h, q.installation, q.issue, !!q.previous_deployment_fingerprint);
     } catch {
       error = 'Invitation unavailable. Review a fresh invitation.';
     } finally {
@@ -133,7 +147,11 @@
 
 <h3>One-time invitation</h3>
 {#if question}
-  <p>{question.issue ? 'Create at' : 'Join through'} <bdi>{question.address}</bdi></p>
+  <p>Installation <bdi>{question.installation}</bdi></p>
+  <p>
+    {question.issue ? 'Create at' : 'Join through'}
+    {question.service} <bdi>{question.address}</bdi>
+  </p>
   <p>
     {question.issue ? 'Requested expiry' : 'Expires'}
     {new Date(question.expires * 1000).toLocaleString()}
@@ -143,7 +161,17 @@
       {question.pairing === 'recovery' ? 'Restricted pairing recovery' : 'Recheck this pairing'}
     </p>
   {/if}
-  <h4>Service fingerprint</h4>
+  {#if question.previous_deployment_fingerprint}
+    <h4>Previous deployment fingerprint</h4>
+    <Fingerprint text={question.previous_deployment_fingerprint} />
+    <p>
+      Replacing this installation retires its old relay and broker connections and routes. Peer
+      pairings remain. Verify all four new sentences with the operator over an independently
+      authenticated channel before creating a fresh invitation. Canceling the invitation cannot
+      undo a saved replacement.
+    </p>
+  {/if}
+  <h4>{replace ? 'New deployment fingerprint' : 'Service fingerprint'}</h4>
   <Fingerprint text={question.deployment_fingerprint} />
   {#if question.enrolling}
     <p>Verify all four sentences with the service operator before enrolling this installation.</p>
@@ -155,7 +183,11 @@
     <p>Private and shared-carrier peers are enabled for this broker connection.</p>
   {/if}
   <button onclick={accept}
-    >{question.enrolling ? 'I verified the service. Continue' : 'Continue'}</button
+    >{replace
+      ? 'I verified the new deployment. Replace and create invitation'
+      : question.enrolling
+        ? 'I verified the service. Continue'
+        : 'Continue'}</button
   >
 {:else}
   <form
@@ -165,17 +197,19 @@
     }}
   >
     <fieldset disabled={pending}>
-      <Purpose bind:pairing />
+      {#if !replace}<Purpose bind:pairing />{/if}
       <label
         >Action <select
-          bind:value={issue}
+          bind:value={action}
           onchange={() => {
-            link = '';
+            link = pairing = '';
+            deployment = '';
             allowPrivate = false;
           }}
         >
-          <option value={true}>Create invitation</option>
-          <option value={false}>Use invitation</option>
+          <option value="issue">Create invitation</option>
+          <option value="join">Use invitation</option>
+          <option value="replace">Replace deployment and create invitation</option>
         </select></label
       >
       {#if issue}
@@ -215,10 +249,13 @@
         /></label
       >
       <label
-        >Service public identity in Base64, required for a new installation
-        <textarea spellcheck="false" bind:value={deployment}></textarea>
+        >Service public identity in Base64, required for enrollment or replacement
+        <textarea required={replace} spellcheck="false" bind:value={deployment}></textarea>
       </label>
-      <p>Obtain the full identity independently from the service operator.</p>
+      <p>
+        Obtain the operator’s <code>-public-identity</code> output independently.
+        {#if replace}Select the existing installation ID to replace.{/if}
+      </p>
       <label
         ><input type="checkbox" bind:checked={allowPrivate} /> Allow private and shared-carrier peers
         for this UDP broker when my mapping is also private or shared</label

@@ -32,6 +32,8 @@
   let expires = $state(0);
   let fromInvite = $state(false);
   let installation = $state('');
+  let replaced = $state('');
+  let replacing = $state(false);
   let relayAddress = $state('');
   let deny = $state(false);
   let opening = $state(false);
@@ -79,6 +81,7 @@
       broker = fromInvite = false;
       relayAddress = installation = '';
     }
+    replacing = false;
     expires = 0;
     live = opening = interrupted = pending = paired = false;
     pairing = '';
@@ -100,13 +103,15 @@
     messages = [...messages.slice(-99), { who, text }];
   }
 
-  function invited(h: Chat, ref: string, issued: boolean) {
+  function invited(h: Chat, ref: string, issued: boolean, replacement: boolean) {
+    replacing = replacement;
     inviting = false;
     opening = fromInvite = true;
     broker = h.address.startsWith('udp://');
     transport = broker ? 'tcp' : 'relay';
     listen = issued;
     installation = ref;
+    replaced = '';
     relayAddress = h.address;
     handle = h;
     status = 'Contacting service';
@@ -116,8 +121,13 @@
 
   function cancelChat() {
     const unconfirmed = opening && (broker || fromInvite);
+    const uncertain = replacing;
     reset();
     if (unconfirmed) status = 'Canceled locally. Remote cancellation is unconfirmed.';
+    if (uncertain) {
+      routeRevision++;
+      status += ' The new deployment may already be saved. Check its fingerprint before retrying.';
+    }
   }
 
   async function read(h: Chat) {
@@ -127,6 +137,11 @@
         if (handle?.chat_id !== e.chat_id || e.profile_id !== profile || e.contact_id !== contact)
           return;
         switch (e.kind) {
+          case 'deployment_replaced':
+            replacing = false;
+            replaced = installation;
+            routeRevision++;
+            break;
           case 'invitation_ready':
             expires = e.expires;
             status = 'Ready to share';
@@ -440,6 +455,11 @@
     {#if !interrupted}
       <button onclick={() => (inviting = true)}>Create or use an invitation</button>
     {/if}
+  {/if}
+  {#if replaced}
+    <p role="status">
+      Deployment {replaced} was replaced. Its previous relay and broker routes are inactive.
+    </p>
   {/if}
   <p role="status">{status}</p>
   {#if check}

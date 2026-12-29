@@ -19,6 +19,7 @@
     "expires": { "type": "integer", "minimum": 0 },
     "kind": {
       "enum": [
+        "deployment_replaced",
         "invitation_ready",
         "broker_uncertain",
         "broker_busy",

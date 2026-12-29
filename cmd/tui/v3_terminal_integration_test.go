@@ -121,17 +121,25 @@ func (u *v3Terminal) quit() {
 	require.New(u.t).NoError(<-u.done)
 }
 
-// The peer has only the v3 stdio contract. Use a real TCP carrier and
-// interrupt it outside both processes.
-func TestV3TerminalDaemon(t *testing.T) {
+type params = map[string]any
+
+func buildV3Peer(t *testing.T) string {
+	t.Helper()
 	a := require.New(t)
 	binary := filepath.Join(t.TempDir(), "peer.test.exe")
 	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, "-tags", "kamune_v3_integration", ".")
 	build.Dir = "../daemon"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
-	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
-	defer stop()
+	return binary
+}
+
+func startV3Peer(t *testing.T, ctx context.Context, binary string) (
+	func(string, any, any), func(string, any), func(),
+) {
+	t.Helper()
+	a := require.New(t)
+	ctx, stop := context.WithCancel(ctx)
 	peer := exec.CommandContext(ctx, binary, "-test.run=^TestV3DaemonProcess$")
 	peer.Env = append(os.Environ(), "KAMUNE_V3_DAEMON_PROCESS=1")
 	peer.Stderr = os.Stderr
@@ -140,7 +148,8 @@ func TestV3TerminalDaemon(t *testing.T) {
 	stream, err := peer.StdoutPipe()
 	a.NoError(err)
 	a.NoError(peer.Start())
-	defer func() {
+	closePeer := func() {
+		defer stop()
 		_ = in.Close()
 		if t.Failed() {
 			stop()
@@ -149,8 +158,7 @@ func TestV3TerminalDaemon(t *testing.T) {
 		}
 		_, _ = io.Copy(io.Discard, stream)
 		a.NoError(peer.Wait())
-	}()
-	type params = map[string]any
+	}
 	type event struct {
 		Evt  string
 		Data json.RawMessage
@@ -173,12 +181,27 @@ func TestV3TerminalDaemon(t *testing.T) {
 	call := func(name string, args any, dst any) {
 		t.Helper()
 		a.NoError(enc.Encode(params{"type": "cmd", "id": "test", "cmd": name, "params": args}))
-		if name == "open_storage" {
+		if name == "open_storage" && args.(params)["mode"] == "incognito" || name == "submit_passphrase" {
 			read("ready", dst)
 		} else {
 			read("response", dst)
 		}
 	}
+	return call, read, closePeer
+}
+
+// The peer has only the v3 stdio contract. Use a real TCP carrier and
+// interrupt it outside both processes.
+func TestV3TerminalDaemon(t *testing.T) {
+	a := require.New(t)
+	binary := buildV3Peer(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "public")
+	t.Setenv("KAMUNE_V3_RELAY_ENDPOINT", "")
+	t.Setenv("KAMUNE_V3_RELAY_KEY_FILE", "")
+	call, read, closePeer := startV3Peer(t, ctx, binary)
+	defer closePeer()
 	var ready client.V3Ready
 	call("open_storage", params{"mode": "incognito", "path": ""}, &ready)
 	var h client.V3ChatHandle

@@ -40,7 +40,7 @@ type Relay struct {
 
 func NewRelay(t *testing.T) *Relay {
 	t.Helper()
-	return newRelay(t, false)
+	return newRelay(t, false, 41)
 }
 
 // During automatic rediscovery a dialer can issue many short-lived
@@ -48,14 +48,20 @@ func NewRelay(t *testing.T) *Relay {
 // legs only, without backpressure from the manual test event queue.
 func NewWorkflowRelay(t *testing.T) *Relay {
 	t.Helper()
-	return newRelay(t, true)
+	return newRelay(t, true, 41)
 }
 
-func newRelay(t *testing.T, automatic bool) *Relay {
+// NewReplacementRelay has a different public identity and endpoint.
+func NewReplacementRelay(t *testing.T) *Relay {
+	t.Helper()
+	return newRelay(t, true, 43)
+}
+
+func newRelay(t *testing.T, automatic bool, seed byte) *Relay {
 	t.Helper()
 	a := require.New(t)
 	d, err := peercred.DeploymentFromSeeds(
-		bytes.Repeat([]byte{41}, 32), bytes.Repeat([]byte{42}, 32))
+		bytes.Repeat([]byte{seed}, 32), bytes.Repeat([]byte{seed + 1}, 32))
 	a.NoError(err)
 	t.Cleanup(d.Close)
 	h, err := relayhub.New(relayhub.Limits{Sessions: 16, Queue: 8,

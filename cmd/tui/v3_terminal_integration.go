@@ -128,6 +128,7 @@ type v3Screen struct {
 	handle    client.V3ChatHandle
 
 	contact, draft, status, body, share, warning string
+	deploymentNotice                             string
 	route                                        client.V3ChatRequest
 	width, height, scroll                        int
 
@@ -343,6 +344,9 @@ func (m *v3Screen) View() string {
 	title += " · /help · /quit"
 	if m.contact != "" {
 		title += "\nContact " + m.contact
+	}
+	if m.deploymentNotice != "" {
+		title += "\n" + m.deploymentNotice
 	}
 	if m.warning != "" {
 		title += "\n" + m.warning

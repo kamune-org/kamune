@@ -4,6 +4,28 @@ Interactive terminal user interface for Kamune. Supports direct TCP and
 relay-based connections, peer verification by numeric fingerprint, and chat
 history browsing.
 
+## Guarded v3 relay setup
+
+Only the integration build exercises the v3 workflow below. Configure
+[relay access](../relay/README.md#access-settings-for-guarded-v3-clients)
+before starting the client. The terminal supports relay invitations only.
+
+Use a nonzero local installation ID of 32 lowercase hex digits. Obtain
+the full Base64 public identity from the operator's `-public-identity`
+output and the constrained URL from `-identity`. Verify all four
+fingerprint sentences over an independently authenticated channel.
+
+- `/invite INSTALLATION IDENTITY URL MINUTES` creates an invitation.
+- `/join INSTALLATION IDENTITY` prompts privately for a link.
+- `/replace-deployment INSTALLATION NEW-IDENTITY URL MINUTES` shows the
+  previous and new fingerprints. Confirm with the displayed `rotate`
+  challenge to replace the selected installation and start a new
+  invitation. Canceling the invitation cannot undo a saved replacement.
+
+For ordinary use of a verified installation, enter `-` for the identity.
+Use `/share` only when ready to disclose the one-time link. Peer
+verification and pairing remain separate decisions.
+
 ## Usage
 
 `cmd/tui` is a Go module of its own, so run it from its directory:

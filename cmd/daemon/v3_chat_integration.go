@@ -84,6 +84,17 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		result, err = v.storage.StartPaired(
 			r.ProfileID, r.ContactID, r.Service, r.DenyFallback,
 		)
+	case "begin_deployment_replacement":
+		var r client.V3DeploymentRequest
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"installation": &r.Installation, "deployment": &r.Deployment,
+			"address": &r.Address, "expires": &r.Expires,
+			"allow_private_peers": &r.AllowPrivatePeers,
+		}) {
+			return
+		}
+		result, err = v.storage.BeginDeploymentReplacement(r)
 	case "begin_invitation":
 		var r client.V3InvitationRequest
 		var link string
@@ -97,7 +108,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 			return
 		}
 		result, err = v.storage.BeginInvitation(r, link)
-	case "confirm_invitation":
+	case "confirm_invitation", "confirm_deployment_replacement":
 		var r v3RevokeAnswer
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "request_id": &r.RequestID,
@@ -105,9 +116,11 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}) {
 			return
 		}
-		result, err = v.storage.ConfirmInvitation(
-			r.ProfileID, r.RequestID, r.Accepted,
-		)
+		confirm := v.storage.ConfirmInvitation
+		if cmd.CMD == "confirm_deployment_replacement" {
+			confirm = v.storage.ConfirmDeploymentReplacement
+		}
+		result, err = confirm(r.ProfileID, r.RequestID, r.Accepted)
 		if !r.Accepted {
 			result = MapS{"status": "declined"}
 		}

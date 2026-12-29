@@ -45,6 +45,8 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		body any
 	}{
 		{"commands/begin_invitation", client.V3InvitationRequest{}},
+		{"commands/begin_deployment_replacement", client.V3DeploymentRequest{}},
+		{"commands/confirm_deployment_replacement", v3RevokeAnswer{}},
 		{"commands/confirm_invitation", v3RevokeAnswer{}},
 		{"commands/share_invitation", v3ShareParams{}},
 		{"commands/resume_broker", v3ResumeParams{}},

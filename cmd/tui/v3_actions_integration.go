@@ -19,6 +19,7 @@ const v3Help = `/new · /contacts · /select CONTACT · /identity
 /listen IP:PORT [recovery|recheck] · /dial IP:PORT [recovery|recheck]
 /relay-listen INSTALLATION URL · /relay-dial INSTALLATION URL
 /invite INSTALLATION IDENTITY URL MINUTES [recovery|recheck]
+/replace-deployment INSTALLATION NEW-IDENTITY URL MINUTES
 /join INSTALLATION IDENTITY [recovery|recheck] then paste privately
 Choose a nonzero local installation ID (32 lowercase hex digits).
 Use the full Base64 deployment identity from the operator.
@@ -197,7 +198,7 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 		return nil, bad
 	}
 	switch args[0] {
-	case "/invite", "/join":
+	case "/invite", "/join", "/replace-deployment":
 		return nil, m.invitation(args)
 	case "/revoke":
 		if len(args) != 1 {
@@ -246,12 +247,13 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 type v3Hide string
 
 func (m *v3Screen) invitation(args []string) error {
-	issue := args[0] == "/invite"
+	replace := args[0] == "/replace-deployment"
+	issue := args[0] == "/invite" || replace
 	want := 3
 	if issue {
 		want = 5
 	}
-	if len(args) < want || len(args) > want+1 {
+	if len(args) < want || len(args) > want+1 || replace && len(args) != want {
 		return client.ErrV3Request
 	}
 	r := client.V3InvitationRequest{ProfileID: m.ready.ProfileID,
@@ -272,6 +274,18 @@ func (m *v3Screen) invitation(args []string) error {
 	}
 	r.Address = args[3]
 	r.Expires = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	if replace {
+		q, err := m.client.BeginDeploymentReplacement(client.V3DeploymentRequest{
+			ProfileID: r.ProfileID, ContactID: r.ContactID,
+			Installation: r.Installation, Deployment: r.Deployment,
+			Address: r.Address, Expires: r.Expires,
+		})
+		if err != nil {
+			return err
+		}
+		m.presentInvitation(q)
+		return nil
+	}
 	return m.reviewInvitation(r, "")
 }
 
@@ -282,6 +296,11 @@ func (m *v3Screen) reviewInvitation(
 	if err != nil {
 		return err
 	}
+	m.presentInvitation(q)
+	return nil
+}
+
+func (m *v3Screen) presentInvitation(q client.V3InvitationQuestion) {
 	action := "Join"
 	if q.Issue {
 		action = "Create"
@@ -289,23 +308,34 @@ func (m *v3Screen) reviewInvitation(
 	text := fmt.Sprintf("%s relay invitation for %s\n%s\nExpires %s\n",
 		action, q.ContactID, q.Address,
 		time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
+	text += "Installation " + q.Installation + "\n"
+	confirm, word := m.client.ConfirmInvitation, "approve"
+	label := "Relay fingerprint"
+	if q.Previous != "" {
+		confirm, word = m.client.ConfirmDeploymentReplacement, "rotate"
+		text += "Replace deployment and retire old relay and broker routes.\n" +
+			"Peer pairings remain. Verify all four new sentences independently.\n" +
+			"Canceling an invitation cannot undo a saved replacement.\n" +
+			"Previous relay fingerprint\n" + q.Previous + "\n"
+		label = "New relay fingerprint"
+	}
 	if q.Pairing != "" {
 		text += "Pairing operation " + q.Pairing + "\n"
 	}
 	if q.Enrolling {
 		text += "Verify this relay independently before trusting it.\n"
 	}
-	text += "Relay fingerprint\n" + q.Deployment +
+	text += label + "\n" + q.Deployment +
 		"\nInviter fingerprint\n" + q.Inviter + "\nVerify the peer separately."
-	m.ask(text, "approve", q.ID, func(ok bool) (tea.Cmd, error) {
-		h, err := m.client.ConfirmInvitation(r.ProfileID, q.ID, ok)
+	profile := m.ready.ProfileID
+	m.ask(text, word, q.ID, func(ok bool) (tea.Cmd, error) {
+		h, err := confirm(profile, q.ID, ok)
 		if err != nil || !ok {
 			return nil, err
 		}
 		return m.attach(h, client.V3ChatRequest{
 			ProfileID: h.ProfileID, ContactID: h.ContactID, Address: h.Address,
-			RelayInstallation: r.Installation, Listen: q.Issue, DenyFallback: true,
+			RelayInstallation: q.Installation, Listen: q.Issue, DenyFallback: true,
 		}), nil
 	})
-	return nil
 }

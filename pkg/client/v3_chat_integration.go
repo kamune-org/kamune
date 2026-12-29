@@ -352,7 +352,8 @@ func (x *v3Chat) run(
 	x.offer.Store(nil)
 	if err != nil {
 		kind := failureKind(err)
-		if x.route != nil && errors.Is(err, engine.ErrV3ServiceTrust) {
+		if (x.route != nil || x.invitation) &&
+			errors.Is(err, engine.ErrV3ServiceTrust) {
 			kind = "service_untrusted"
 		}
 		x.emit(V3ChatEvent{Kind: kind})

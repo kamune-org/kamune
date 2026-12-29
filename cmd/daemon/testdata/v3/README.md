@@ -29,6 +29,24 @@ Use `share_invitation` only for explicit sharing. Keep links and credentials
 out of logs. The caller configures relay access locally. Private access
 requires the exact authorized endpoint. No stdio command sets that policy.
 
+For first enrollment, obtain the public identity from the operator's
+`-public-identity` output and verify all four deployment sentences through
+an authenticated channel. An invitation alone cannot establish this trust.
+
+Use `begin_deployment_replacement` only for an explicitly selected local
+installation and a fresh listening invitation. Review both deployment
+fingerprints, the endpoint and the service role. Replacement retires old
+relay and broker authorizations together. Respond to the exact request with
+`confirm_deployment_replacement`. Ordinary invitation approval cannot answer
+it. A successful response starts setup. Only `deployment_replaced` reports
+a committed replacement. Even if the invitation subsequently fails, the
+pin can already have changed. Wait for `invitation_ready` before sharing.
+Closing a pending attempt can discard the notice. Check the stored
+fingerprint before retrying. Cancellation never rolls back a saved pin.
+
+See the [local relay settings](../../../relay/README.md#access-settings-for-guarded-v3-clients).
+The process reads them before the first stdio command.
+
 Send `shutdown` with empty parameters and drain output until its final
 response or error. Closing stdin also ends the process and cancels all
 pending work. Only test binaries expose this path while the client switch

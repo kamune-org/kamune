@@ -55,6 +55,8 @@ func (p prompter) nextChatV3(
 func v3EventText(e client.V3ChatEvent) (string, string) {
 	var text, decline string
 	switch e.Kind {
+	case "deployment_replaced":
+		text = "Deployment replaced. Old relay and broker routes retired."
 	case "invitation_ready":
 		text = "Ready to share. Expires " +
 			time.Unix(int64(e.Expires), 0).UTC().Format(time.RFC3339)

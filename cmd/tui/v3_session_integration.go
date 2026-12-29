@@ -36,6 +36,7 @@ func (m *v3Screen) attach(
 	h client.V3ChatHandle, r client.V3ChatRequest,
 ) tea.Cmd {
 	m.handle, m.route = h, r
+	m.deploymentNotice = ""
 	if r.Previous == "" {
 		m.body = ""
 	}
@@ -115,6 +116,8 @@ func (m *v3Screen) receive(v v3Event) tea.Cmd {
 		return m.next()
 	}
 	switch e.Kind {
+	case "deployment_replaced":
+		m.deploymentNotice = text
 	case "invitation_ready":
 		m.expiry = time.Unix(int64(e.Expires), 0)
 		m.status = text + " · /share"

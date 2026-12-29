@@ -16,7 +16,7 @@ import (
 func v3Window(
 	ctx context.Context, bundle fs.FS, relay relayconn.V3TestClient,
 ) (application.Options, error) {
-	if err := relay.Access.Check(); err != nil {
+	if err := relay.Check(); err != nil {
 		return application.Options{}, err
 	}
 	service, err := newV3Service(ctx, relay)

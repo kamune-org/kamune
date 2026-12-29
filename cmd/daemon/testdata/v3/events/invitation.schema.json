@@ -4,6 +4,9 @@
   "title": "invitation data",
   "type": "object",
   "properties": {
+    "installation": { "type": "string", "pattern": "^(?!0{32}$)[0-9a-f]{32}$" },
+    "service": { "enum": ["relay", "broker"] },
+    "previous_deployment_fingerprint": { "type": "string" },
     "pairing": { "enum": ["", "recheck", "recovery"] },
     "contact_id": {
       "type": "string",
@@ -37,6 +40,9 @@
     }
   },
   "required": [
+    "installation",
+    "service",
+    "previous_deployment_fingerprint",
     "pairing",
     "contact_id",
     "address",

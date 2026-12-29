@@ -36,7 +36,22 @@ type V3InvitationRequest struct {
 	AllowPrivatePeers bool   `json:"allow_private_peers"`
 }
 
+// Replacement never accepts a bearer, background route or pairing intent.
+// The one-time listener is a new operation at the selected installation.
+type V3DeploymentRequest struct {
+	ProfileID         string `json:"profile_id"`
+	ContactID         string `json:"contact_id"`
+	Installation      string `json:"installation"`
+	Address           string `json:"address"`
+	Deployment        string `json:"deployment"`
+	Expires           int64  `json:"expires"`
+	AllowPrivatePeers bool   `json:"allow_private_peers"`
+}
+
 type V3InvitationQuestion struct {
+	Installation      string `json:"installation"`
+	Service           string `json:"service"`
+	Previous          string `json:"previous_deployment_fingerprint"`
 	Pairing           string `json:"pairing"`
 	ID                string `json:"request_id"`
 	ContactID         string `json:"contact_id"`
@@ -139,8 +154,18 @@ func (i *v3Invitation) inspect(
 	return view, pin, err
 }
 
-func (i *v3Invitation) identify(text string) error {
+func (i *v3Invitation) identify(text string, replace bool) error {
 	id := i.service.Identity()
+	if replace {
+		if text == "" || i.service.Number() == 0 {
+			return ErrV3Request
+		}
+		old, err := id.DeploymentFingerprint()
+		if err != nil {
+			return ErrV3Request
+		}
+		i.q.Previous = fingerprint.EnglishV1(old)
+	}
 	if text != "" {
 		if len(text) != base64.StdEncoding.EncodedLen(attest.PublicIdentitySize) {
 			return ErrV3Request
@@ -150,7 +175,11 @@ func (i *v3Invitation) identify(text string) error {
 			return ErrV3Request
 		}
 		candidate, err := attest.ParsePublicIdentity(raw)
-		if err != nil || i.service.Number() != 0 && candidate != id {
+		if err != nil {
+			return ErrV3Request
+		}
+		if replace && candidate == id ||
+			!replace && i.service.Number() != 0 && candidate != id {
 			return ErrV3Request
 		}
 		id = candidate
@@ -175,6 +204,23 @@ func (i *v3Invitation) identify(text string) error {
 func (c *V3Client) BeginInvitation(
 	r V3InvitationRequest, link string,
 ) (V3InvitationQuestion, error) {
+	return c.beginInvitation(r, link, false)
+}
+
+func (c *V3Client) BeginDeploymentReplacement(
+	r V3DeploymentRequest,
+) (V3InvitationQuestion, error) {
+	return c.beginInvitation(V3InvitationRequest{
+		ProfileID: r.ProfileID, ContactID: r.ContactID, Issue: true,
+		Installation: r.Installation, Deployment: r.Deployment,
+		Address: r.Address, Expires: r.Expires,
+		AllowPrivatePeers: r.AllowPrivatePeers,
+	}, "", true)
+}
+
+func (c *V3Client) beginInvitation(
+	r V3InvitationRequest, link string, replace bool,
+) (V3InvitationQuestion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var zero V3InvitationQuestion
@@ -189,6 +235,7 @@ func (c *V3Client) BeginInvitation(
 	}
 	i := &v3Invitation{ref: servicepin.Installation(ref)}
 	i.q = V3InvitationQuestion{ID: localID(), ContactID: r.ContactID,
+		Installation: r.Installation, Service: "relay",
 		Pairing: r.Pairing,
 		Issue:   r.Issue, AllowPrivatePeers: r.AllowPrivatePeers}
 	now := time.Now()
@@ -201,6 +248,7 @@ func (c *V3Client) BeginInvitation(
 		}
 	}()
 	if i.addr.Key().Transport() == serviceaddr.UDP {
+		i.q.Service = "broker"
 		if c.application == Terminal {
 			return zero, ErrV3Request
 		}
@@ -231,7 +279,7 @@ func (c *V3Client) BeginInvitation(
 			}
 		}
 	}
-	if err := i.identify(r.Deployment); err != nil {
+	if err := i.identify(r.Deployment, replace); err != nil {
 		return zero, err
 	}
 	i.q.Address = i.addr.String()
@@ -251,6 +299,18 @@ func (c *V3Client) BeginInvitation(
 func (c *V3Client) ConfirmInvitation(
 	profile, id string, accepted bool,
 ) (V3ChatHandle, error) {
+	return c.confirmInvitation(profile, id, accepted, false)
+}
+
+func (c *V3Client) ConfirmDeploymentReplacement(
+	profile, id string, accepted bool,
+) (V3ChatHandle, error) {
+	return c.confirmInvitation(profile, id, accepted, true)
+}
+
+func (c *V3Client) confirmInvitation(
+	profile, id string, accepted, replace bool,
+) (V3ChatHandle, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var zero V3ChatHandle
@@ -259,6 +319,10 @@ func (c *V3Client) ConfirmInvitation(
 		return zero, ErrV3Selection
 	}
 	i := p.invite
+	if (i.q.Previous != "") != replace {
+		p.clearInvitation()
+		return zero, ErrV3Selection
+	}
 	if !accepted {
 		p.clearInvitation()
 		return zero, nil
@@ -273,6 +337,10 @@ func (c *V3Client) ConfirmInvitation(
 		!time.Now().Before(i.until) || !time.Now().Before(i.approveBy) ||
 		!i.timer.Stop() {
 		return zero, ErrV3Selection
+	}
+	review, err := p.owner.ReviewService(view, i.deployment, replace)
+	if err != nil {
+		return zero, err
 	}
 	udp := i.addr.Key().Transport() == serviceaddr.UDP
 	r := V3ChatRequest{ProfileID: profile, ContactID: i.q.ContactID,
@@ -304,24 +372,34 @@ func (c *V3Client) ConfirmInvitation(
 			defer i.preview.Discard()
 			ctx = i.preview.Bind(ctx)
 		}
+		// Ready commits broker trust before the invitation can fail.
+		// Report the actual winner, including a late registration failure.
+		report := func() {
+			if replace && review.Committed() {
+				x.emit(V3ChatEvent{Kind: "deployment_replaced"})
+				replace = false
+			}
+		}
+		defer report()
 		ready := func(expires uint64, share func() (string, error)) {
+			report()
 			x.offer.Store(&v3Offer{share: share})
 			x.emit(V3ChatEvent{Kind: "invitation_ready", Expires: expires})
 		}
 		expiry := uint64(i.q.Expires)
 		if udp {
-			target := engine.V3TestBrokerTarget{Address: i.addr,
+			target := engine.V3TestBrokerTarget{Address: i.addr, Review: review,
 				Installation: i.ref, Role: engine.V3TestDial}
 			if r.Listen {
 				target.Role = engine.V3TestListen
 			}
 			chat, route, err := b.Invite(
-				ctx, x.app, target, i.deployment, expiry, nil, ready,
+				ctx, x.app, target, i.deployment, expiry, report, ready,
 			)
 			*x.route = route
 			return chat, err
 		}
-		target := engine.V3TestRelayTarget{Address: i.addr,
+		target := engine.V3TestRelayTarget{Address: i.addr, Review: review,
 			Installation: i.ref, Mode: relaywire.Join}
 		if r.Listen {
 			target.Mode = relaywire.Create
