@@ -135,14 +135,16 @@ type relayResult struct {
 func (b *relayPeers) invite(
 	ctx context.Context, target engine.V3TestRelayTarget,
 	deployment, expected attest.PublicIdentity, expiry uint64,
-	verify V3TestBrokerVerifier,
+	verify V3TestBrokerVerifier, advertised *engine.V3TestRelayOrigin,
 ) (string, <-chan relayResult, error) {
 	q, err := b.begin(ctx, listener, expected, verify)
 	if err != nil {
 		return "", nil, err
 	}
 	//nolint:contextcheck // begin derives the owner-cancellable child of ctx.
-	setup, err := b.services.Issue(q.x.ctx, target, deployment, expiry)
+	setup, err := b.services.IssueAt(
+		q.x.ctx, target, deployment, expiry, advertised,
+	)
 	if err != nil {
 		return "", nil, errors.Join(err, q.release())
 	}

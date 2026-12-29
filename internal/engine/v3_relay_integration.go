@@ -50,15 +50,16 @@ func (t V3TestRelayTarget) target() (v3ServiceTarget, error) {
 type V3TestRelaySetup struct{ setup *testRelaySetup }
 
 type testRelaySetup struct {
-	origin  V3TestRelayOrigin
-	epoch   <-chan struct{}
-	store   *v3Store
-	ticket  *v3Ticket
-	stop    context.CancelFunc
-	link    invitation.V3TestRelayLink
-	expiry  uint64
-	inviter [32]byte
-	mu      sync.Mutex // import erasure and opening
+	origin     V3TestRelayOrigin
+	advertised V3TestRelayOrigin
+	epoch      <-chan struct{}
+	store      *v3Store
+	ticket     *v3Ticket
+	stop       context.CancelFunc
+	link       invitation.V3TestRelayLink
+	expiry     uint64
+	inviter    [32]byte
+	mu         sync.Mutex // import erasure and opening
 }
 
 func (x V3TestRelaySetup) Cancel() {
@@ -98,12 +99,33 @@ func (b V3TestRelays) Issue(
 	ctx context.Context, t V3TestRelayTarget, prior attest.PublicIdentity,
 	expiry uint64,
 ) (V3TestRelaySetup, error) {
+	return b.IssueAt(ctx, t, prior, expiry, nil)
+}
+
+// IssueAt can advertise a second verified address of this installation.
+// The registration itself always uses the original local endpoint.
+func (b V3TestRelays) IssueAt(
+	ctx context.Context, t V3TestRelayTarget, prior attest.PublicIdentity,
+	expiry uint64, advertised *V3TestRelayOrigin,
+) (V3TestRelaySetup, error) {
 	if t.Automatic || t.Mode != relaywire.Create || expiry == 0 {
 		return V3TestRelaySetup{}, ErrV3ServiceTrust
+	}
+	if advertised != nil {
+		if b.store == nil || advertised.revision == nil {
+			return V3TestRelaySetup{}, ErrV3ServiceTrust
+		}
+		_, err := advertised.address(ctx, b.store, t.Installation, prior)
+		if err != nil {
+			return V3TestRelaySetup{}, err
+		}
 	}
 	x, err := b.Begin(ctx, t, prior)
 	if err == nil {
 		x.setup.expiry = expiry
+		if advertised != nil {
+			x.setup.advertised = *advertised
+		}
 	}
 	return x, err
 }

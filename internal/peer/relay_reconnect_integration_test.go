@@ -15,7 +15,7 @@ import (
 	"github.com/kamune-org/kamune/internal/relaywire"
 )
 
-func readyRelay(t *testing.T, r *relayRoute) {
+func readyRelay(t testing.TB, r *relayRoute) {
 	t.Helper()
 	select {
 	case <-r.waiting:
@@ -57,7 +57,7 @@ func relayChat(t *testing.T, ctx context.Context, l, d *relayRoute) (V3TestBroke
 	return y.chat, x
 }
 
-func waitRelayLoss(t *testing.T, chats ...V3TestBrokerChat) {
+func waitRelayLoss(t testing.TB, chats ...V3TestBrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	for _, c := range chats {

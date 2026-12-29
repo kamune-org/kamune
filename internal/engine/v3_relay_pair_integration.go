@@ -9,6 +9,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/internal/relaywire"
+	"github.com/kamune-org/kamune/internal/serviceaddr"
 	"github.com/kamune-org/kamune/internal/servicepin"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
@@ -26,6 +27,30 @@ func (x V3TestRelaySetup) Origin() V3TestRelayOrigin {
 
 func (a V3TestRelaySelection) Matches(o V3TestRelayOrigin) bool {
 	return o.revision != nil && a.current == *o.revision
+}
+
+// Only an adopted relay origin can be advertised. An imported link,
+// broker pin, foreign store or stale association confers no authority.
+func (o V3TestRelayOrigin) address(
+	ctx context.Context, store *v3Store, ref servicepin.Installation,
+	id attest.PublicIdentity,
+) (serviceaddr.Address, error) {
+	var zero serviceaddr.Address
+	r := o.revision
+	if r == nil || !r.Associated() || r.Installation() != ref ||
+		r.Identity() != id || r.Number() == 0 {
+		return zero, ErrV3ServiceTrust
+	}
+	now, err := store.servicePin(ctx, ref, r.Key())
+	if err != nil {
+		return zero, err
+	}
+	if now != *r {
+		return zero, ErrV3ServiceTrust
+	}
+	return serviceaddr.Parse(
+		r.Key().String(), serviceaddr.Relay, serviceaddr.Manual,
+	)
 }
 
 // One locally enabled direction on an already associated endpoint.

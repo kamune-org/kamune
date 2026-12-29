@@ -97,7 +97,14 @@ func (p *V3TestRelayRegistration) invitation(
 		return err
 	}
 	x := p.x
-	ep, err := x.target.address.Shared(fp)
+	address := x.target.address
+	if o := x.setup.advertised; o.revision != nil {
+		address, err = o.address(x.wire, x.setup.store, x.target.ref, id)
+		if err != nil {
+			return err
+		}
+	}
+	ep, err := address.Shared(fp)
 	if err != nil {
 		return err
 	}
