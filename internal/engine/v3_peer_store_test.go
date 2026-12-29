@@ -141,12 +141,21 @@ func testV3PeerBounds(t *testing.T, page int) {
 	}), peerstate.ErrCapacity)
 	service := fillServicesV3(t, s)
 	a.Len(readV3Leaf(t, s, "services"), 163853)
+	data := s.client
+	msg := V3Message{Stored: v3TestStart, Sent: v3TestStart, Data: make([]byte, 189<<10)}
+	a.NoError(data.appendChat(pin, s.ledger.Sessions[v3TestID(255)], msg))
+	a.NoError(s.saveClient(data))
+	a.Greater(len(readV3Leaf(t, s, "client")), 250<<10)
 	identities := [2]attest.PublicIdentity{syntheticV3Peer(t, 181), service.Identity()}
 	rewrites := 8
 	if os.Getpagesize() == page {
 		rewrites = 64
 	}
 	for i := range rewrites {
+		if i < 4 {
+			data.Settings[0].LocalName = fmt.Sprint(i)
+			a.NoError(s.saveClient(data))
+		}
 		service, err = s.commitService(t.Context(), service, servicepin.Replace, identities[i%2])
 		a.NoError(err, "replacement %d", i)
 		a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
@@ -168,6 +177,7 @@ func testV3PeerBounds(t *testing.T, page int) {
 	rev := pinSnapshot(t, next.pinsFor(pin.Contact))
 	a.Equal(service.Snapshot, serviceReadV3(t, next, service.Installation(), service.Key()).Snapshot)
 	a.Len(next.ledger.Sessions, 256)
+	a.Len(next.client.History, 1)
 	a.Len(next.ledger.Peers, 32)
 	for _, r := range next.ledger.Peers {
 		a.True(r.Blocked())

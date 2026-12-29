@@ -70,6 +70,7 @@ type recordState struct {
 	done            chan struct{}
 	settled         chan struct{} // owner has finished recording the end
 	released        func()
+	saveChat        func(bool, time.Time, []byte) error
 	pongs           chan [8]byte
 	probe           *challenge
 	pair            *pairLink
@@ -190,6 +191,7 @@ func (r records) retireLocked(why ending) func() {
 	released := r.released
 	r.released = nil
 	r.owner, r.attached = nil, attachment{}
+	r.saveChat = nil
 	return func() {
 		if released != nil {
 			defer released()
@@ -230,7 +232,13 @@ func (r records) send(route pb.Route, data []byte) error {
 func (r records) sealLocked(
 	route pb.Route, data []byte,
 ) ([]byte, func(), error) {
-	plain, err := r.out.prepare(r.local, route, data, time.Now())
+	return r.sealAt(route, data, time.Now())
+}
+
+func (r records) sealAt(
+	route pb.Route, data []byte, at time.Time,
+) ([]byte, func(), error) {
+	plain, err := r.out.prepare(r.local, route, data, at)
 	if err != nil {
 		if errors.Is(err, ErrRecordLimit) || errors.Is(err, peercred.ErrClosed) {
 			return nil, r.retireLocked(interrupted), err
@@ -301,7 +309,8 @@ func (r records) write(msg outbound) error {
 			return err
 		}
 	}
-	wire, cleanup, err := r.sealLocked(route, data)
+	sent := time.Now()
+	wire, cleanup, err := r.sealAt(route, data, sent)
 	if err != nil {
 		return err
 	}
@@ -323,6 +332,12 @@ func (r records) write(msg outbound) error {
 	}
 	if r.out == nil {
 		return ErrRetired
+	}
+	if route == chat && r.saveChat != nil {
+		if err := r.saveChat(true, sent, data); err != nil {
+			cleanup = r.retireLocked(interrupted)
+			return errors.Join(ErrRetired, err)
+		}
 	}
 	if offer != nil {
 		r.discovery.sent()
@@ -367,6 +382,15 @@ func (r records) read(evidence bool) (record, error) {
 		return record{}, err
 	}
 	switch rec.metadata.Route {
+	case chat:
+		if r.saveChat != nil {
+			sent := rec.metadata.Timestamp.AsTime()
+			if err := r.saveChat(false, sent, rec.data); err != nil {
+				cleanup = r.retireLocked(interrupted)
+				return record{}, errors.Join(ErrRetired, err)
+			}
+		}
+		return rec, nil
 	case pairing:
 		r.mu.Unlock()
 		step, err := r.pair.receive(rec.data)

@@ -228,7 +228,7 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		})
 	}
 
-	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins", "peers", "services"} {
+	for _, name := range []string{"format", "id", "salt", "wrapped", "identity", "ed25519", "mldsa65", "pins", "peers", "services", "client"} {
 		key := []byte(name)
 		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
 			return b.Delete(key)
@@ -237,6 +237,9 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 			return b.Put(key, b.Get(key)[1:])
 		})
 	}
+	mutate("pre-history store", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("format"), []byte{3, 1, 1, 4})
+	})
 	mutate("unknown schema", ErrV3Format, func(b *bolt.Bucket) error {
 		return b.Put([]byte("format"), []byte{4, 1, 1})
 	})

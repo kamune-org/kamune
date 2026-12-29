@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-settings",
+  "title": "settings data",
+  "type": "object",
+  "properties": {
+    "local_name": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "theme": {
+      "enum": [
+        "",
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    "log_level": {
+      "enum": [
+        "",
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ]
+    },
+    "disable_history": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "local_name",
+    "theme",
+    "log_level",
+    "disable_history"
+  ],
+  "additionalProperties": false
+}

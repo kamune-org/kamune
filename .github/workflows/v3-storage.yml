@@ -56,7 +56,7 @@ jobs:
       - name: Check protected broker registrations and trust
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile)' ./internal/engine
+          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile|Client|Replacement|Rotation)' ./internal/engine
           ./internal/invitation ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer

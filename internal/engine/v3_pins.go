@@ -33,12 +33,15 @@ type v3Store struct{ *v3Context }
 
 type v3Context struct {
 	db      v3Database
+	notice  chan struct{}
+	warning string
 	scope   *peerpin.Scope
 	pairUse map[peerpin.Contact]*v3PairEpoch
 	memory  v3PinTable
 	trust   v3Trust
 	v3Secrets
 	mu     sync.Mutex
+	app    uint8
 	closed bool
 }
 
@@ -77,6 +80,9 @@ func (s *v3Context) closeLocked() error {
 		return nil
 	}
 	s.closed = true
+	if s.notice != nil && s.warning == "" {
+		close(s.notice)
+	}
 	s.stopPairUse()
 	s.retireServices()
 	s.discard()

@@ -118,3 +118,70 @@ func (p prompter) replaceV3(
 	err = errors.Join(err, ctx.Err(), c.ConfirmReplacement(ctx, q.ID, accept))
 	return accept && err == nil, err
 }
+
+// Quote user-controlled text before writing it to the terminal.
+func (p prompter) historyV3(c *client.V3Client, id string) error {
+	h, err := c.History(id)
+	if err != nil {
+		return err
+	}
+	if h.Warning != "" {
+		if _, err := fmt.Fprintln(p.out, "Message not saved", h.Warning); err != nil {
+			return err
+		}
+	}
+	for _, t := range h.Conversations {
+		label := "Peer"
+		if t.Archived {
+			label = "Archived peer"
+		}
+		_, err := fmt.Fprintf(p.out, "%s fingerprint\n%s\n", label, t.Peer)
+		if err != nil {
+			return err
+		}
+		for i, m := range t.Messages {
+			if i > 0 && t.Messages[i-1].Owner != m.Owner {
+				if _, err = fmt.Fprintln(p.out, "Conversation continued"); err != nil {
+					return err
+				}
+			}
+			who := "Peer"
+			if m.Local {
+				who = "You"
+			}
+			if _, err := fmt.Fprintf(p.out, "%s %q\n", who, m.Data); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p prompter) settingsV3(c *client.V3Client, id string) error {
+	s, err := c.Settings(id, nil)
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprint(p.out, "Local display name: "); err != nil {
+		return err
+	}
+	s.LocalName, err = p.readLine()
+	if err != nil {
+		return err
+	}
+	if _, err = fmt.Fprint(p.out, "Store new messages? [yes/no] "); err != nil {
+		return err
+	}
+	answer, err := p.readLine()
+	if err != nil {
+		return err
+	}
+	switch answer {
+	case "yes", "no":
+		s.DisableHistory = answer == "no"
+	default:
+		return client.ErrV3Request
+	}
+	_, err = c.Settings(id, &s)
+	return err
+}

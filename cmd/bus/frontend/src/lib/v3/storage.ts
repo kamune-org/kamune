@@ -18,7 +18,35 @@ export type Replacement = {
   candidate_fingerprint: string;
 };
 
+export type Settings = {
+  local_name: string;
+  theme: string;
+  log_level: string;
+  disable_history: boolean;
+};
+
+export type History = {
+  warning: string;
+  conversations: {
+    session_id: string;
+    contact_id: string;
+    peer_fingerprint: string;
+    archived: boolean;
+    messages: {
+      stored: string;
+      sent: string;
+      data: string | number[];
+      owner: number;
+      local: boolean;
+    }[];
+  }[];
+};
+
 export interface V3Service {
+  History(profile: string): Promise<History>;
+  WaitHistoryWarning(profile: string): Promise<string>;
+  Settings(profile: string): Promise<Settings>;
+  SaveSettings(profile: string, settings: Settings): Promise<Settings>;
   BeginReplacement(request: {
     profile_id: string;
     contact_id: string;

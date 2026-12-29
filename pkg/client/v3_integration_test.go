@@ -21,7 +21,7 @@ import (
 func newClient(t *testing.T, keys V3Keychain) *V3Client {
 	t.Helper()
 	a := require.New(t)
-	c, err := NewV3(t.Context(), relayconn.V3TestClient{}, keys)
+	c, err := NewV3(t.Context(), Terminal, relayconn.V3TestClient{}, keys)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c

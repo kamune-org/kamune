@@ -49,6 +49,19 @@ the terminal and Bus test builds. It requires a Go test binary.
   Approval ends the affected chats and requires a fresh connection and
   fresh pairing. An ordinary verification answer cannot replace a pin.
 
+- Use `get_history` with the current `profile_id`. Continued connections
+  share a session ID. A new owner number marks a continuation. Messages
+  contain Base64 data and display timestamps. Replaced identities keep
+  separate read-only archives labelled with their original fingerprint.
+  The prototype stops saving when a whole message would exceed 1,024
+  entries or 256 KiB of encoded history. It preserves saved messages
+  and reports the first failure in a `history_warning` event with the
+  profile ID and code. The warning also appears on subsequent reads.
+- Use `get_settings` with `profile_id`, or `set_settings` with that ID
+  and the complete `settings` object. These preferences are local to the
+  daemon. Setting `disable_history` stops new saves without clearing
+  shared history or affecting session, pairing or verification state.
+
 Run the workflows from `cmd/daemon` with
 `go test -race -tags kamune_v3_integration -run '^TestV3' .`.
 

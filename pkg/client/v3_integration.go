@@ -60,19 +60,21 @@ type V3Keychain struct {
 type V3Client struct{ *v3ClientState }
 
 type v3ClientState struct {
-	ctx      context.Context
-	client   relayconn.V3TestClient
-	keychain V3Keychain
-	active   *V3Profile
-	answer   *peerprompt.Scope
-	replace  *replacement
-	pending  *V3Selection
-	mu       sync.Mutex
-	closed   bool
+	ctx         context.Context
+	client      relayconn.V3TestClient
+	keychain    V3Keychain
+	active      *V3Profile
+	answer      *peerprompt.Scope
+	replace     *replacement
+	pending     *V3Selection
+	mu          sync.Mutex
+	closed      bool
+	application uint8
 }
 
 func NewV3(
-	ctx context.Context, client relayconn.V3TestClient, keys V3Keychain,
+	ctx context.Context, application uint8,
+	client relayconn.V3TestClient, keys V3Keychain,
 ) (*V3Client, error) {
 	if !testing.Testing() {
 		return nil, engine.ErrV3TestOnly
@@ -80,7 +82,11 @@ func NewV3(
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return nil, err
 	}
-	return &V3Client{&v3ClientState{ctx: ctx, client: client, keychain: keys}}, nil
+	if application < Terminal || application > Daemon {
+		return nil, ErrV3Request
+	}
+	return &V3Client{&v3ClientState{ctx: ctx, application: application,
+		client: client, keychain: keys}}, nil
 }
 
 // A profile is one lifetime, even after reopening the same file.
@@ -339,6 +345,9 @@ func (s *V3Selection) unlock(pass []byte) (*V3Profile, error) {
 		return nil, err
 	}
 	c.pending = nil
+	if err := owner.Ledger.EnableClient(c.application); err != nil {
+		return nil, errors.Join(err, owner.Close())
+	}
 	app, err := peer.V3TestOpenApplication(c.ctx, owner, c.client)
 	if err != nil {
 		return nil, errors.Join(err, owner.Close())

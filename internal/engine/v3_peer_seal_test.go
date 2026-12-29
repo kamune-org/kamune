@@ -34,7 +34,7 @@ func TestV3SealedPeers(t *testing.T) {
 	peer := readV3Leaf(t, s, "peers")
 	a.Len(peer, 52+2236)
 	ad := valueAD([][]byte{[]byte(v3Bucket)}, []byte("peers"))
-	ad = append(ad, 3, 1, 1, 4)
+	ad = append(ad, 3, 1, 1, 5)
 	ad = append(ad, readV3Leaf(t, s, "id")...)
 	ad = append(ad, readV3Leaf(t, s, "salt")...)
 	local, err := s.key.Identity().MarshalBinary()

@@ -43,6 +43,12 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/get_history", v3ProfileParams{}},
+		{"commands/get_settings", v3ProfileParams{}},
+		{"commands/set_settings", v3SettingsParams{}},
+		{"events/settings", client.V3Settings{}},
+		{"events/history", client.V3History{}},
+		{"events/history_warning", v3HistoryWarning{}},
 		{"commands/replace_contact", client.V3ReplacementRequest{}},
 		{"commands/confirm_replacement", v3ReplacementAnswer{}},
 		{"events/replacement", client.V3ReplacementQuestion{}},
@@ -505,6 +511,10 @@ func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
 	a.False(applied["replaced"])
 	a.Equal(old.own(), v.pin(t))
 	a.NoError(left.chat.Send([]byte("still live")))
+	var prefs client.V3Settings
+	req := v3SettingsParams{ProfileID: info.ProfileID, Settings: client.V3Settings{LocalName: "secret display name", Theme: "dark", LogLevel: "info"}}
+	v.command(t, "set_settings", req, EvtResponse, &prefs)
+	a.Equal(req.Settings, prefs)
 	v.command(t, "replace_contact", r, EvtResponse, &prompt)
 	accept := v3ReplacementAnswer{ID: prompt.ID, Accepted: true}
 	v.command(t, "confirm_replacement", accept, EvtResponse, &applied)
@@ -523,4 +533,24 @@ func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
 	reopened := openV3App(t, path, relay)
 	a.Equal(next.own(), reopened.contact(t, v.ref).pin(t))
 	reopened.command(t, "replace_contact", r, EvtError, &failure)
+	reopened.command(t, "set_settings", req, EvtError, &failure)
+	current, err := reopened.profile.Ready()
+	a.NoError(err)
+	params := v3ProfileParams{ProfileID: current.ProfileID}
+	reopened.command(t, "get_settings", params, EvtResponse, &prefs)
+	a.Equal(req.Settings, prefs)
+	var h client.V3History
+	reopened.command(t, "get_history", params, EvtResponse, &h)
+	a.Len(h.Conversations, 2)
+	archive, live := h.Conversations[0], h.Conversations[1]
+	a.True(archive.Archived)
+	a.Equal(prompt.Previous, archive.Peer)
+	a.Len(archive.Messages, 1)
+	a.Equal("still live", string(archive.Messages[0].Data))
+	a.False(live.Archived)
+	a.Equal(prompt.Candidate, live.Peer)
+	a.Len(live.Messages, 2)
+	a.True(live.Messages[0].Local)
+	a.False(live.Messages[1].Local)
+	a.NotEqual(archive.SessionID, live.SessionID)
 }

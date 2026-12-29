@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-history_warning",
+  "title": "history_warning data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "code": {
+      "enum": [
+        "history_full",
+        "history_save_failed"
+      ]
+    }
+  },
+  "required": [
+    "profile_id",
+    "code"
+  ],
+  "additionalProperties": false
+}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 
@@ -20,7 +21,7 @@ type v3Daemon struct {
 }
 
 func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
-	c, err := client.NewV3(d.ctx, relay, client.V3Keychain{
+	c, err := client.NewV3(d.ctx, client.Daemon, relay, client.V3Keychain{
 		Get: keyring.Get, Set: keyring.Set,
 	})
 	if err != nil {
@@ -79,6 +80,9 @@ func (v *v3Daemon) handleLine(line []byte) {
 			v.submit(cmd.ID, p)
 			return
 		}
+	case "get_history", "get_settings", "set_settings":
+		v.localData(cmd)
+		return
 	case "replace_contact":
 		var r client.V3ReplacementRequest
 		params := map[string]any{"profile_id": &r.ProfileID,
@@ -135,6 +139,17 @@ func (v *v3Daemon) submit(id ID, p v3SubmitParams) {
 		return
 	}
 	v.d.emit(EvtReady, id, ready)
+	go func() {
+		code, err := v.storage.WaitHistoryWarning(v.d.ctx, p.ID)
+		if err == nil {
+			v.d.emit("history_warning", "", v3HistoryWarning{p.ID, code})
+		}
+	}()
+}
+
+type v3HistoryWarning struct {
+	ProfileID string `json:"profile_id"`
+	Code      string `json:"code"`
 }
 
 func (v *v3Daemon) fail(id ID, err error) {
@@ -156,4 +171,48 @@ func (v *v3Daemon) fail(id ID, err error) {
 		code = "storage_missing"
 	}
 	v.d.emitError(id, code, "could not open the selected v3 store")
+}
+
+type v3ProfileParams struct {
+	ProfileID string `json:"profile_id"`
+}
+
+type v3SettingsParams struct {
+	ProfileID string            `json:"profile_id"`
+	Settings  client.V3Settings `json:"settings"`
+}
+
+func (v *v3Daemon) localData(cmd Command) {
+	var profile string
+	var raw json.RawMessage
+	fields := map[string]any{"profile_id": &profile}
+	if cmd.CMD == "set_settings" {
+		fields["settings"] = &raw
+	}
+	if !v3Fields(cmd.Params, fields) || len(fields) != 0 {
+		v.d.emitError(cmd.ID, "invalid_params", "invalid profile parameters")
+		return
+	}
+	var next *client.V3Settings
+	if raw != nil {
+		next = new(client.V3Settings)
+		fields = map[string]any{"local_name": &next.LocalName, "theme": &next.Theme,
+			"log_level": &next.LogLevel, "disable_history": &next.DisableHistory}
+		if !v3Fields(raw, fields) || len(fields) != 0 || !next.Valid() {
+			v.d.emitError(cmd.ID, "invalid_params", "invalid settings")
+			return
+		}
+	}
+	var result any
+	var err error
+	if cmd.CMD == "get_history" {
+		result, err = v.storage.History(profile)
+	} else {
+		result, err = v.storage.Settings(profile, next)
+	}
+	if err != nil {
+		v.d.emitError(cmd.ID, "profile_unavailable", "check the selected profile")
+		return
+	}
+	v.d.emit(EvtResponse, cmd.ID, result)
 }

@@ -24,7 +24,7 @@ import (
 func terminalV3(t *testing.T) *client.V3Client {
 	t.Helper()
 	a := require.New(t)
-	c, err := client.NewV3(t.Context(), relayconn.V3TestClient{}, client.V3Keychain{})
+	c, err := client.NewV3(t.Context(), client.Terminal, relayconn.V3TestClient{}, client.V3Keychain{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c
@@ -111,6 +111,13 @@ func TestV3TerminalChat(t *testing.T) {
 	a.NoError(err)
 	remote, err := other.Ready()
 	a.NoError(err)
+	a.NoError(p.historyV3(terminal, own.ProfileID))
+	a.Contains(left.String(), "terminal chat")
+	prefs := scripted(&left, nil, []string{"local", "no"})
+	a.NoError(prefs.settingsV3(terminal, own.ProfileID))
+	settings, err := terminal.Settings(own.ProfileID, nil)
+	a.NoError(err)
+	a.True(settings.DisableHistory)
 	a.Contains(left.String(), "Your fingerprint\n"+own.OwnFingerprint)
 	a.Contains(left.String(), "Peer fingerprint\n"+remote.OwnFingerprint)
 	a.Contains(right.String(), "Peer fingerprint\n"+own.OwnFingerprint)

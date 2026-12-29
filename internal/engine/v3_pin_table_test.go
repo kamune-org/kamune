@@ -36,7 +36,7 @@ func v3PinEntry(t testing.TB, ref byte, id attest.PublicIdentity) []byte {
 
 func TestV3PinLayout(t *testing.T) {
 	a := require.New(t)
-	a.Equal([]byte{3, 1, 1, 4}, []byte(v3Format))
+	a.Equal([]byte{3, 1, 1, 5}, []byte(v3Format))
 	a.Equal(2010, v3EntrySize)
 	for size := range 65536 {
 		a.Equal(size >= 41 && size <= 64361 && (size-41)%2010 == 0, validV3PinSize(size))
@@ -74,7 +74,7 @@ func TestV3SealedPinRefusals(t *testing.T) {
 	a.NoError(db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(v3Bucket))
 		expected = valueAD([][]byte{[]byte(v3Bucket)}, []byte("pins"))
-		expected = append(expected, 3, 1, 1, 4)
+		expected = append(expected, 3, 1, 1, 5)
 		expected = append(expected, b.Get([]byte("id"))...)
 		expected = append(expected, b.Get([]byte("salt"))...)
 		expected = append(expected, local...)

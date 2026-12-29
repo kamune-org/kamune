@@ -189,3 +189,36 @@ func TestV3DirectReopenAndRevoke(t *testing.T) {
 	_, err = dial.begin(t.Context(), dialer, id, false)
 	a.ErrorIs(err, peerstate.ErrEligibility)
 }
+
+func TestV3ClientHistoryContinues(t *testing.T) {
+	a := require.New(t)
+	store := v3Owners(t, false)()
+	a.NoError(store.Ledger.EnableClient(1))
+	dial, listen := openTestOwner(t, store), openTestOwner(t, v3Owners(t, false)())
+	x, y := directChat(t, dial, listen, "")
+	id := x.attached.id
+	a.NoError(x.send(chat, []byte("first")))
+	_, err := y.read(false)
+	a.NoError(err)
+	pairDirect(t, x, y, establishPair)
+	x.interrupt()
+	y.interrupt()
+	x, y = directChat(t, dial, listen, id)
+	a.NoError(y.send(chat, []byte("second")))
+	_, err = x.read(false)
+	a.NoError(err)
+	x.interrupt()
+	y.interrupt()
+	threads, warning, err := store.Ledger.History()
+	a.NoError(err)
+	a.Empty(warning)
+	a.Len(threads, 1)
+	a.Equal(string(id), threads[0].ID)
+	m := threads[0].Messages
+	a.Len(m, 2)
+	a.True(m[0].Local)
+	a.False(m[1].Local)
+	a.Equal("first", string(m[0].Data))
+	a.Equal("second", string(m[1].Data))
+	a.Greater(m[1].Owner, m[0].Owner)
+}

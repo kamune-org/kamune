@@ -154,6 +154,15 @@ func (x *setup) attach(
 	delete(o.drops, a.id)
 	delete(o.drops, a.req.id)
 	life.record.owner = o
+	if store, ok := o.port.(interface {
+		RecordChat(peerpin.Revision, peerstate.Handle, peerstate.ID,
+			bool, time.Time, []byte) error
+	}); ok {
+		handle := installed.Handle
+		life.record.saveChat = func(local bool, sent time.Time, data []byte) error {
+			return store.RecordChat(a.pin, handle, peerstate.ID(a.id), local, sent, data)
+		}
+	}
 	link := &localLink{
 		record: life.record, intent: a,
 		handle: installed.Handle, revision: after,

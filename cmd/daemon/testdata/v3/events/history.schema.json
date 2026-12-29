@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-history",
+  "title": "history data",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "pattern": "^[A-Z2-7]{24}$"
+          },
+          "contact_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "peer_fingerprint": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stored": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "sent": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "data": {
+                  "type": "string",
+                  "contentEncoding": "base64"
+                },
+                "owner": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "local": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "stored",
+                "sent",
+                "data",
+                "owner",
+                "local"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "session_id",
+          "contact_id",
+          "peer_fingerprint",
+          "archived",
+          "messages"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "warning": {
+      "enum": [
+        "",
+        "history_full",
+        "history_save_failed"
+      ]
+    }
+  },
+  "required": [
+    "conversations",
+    "warning"
+  ],
+  "additionalProperties": false
+}

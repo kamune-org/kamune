@@ -20,9 +20,10 @@ type V3Service struct {
 }
 
 func newV3Service(ctx context.Context) (*V3Service, error) {
-	c, err := client.NewV3(ctx, relayconn.V3TestClient{}, client.V3Keychain{
+	keys := client.V3Keychain{
 		Get: keyring.Get, Set: keyring.Set,
-	})
+	}
+	c, err := client.NewV3(ctx, client.Bus, relayconn.V3TestClient{}, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -91,4 +92,22 @@ func (v *V3Service) BeginReplacement(
 
 func (v *V3Service) ConfirmReplacement(id string, accept bool) error {
 	return v.profiles.ConfirmReplacement(v.ctx, id, accept)
+}
+
+func (v *V3Service) History(profile string) (client.V3History, error) {
+	return v.profiles.History(profile)
+}
+
+func (v *V3Service) Settings(profile string) (client.V3Settings, error) {
+	return v.profiles.Settings(profile, nil)
+}
+
+func (v *V3Service) SaveSettings(
+	profile string, settings client.V3Settings,
+) (client.V3Settings, error) {
+	return v.profiles.Settings(profile, &settings)
+}
+
+func (v *V3Service) WaitHistoryWarning(profile string) (string, error) {
+	return v.profiles.WaitHistoryWarning(v.ctx, profile)
 }

@@ -26,7 +26,7 @@ func v3Image(b *bolt.Bucket) [32]byte {
 	h := sha512.New512_256()
 	for _, name := range [...]string{
 		"format", "id", "salt", "wrapped", "identity",
-		"ed25519", "mldsa65", "pins", "peers", "services",
+		"ed25519", "mldsa65", "pins", "peers", "services", "client",
 	} {
 		value := b.Get([]byte(name))
 		var size [4]byte

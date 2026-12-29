@@ -30,7 +30,7 @@ func TestV3SealedServices(t *testing.T) {
 	// Construct the complete expected binding without the storage helper.
 	ad := valueAD([][]byte{[]byte(v3Bucket)}, []byte("services"))
 	layout := len(ad)
-	ad = append(ad, 3, 1, 1, 4)
+	ad = append(ad, 3, 1, 1, 5)
 	ad = append(ad, readV3Leaf(t, s, "id")...)
 	ad = append(ad, readV3Leaf(t, s, "salt")...)
 	ad = append(ad, local...)

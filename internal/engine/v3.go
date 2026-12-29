@@ -23,7 +23,7 @@ import (
 const (
 	v3Bucket = "kamune/store/3"
 	// Schema, identity format, identity suite, local layout revision.
-	v3Format   = "\x03\x01\x01\x04"
+	v3Format   = "\x03\x01\x01\x05"
 	v3Overhead = 24 + 16 // XChaCha20-Poly1305 nonce and tag
 )
 
@@ -206,7 +206,13 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	if err != nil {
 		return zero, err
 	}
+	client, err := new(v3ClientData).encode()
+	if err != nil {
+		return zero, err
+	}
+	defer clear(client)
 	for key, value := range map[string][]byte{
+		"client":   data.EncryptWithAD(client, h.clientAD(wire)),
 		"format":   []byte(v3Format),
 		"id":       h.id,
 		"salt":     h.salt,
@@ -253,7 +259,12 @@ func v3Layout(tx *bolt.Tx) (*bolt.Bucket, error) {
 	if !servicepin.ValidSize(services - v3Overhead) {
 		return nil, ErrV3Format
 	}
+	client := len(b.Get([]byte("client")))
+	if client <= v3Overhead || client > v3Overhead+v3ClientLimit {
+		return nil, ErrV3Format
+	}
 	sizes := map[string]int{
+		"client": client,
 		"format": len(v3Format), "id": 32, "salt": 32,
 		"wrapped":  32 + v3Overhead,
 		"identity": attest.PublicIdentitySize + v3Overhead,
@@ -278,6 +289,7 @@ func v3Layout(tx *bolt.Tx) (*bolt.Bucket, error) {
 }
 
 type v3Secrets struct {
+	client   v3ClientData
 	services servicepin.Book
 	ledger   *peerstate.Ledger
 	key      peercred.Key
@@ -286,6 +298,7 @@ type v3Secrets struct {
 }
 
 func (s *v3Secrets) discard() {
+	s.client.discard()
 	s.services = servicepin.Book{}
 	s.ledger.Discard()
 	s.ledger = nil
@@ -361,8 +374,15 @@ func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
 		key.Close()
 		return zero, err
 	}
+	client, err := pins.loadClient(b, h.clientAD(wire), id)
+	if err != nil {
+		ledger.Discard()
+		key.Close()
+		return zero, err
+	}
 	return v3Secrets{
-		key: key, pins: pins, ledger: ledger,
+		client: client,
+		key:    key, pins: pins, ledger: ledger,
 		services: services, image: v3Image(b),
 	}, nil
 }
