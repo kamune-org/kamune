@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "kamune-daemon-evt-session-started",
-  "title": "session_started data",
-  "description": "Emitted when a peer connects (incoming) or a dial succeeds. Use the cause field to distinguish the two cases. A successful dial's event carries the dial command's id.",
-  "$ref": "../_shared/session-info.schema.json"
-}

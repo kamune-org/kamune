@@ -20,8 +20,6 @@ jobs:
     timeout-minutes: 50
     env:
       CGO_ENABLED: '1'
-      # Legacy client tests assume Unix permission bits and chmod.
-      CLIENT_TESTS: ${{ startsWith(matrix.os, 'windows-') && '^TestV3' || '.' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -56,13 +54,11 @@ jobs:
       - name: Check terminal storage, pairing and peer verification
         working-directory: cmd/tui
         run: >-
-          go test -race -count=1 -tags kamune_v3_integration
-          -run '${{ env.CLIENT_TESTS }}' ./...
+          go test -race -count=1 -tags kamune_v3_integration ./...
       - name: Check daemon commands, schemas and peer verification
         working-directory: cmd/daemon
         run: >-
-          go test -race -count=1 -tags kamune_v3_integration
-          -run '${{ env.CLIENT_TESTS }}' ./...
+          go test -race -count=1 -tags kamune_v3_integration ./...
       - name: Check offline profile startup and legacy rejection
         shell: bash
         run: |
@@ -84,8 +80,7 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: cmd/bus
         run: >-
-          go test -race -count=1 -tags kamune_v3_integration
-          -run '${{ env.CLIENT_TESTS }}' ./...
+          go test -race -count=1 -tags kamune_v3_integration ./...
       - name: Check Bus without GTK
         if: runner.os == 'Linux'
         working-directory: cmd/bus

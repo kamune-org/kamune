@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "kamune-daemon-evt-session-closed",
-  "title": "session_closed data",
-  "description": "Emitted when a session ends: on peer disconnect, close_session, stop_server, restart_server and shutdown.",
-  "$ref": "../_shared/session-info.schema.json"
-}

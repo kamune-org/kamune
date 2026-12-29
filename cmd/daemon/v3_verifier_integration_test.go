@@ -51,9 +51,8 @@ type v3App struct {
 func newV3App(t *testing.T, relay relayconn.V3Client) *v3App {
 	t.Helper()
 	a := require.New(t)
-	d := NewDaemon()
 	out := new(bytes.Buffer)
-	d.output = json.NewEncoder(out)
+	d := newDaemon(t.Context(), out)
 	service, err := d.v3Client(relay)
 	a.NoError(err)
 	v := &v3App{service: service, output: out}

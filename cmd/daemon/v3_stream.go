@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -25,22 +24,18 @@ func runV3Stream(
 	defer fail(nil)
 	stop := context.AfterFunc(life, closeIO)
 	defer stop()
-	run, cancel := context.WithCancel(life)
-	defer cancel()
 	sink := &v3Output{out: out, fail: fail}
-	d := &Daemon{
-		ctx: run, cancel: cancel,
-		output: json.NewEncoder(sink),
-	}
+	d := newDaemon(life, sink)
+	defer d.cancel()
 	v, err := open(d)
 	if err != nil {
 		return err
 	}
-	err = readV3Commands(run, in, v.dispatch)
+	err = readV3Commands(d.ctx, in, v.dispatch)
 	if v.shutdownID == "" {
 		// EOF or interrupted input cannot leave a blocked event writer.
 		sink.ending.Store(true)
-		cancel()
+		d.cancel()
 		closeIO()
 	}
 	closed := v.close()

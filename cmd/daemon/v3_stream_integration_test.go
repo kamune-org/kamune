@@ -106,7 +106,7 @@ func TestV3StdioContract(t *testing.T) {
 		s.event(t, EvtError, "", &data)
 		a.Equal(tc.code, data["code"])
 	}
-	for _, name := range []CMD{CmdSetVerificationMode, CmdGenerateRelayToken, "drop_direct"} {
+	for _, name := range []CMD{"set_verification_mode", "generate_relay_token", "drop_direct"} {
 		var data MapS
 		s.call(t, name, MapS{}, EvtError, &data)
 		a.Equal("unknown_command", data["code"])

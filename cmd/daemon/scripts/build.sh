@@ -9,15 +9,6 @@ REPO_ROOT="$(cd "$PROJECT_DIR/../.." && pwd)"
 VERSION="$(cat "$PROJECT_DIR/VERSION" 2>/dev/null | tr -d '[:space:]')"
 VERSION="${DAEMON_VERSION:-$VERSION}"
 
-# Append commit hash and dirty flag
-COMMIT_HASH="$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")"
-if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
-	DIRTY="-dirty"
-else
-	DIRTY=""
-fi
-FULL_VERSION="${VERSION}+${COMMIT_HASH}${DIRTY}"
-
 PLATFORMS="${DAEMON_PLATFORMS:-darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64}"
 DIST_DIR="${DAEMON_DIST_DIR:-dist/daemon}"
 
@@ -47,7 +38,7 @@ for plat in $PLATFORMS; do
 
 	if ! GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build \
 		-o "$DIST_PATH/$binary" \
-		-ldflags="-s -w -X main.version=$FULL_VERSION" \
+		-ldflags="-s -w" \
 		"$PROJECT_DIR"; then
 		echo "  FAILED: build for $plat" >&2
 		continue

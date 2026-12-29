@@ -92,5 +92,4 @@ with the command. Use distinct IDs for outstanding commands.
 | `verify_response`, `chat_command`, `shutdown` | `status` of `ok` or, for an unconfirmed cancellation, `canceled_locally` |
 
 See the [client workflow](../../../docs/DAEMON.md) for the meaning of these
-responses. The old dispatcher fixtures in `testdata/v2` have no role
-in the v3 protocol.
+responses.

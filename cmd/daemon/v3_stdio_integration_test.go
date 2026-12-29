@@ -35,7 +35,7 @@ func TestV3StdioPeer(t *testing.T) {
 	a.NoError(json.NewEncoder(os.Stdout).Encode(local))
 	access := relayleg.PublicAccess()
 	defer access.Close()
-	d := NewDaemon()
+	d := newDaemon(t.Context(), os.Stdout)
 	defer d.cancel()
 	v, err := d.v3Client(relayconn.V3Client{Access: access})
 	a.NoError(err)

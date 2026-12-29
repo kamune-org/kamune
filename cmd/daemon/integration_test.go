@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+const testEventTimeout = 30 * time.Second
 
 // buildDaemon builds the daemon into a temporary directory and returns
 // the path of the binary.
@@ -218,12 +219,4 @@ func TestV3SignalEndsProcessWithStdinOpen(t *testing.T) {
 	d.wait("ready", "open_storage-id", testEventTimeout)
 	require.New(t).NoError(d.cmd.Process.Signal(syscall.SIGTERM))
 	d.waitExit(testEventTimeout)
-}
-
-func findFreePort(t *testing.T) int {
-	a := require.New(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	a.NoError(err)
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
 }
