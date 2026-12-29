@@ -21,6 +21,7 @@ type v3Verifier struct {
 }
 
 type v3PeerQuestion struct {
+	ContactID string `json:"contact_id"`
 	RequestID string `json:"request_id"`
 	Role      string `json:"role"`
 	Own       string `json:"own_fingerprint"`
@@ -46,6 +47,7 @@ func (v v3Verifier) prompt(ctx context.Context) error {
 		role = "initiator"
 	}
 	v.d.emit(EvtVerifyPeer, "", v3PeerQuestion{
+		ContactID: hex.EncodeToString(q.Contact[:]),
 		RequestID: q.ID, Role: role, Own: q.Own, Peer: q.Peer, Pinned: q.Pinned,
 	})
 	return nil

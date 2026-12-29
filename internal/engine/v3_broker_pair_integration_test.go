@@ -247,6 +247,41 @@ func TestV3BrokerPairInvalidation(t *testing.T) {
 	}
 }
 
+func TestV3IndependentContactLifetimes(t *testing.T) {
+	a := require.New(t)
+	ctx := t.Context()
+	p := pairForBrokerV3(t, brokerOwnerV3(t))
+	w, err := p.capture(ctx)
+	a.NoError(err)
+	port, pins, err := p.Ledger.ForContact(peerpin.Contact{2})
+	a.NoError(err)
+	a.ErrorIs(port.Claim(p.Key, p.pin.Scope), peerpin.ErrChanged)
+	other, err := pins.Commit(ctx, pinSnapshot(t, pins), syntheticV3Peer(t, 12))
+	a.NoError(err)
+	a.NoError(port.Apply(&other, func(l *peerstate.Ledger) error {
+		_, err := v3TestPair(l, other)
+		return err
+	}))
+	_, _, err = p.Ledger.CaptureDirectPair(ctx, other)
+	a.ErrorIs(err, peerpin.ErrChanged)
+	before, done, err := port.CaptureDirectPair(ctx, other)
+	a.NoError(err)
+	a.NoError(p.check(w))
+	a.NoError(p.Ledger.Apply(&p.pin, func(l *peerstate.Ledger) error {
+		return l.Revoke(l.Peers[p.pin.Identity].PairRevision)
+	}))
+	a.True(servicePathLost(w.Done()))
+	a.False(servicePathLost(done))
+	got, live, err := port.CaptureDirectPair(ctx, other)
+	a.NoError(err)
+	a.Equal(before, got)
+	a.Equal(done, live)
+	a.NoError(p.Close())
+	a.True(servicePathLost(done))
+	_, _, err = port.ForContact(peerpin.Contact{3})
+	a.ErrorIs(err, ErrV3Closed)
+}
+
 type failedPairUpdateV3 struct{ v3Database }
 
 func (d failedPairUpdateV3) Update(func(*bolt.Tx) error) error { return io.ErrUnexpectedEOF }

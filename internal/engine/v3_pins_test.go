@@ -84,7 +84,8 @@ func testV3PinTransactions(t *testing.T, s *v3Store) {
 		ref[0]++
 		p := s.pinsFor(ref)
 		rev := pinSnapshot(t, p)
-		left, right := candidate, other
+		left := syntheticV3Peer(t, ref[0]+10)
+		right := syntheticV3Peer(t, ref[0]+20)
 		if same {
 			right = left
 		}
@@ -172,8 +173,8 @@ func TestV3IncognitoPinLimit(t *testing.T) {
 	s, err := newV3Memory()
 	a.NoError(err)
 	defer func() { a.NoError(s.Close()) }()
-	id := syntheticV3Peer(t, 3)
 	for i := range 33 {
+		id := syntheticV3Peer(t, byte(i+1))
 		p := s.pinsFor(peerpin.Contact{byte(i + 1)})
 		before := pinSnapshot(t, p)
 		after, err := p.Commit(t.Context(), before, id)
@@ -186,4 +187,40 @@ func TestV3IncognitoPinLimit(t *testing.T) {
 			a.Equal(id, after.Identity)
 		}
 	}
+}
+
+func testV3IdentityRace(t *testing.T, s *v3Store) {
+	t.Helper()
+	a := require.New(t)
+	id := syntheticV3Peer(t, 71)
+	one, two := s.pinsFor(peerpin.Contact{1}), s.pinsFor(peerpin.Contact{2})
+	first, second := pinSnapshot(t, one), pinSnapshot(t, two)
+	start, done := make(chan struct{}), make(chan error, 2)
+	for p, before := range map[peerpin.Owner]peerpin.Revision{one: first, two: second} {
+		go func() {
+			<-start
+			_, err := p.Commit(t.Context(), before, id)
+			done <- err
+		}()
+	}
+	close(start)
+	won, lost := <-done, <-done
+	if won != nil {
+		won, lost = lost, won
+	}
+	a.NoError(won)
+	a.ErrorIs(lost, peerpin.ErrChanged)
+	if pinSnapshot(t, one).Number == 0 {
+		one, two, second = two, one, first
+	}
+	a.Equal(id, pinSnapshot(t, one).Identity)
+	a.Equal(second, pinSnapshot(t, two))
+}
+
+func TestV3IncognitoIdentityRace(t *testing.T) {
+	a := require.New(t)
+	s, err := newV3Memory()
+	a.NoError(err)
+	defer func() { a.NoError(s.Close()) }()
+	testV3IdentityRace(t, s)
 }

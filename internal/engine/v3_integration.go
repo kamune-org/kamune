@@ -34,7 +34,8 @@ func (o V3TestOwner) CheckBrokerOwner() error {
 	}
 	p, ok := o.Pins.(v3Contact)
 	if !ok || p.ref != (peerpin.Contact{1}) || p.store != s.v3Context ||
-		o.Ledger.testLedgerOwner == nil || o.Ledger.store != s.v3Context {
+		o.Ledger.testLedgerOwner == nil || o.Ledger.store != s.v3Context ||
+		o.Ledger.contact != p.ref {
 		return peerpin.ErrChanged
 	}
 	s.mu.Lock()
@@ -73,7 +74,9 @@ func v3TestOwner(s *v3Store, err error) (V3TestOwner, error) {
 	}
 	return V3TestOwner{
 		Brokers: V3TestBrokers{store: s},
-		Ledger:  V3TestLedger{&testLedgerOwner{store: s.v3Context}},
-		Key:     s.key, Pins: s.pinsFor(peerpin.Contact{1}), Closer: s,
+		Ledger: V3TestLedger{
+			&testLedgerOwner{store: s.v3Context}, peerpin.Contact{1},
+		},
+		Key: s.key, Pins: s.pinsFor(peerpin.Contact{1}), Closer: s,
 	}, nil
 }

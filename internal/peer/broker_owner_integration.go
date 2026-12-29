@@ -16,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// One coordinator for the concrete, fixed-contact test store. Only
+// One coordinator shared by all contact views of a test store. Only
 // the opaque mark and attempt can cross into the UDP path table.
 type V3TestBrokerPeers struct {
 	routingSecret
@@ -24,6 +24,7 @@ type V3TestBrokerPeers struct {
 }
 
 type brokerPeers struct {
+	pins    peerpin.Owner
 	owner   *localOwner
 	mark    *byte
 	pending chan struct{}
@@ -61,9 +62,27 @@ func openBrokerPeers(
 		return zero, err
 	}
 	return V3TestBrokerPeers{peers: &brokerPeers{
-		owner: o, mark: new(byte), brokers: store.Brokers, ledger: store.Ledger,
+		pins: store.Pins, owner: o, mark: new(byte),
+		brokers: store.Brokers, ledger: store.Ledger,
 		pending: make(chan struct{}, maxBrokerSetups), pairing: pairing,
 	}}, nil
+}
+
+// A view carries the exact contact through service selection, retries
+// and verification. Copies share the identity, budgets and shutdown.
+func (p V3TestBrokerPeers) ForContact(
+	ref peerpin.Contact,
+) (V3TestBrokerPeers, error) {
+	if p.peers == nil {
+		return V3TestBrokerPeers{}, ErrState
+	}
+	view := *p.peers
+	ledger, pins, err := view.ledger.ForContact(ref)
+	if err != nil {
+		return V3TestBrokerPeers{}, err
+	}
+	view.ledger, view.pins = ledger, pins
+	return V3TestBrokerPeers{peers: &view}, nil
 }
 
 func (p V3TestBrokerPeers) Close() error {
@@ -78,6 +97,7 @@ func (p V3TestBrokerPeers) Close() error {
 type V3TestBrokerComparison struct {
 	routingSecret
 	Local, Candidate attest.PublicIdentity
+	Contact          peerpin.Contact
 	Role             V3TestBrokerRole
 	Pinned           bool
 }
@@ -125,7 +145,7 @@ func (p V3TestBrokerPeers) setup(
 		return nil, err
 	}
 	b := p.peers
-	x, err := b.owner.begin(ctx, side, "", true)
+	x, err := b.owner.beginFor(ctx, side, "", true, b.pins)
 	if err != nil {
 		<-b.pending
 		return nil, err
@@ -373,7 +393,7 @@ func (q *brokerPeerOrder) Commit(
 		// The existing complete pin is the only permitted identity.
 		return before, nil
 	}
-	pin, err := x.owner.pins.Commit(ctx, before, candidate)
+	pin, err := x.pins.Commit(ctx, before, candidate)
 	if err != nil {
 		return peerpin.Revision{}, err
 	}
@@ -386,7 +406,7 @@ func (q *brokerPeerOrder) compare(ctx context.Context, c comparison) error {
 		return err
 	}
 	return q.verify(ctx, V3TestBrokerComparison{
-		Local: c.local, Candidate: c.candidate,
+		Local: c.local, Candidate: c.candidate, Contact: c.contact,
 		Role: V3TestBrokerRole(c.side), Pinned: c.pinned,
 	})
 }

@@ -39,7 +39,7 @@ func (p V3TestBrokerPeers) SelectBrokerDial(
 		return zero, ErrRouting
 	}
 	o := b.owner
-	pin, err := o.pins.Snapshot(ctx)
+	pin, err := b.pins.Snapshot(ctx)
 	if err != nil {
 		return zero, err
 	}
@@ -59,6 +59,7 @@ func (p V3TestBrokerPeers) SelectBrokerDial(
 	}
 	enabled := &brokerPreference{disabled: make(chan struct{})}
 	s := retrySelection{
+		pins:  b.pins,
 		owner: o.brokerStop(), epoch: epoch, dial: enabled.disabled,
 		deployment: deployment, pin: pin, before: before, service: viaBroker,
 	}

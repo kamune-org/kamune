@@ -27,6 +27,7 @@ var (
 // locally established context. Names from the network are never labels.
 type Question struct {
 	ID, Own, Peer     string
+	Contact           peerpin.Contact
 	Initiator, Pinned bool
 }
 
@@ -79,7 +80,8 @@ func (s *Scope) check(r *request) error {
 // Finished and the expected identity checks. Only that caller holds
 // the contact revision and can commit its exact candidate after return.
 func (s *Scope) Verify(
-	ctx context.Context, local, candidate attest.PublicIdentity,
+	ctx context.Context, contact peerpin.Contact,
+	local, candidate attest.PublicIdentity,
 	initiator, pinned bool,
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -87,7 +89,7 @@ func (s *Scope) Verify(
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return err
 	}
-	if local != s.local || local == candidate {
+	if contact == (peerpin.Contact{}) || local != s.local || local == candidate {
 		return ErrRefused
 	}
 	digest, err := candidate.PeerFingerprint()
@@ -101,7 +103,7 @@ func (s *Scope) Verify(
 	r := &request{
 		ctx: ctx, answer: make(chan bool, 1),
 		question: Question{
-			ID: hex.EncodeToString(id[:]), Own: s.own,
+			ID: hex.EncodeToString(id[:]), Own: s.own, Contact: contact,
 			Peer: fingerprint.EnglishV1(digest), Initiator: initiator, Pinned: pinned,
 		},
 	}

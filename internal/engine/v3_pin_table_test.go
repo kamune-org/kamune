@@ -119,6 +119,7 @@ func TestV3SealedPinRefusals(t *testing.T) {
 		"zero contact":         rows(v3PinEntry(t, 0, one), second),
 		"out of order":         rows(second, first),
 		"duplicate":            rows(first, v3PinEntry(t, 1, two)),
+		"identity alias":       rows(first, v3PinEntry(t, 2, one)),
 		"absent revision":      rows(first, withByte(second, 23, 0)),
 		"unknown revision":     rows(first, withByte(second, 23, 2)),
 		"revision high byte":   rows(first, withByte(second, 16, 1)),

@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerprompt"
+	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/pkg/attest"
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
@@ -46,6 +48,61 @@ func V3TestOpenApplication(
 	}, nil
 }
 
+// ForContact selects a local reference without changing any other
+// attempt. Close on any view shuts down the entire application.
+func (a *V3TestApplication) ForContact(
+	ref peerpin.Contact,
+) (*V3TestApplication, error) {
+	b, err := a.relay.ForContact(ref)
+	if err != nil {
+		return nil, err
+	}
+	relay := *a.relay
+	relay.V3TestBrokerPeers = b
+	return &V3TestApplication{&relay, a.tcp, a.prompts}, nil
+}
+
+// A revocation captures one verified relationship, including its
+// revision. It cannot follow a newer pairing or another open store.
+type V3TestRevocation struct {
+	routingSecret
+	owner  *localOwner
+	pin    peerpin.Revision
+	before peerstate.PairRevision
+}
+
+func (a *V3TestApplication) SelectRevocation(
+	ctx context.Context, expected attest.PublicIdentity,
+) (V3TestRevocation, error) {
+	b := a.relay.peers
+	pin, err := b.pins.Snapshot(ctx)
+	if err != nil {
+		return V3TestRevocation{}, err
+	}
+	if pin.Number == 0 || pin.Identity != expected {
+		return V3TestRevocation{}, ErrPinChanged
+	}
+	o := b.owner
+	o.book.mu.Lock()
+	defer o.book.mu.Unlock()
+	r := V3TestRevocation{owner: o, pin: pin}
+	err = o.read(pin, func(l *peerstate.Ledger) error {
+		r.before = revision(l, pin.Identity)
+		return peerpin.CheckContext(ctx)
+	})
+	if err != nil {
+		return V3TestRevocation{}, err
+	}
+	return r, nil
+}
+
+func (r V3TestRevocation) Revoke() error {
+	if r.owner == nil {
+		return ErrState
+	}
+	return r.owner.revoke(r.pin, r.before)
+}
+
 func (a *V3TestApplication) Prompts() *peerprompt.Scope { return a.prompts }
 
 func (a *V3TestApplication) Close() error {
@@ -60,17 +117,18 @@ func (a *V3TestApplication) verify(
 	if c.Role != V3TestBrokerDial && c.Role != V3TestBrokerListen {
 		return ErrVerification
 	}
-	return a.prompts.Verify(ctx, c.Local, c.Candidate,
+	return a.prompts.Verify(ctx, c.Contact, c.Local, c.Candidate,
 		c.Role == V3TestBrokerDial, c.Pinned)
 }
 
 func (a *V3TestApplication) direct() directOptions {
-	return directOptions{verify: func(ctx context.Context, c comparison) error {
-		return a.verify(ctx, V3TestBrokerComparison{
-			Local: c.local, Candidate: c.candidate, Role: V3TestBrokerRole(c.side),
-			Pinned: c.pinned,
-		})
-	}}
+	return directOptions{pins: a.relay.peers.pins,
+		verify: func(ctx context.Context, c comparison) error {
+			return a.verify(ctx, V3TestBrokerComparison{
+				Local: c.local, Candidate: c.candidate, Role: V3TestBrokerRole(c.side),
+				Contact: c.contact, Pinned: c.pinned,
+			})
+		}}
 }
 
 func applicationChat(

@@ -180,7 +180,11 @@ func TestRevokeAllPeerChats(t *testing.T) {
 	p := localState(t, one).Peers[pin.Identity]
 	queued, err := one.begin(t.Context(), dialer, "", false)
 	a.NoError(err)
+	waiting, err := one.begin(t.Context(), listener, "", true)
+	a.NoError(err)
 	a.NoError(one.revoke(pin, p.PairRevision))
+	a.ErrorIs(waiting.ctx.Err(), context.Canceled)
+	a.NoError(waiting.abandon())
 	a.ErrorIs(queued.ctx.Err(), context.Canceled)
 	a.NoError(queued.abandon())
 	for _, r := range []records{x, z} {

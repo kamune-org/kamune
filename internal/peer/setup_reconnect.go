@@ -85,7 +85,7 @@ func (q *ownedSearch) prepare(
 	if !ok {
 		return nil, time.Time{}, q.stopQueued(t), ErrState
 	}
-	x, err := o.begin(ctx, side, "", q.loss.prior.DenyFallback)
+	x, err := o.beginFor(ctx, side, "", q.loss.prior.DenyFallback, s.pins)
 	if err != nil {
 		return nil, time.Time{}, q.stopQueued(t), err
 	}
@@ -138,7 +138,7 @@ func (l *selectedListener) prepare(
 		return nil, ErrRouting
 	}
 	o := l.owner
-	x, err := o.begin(ctx, listener, "", deny)
+	x, err := o.beginFor(ctx, listener, "", deny, l.choice.pins)
 	if err != nil {
 		return nil, err
 	}

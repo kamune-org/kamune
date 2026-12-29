@@ -292,3 +292,19 @@ func TestV3PinTransactionDecision(t *testing.T) {
 		})
 	}
 }
+
+func TestV3PersistentIdentityRace(t *testing.T) {
+	a := require.New(t)
+	s, path, pass := testV3Writer(t)
+	n, _ := readV3Table(t, s)
+	testV3IdentityRace(t, s)
+	after, _ := readV3Table(t, s)
+	a.Equal(n+1, after)
+	a.NoError(s.Close())
+	next, err := reopenV3(path, pass)
+	a.NoError(err)
+	defer func() { a.NoError(next.Close()) }()
+	left := pinSnapshot(t, next.pinsFor(peerpin.Contact{1}))
+	right := pinSnapshot(t, next.pinsFor(peerpin.Contact{2}))
+	a.EqualValues(1, left.Number+right.Number)
+}

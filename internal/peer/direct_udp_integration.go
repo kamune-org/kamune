@@ -37,7 +37,7 @@ func (p V3TestBrokerPeers) selectUDP(
 		return nil, ErrState
 	}
 	o := p.peers.owner
-	pin, err := o.pins.Snapshot(ctx)
+	pin, err := p.peers.pins.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (d *directUDP) begin(
 		return nil, err
 	}
 	o := p.peers.owner
-	x, err := o.begin(ctx, side, prior, true)
+	x, err := o.beginFor(ctx, side, prior, true, p.peers.pins)
 	if err != nil {
 		<-p.peers.pending
 		return nil, err

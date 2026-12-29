@@ -57,7 +57,7 @@ func (p V3TestBrokerPeers) SelectBrokerRoute(
 		return zero, ErrRouting
 	}
 	o := b.owner
-	pin, err := o.pins.Snapshot(ctx)
+	pin, err := b.pins.Snapshot(ctx)
 	if err != nil {
 		return zero, err
 	}

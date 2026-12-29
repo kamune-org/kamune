@@ -52,7 +52,7 @@ func (p V3TestLedger) CaptureBrokerPair(
 	if !testing.Testing() || !a.selected(p, selected, ch) {
 		return zero, ErrV3Grant
 	}
-	if pin.Contact != (peerpin.Contact{1}) || pin.Number == 0 {
+	if pin.Contact != p.contact || pin.Number == 0 {
 		return zero, peerpin.ErrChanged
 	}
 	if err := peerpin.CheckContext(ctx); err != nil {
@@ -89,7 +89,7 @@ func (p V3TestLedger) CaptureDirectPair(
 ) (peerstate.PairRevision, <-chan struct{}, error) {
 	var zero peerstate.PairRevision
 	if !testing.Testing() || p.testLedgerOwner == nil || p.store == nil ||
-		pin.Contact != (peerpin.Contact{1}) || pin.Number == 0 {
+		pin.Contact != p.contact || pin.Number == 0 {
 		return zero, nil, peerpin.ErrChanged
 	}
 	var e *v3PairEpoch
@@ -115,16 +115,21 @@ func (s *v3Context) pairEpoch(
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return nil, err
 	}
-	if w := s.pairUse; w != nil && (w.pin != pin || !r.Automatic(w.before)) {
-		s.stopPairUse()
+	ref := pin.Contact
+	if w := s.pairUse[ref]; w != nil &&
+		(w.pin != pin || !r.Automatic(w.before)) {
+		s.stopContact(ref)
 		return nil, peerstate.ErrStale
 	}
 	if s.pairUse == nil {
-		s.pairUse = &v3PairEpoch{
+		s.pairUse = make(map[peerpin.Contact]*v3PairEpoch)
+	}
+	if s.pairUse[ref] == nil {
+		s.pairUse[ref] = &v3PairEpoch{
 			done: make(chan struct{}), pin: pin, before: r.PairRevision,
 		}
 	}
-	return s.pairUse, nil
+	return s.pairUse[ref], nil
 }
 
 // Only meaningful inside the original owner's validated ledger read.
@@ -196,7 +201,8 @@ func (p V3TestLedger) CheckBrokerRestart(
 		if q.used.Load() {
 			return ErrV3Grant
 		}
-		if prior.epoch != p.store.pairUse || !prior.Automatic(l.Peers[pin.Identity]) {
+		if pin.Contact != p.contact || prior.epoch != p.store.pairUse[p.contact] ||
+			!prior.Automatic(l.Peers[pin.Identity]) {
 			return peerstate.ErrStale
 		}
 		return peerpin.CheckContext(ctx)

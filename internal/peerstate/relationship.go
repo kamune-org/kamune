@@ -37,8 +37,8 @@ func ParseRoot(raw []byte) (Root, error) {
 	return Root(raw), nil
 }
 
-// PairID is the full verified tuple. More than one contact may point
-// to it. A change of either identity requires a separate relationship.
+// PairID is the full verified tuple. Each remote identity belongs
+// to one contact. A changed identity requires a separate relationship.
 type PairID struct {
 	Local, Remote attest.PublicIdentity
 	Version       byte

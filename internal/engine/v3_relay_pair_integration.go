@@ -70,7 +70,7 @@ func (p V3TestLedger) SelectRelay(
 	var zero V3TestRelaySelection
 	if p.testLedgerOwner == nil || b.store == nil || !selected.Automatic ||
 		p.store != b.store.v3Context ||
-		pin.Number == 0 || pin.Contact != (peerpin.Contact{1}) {
+		pin.Number == 0 || pin.Contact != p.contact {
 		return zero, ErrV3Grant
 	}
 	t, err := selected.target()
@@ -136,7 +136,7 @@ func (a V3TestRelaySelection) Begin(
 	if err != nil {
 		return zero, err
 	}
-	if a.epoch != s.pairUse || servicePathLost(a.epoch.done) {
+	if a.epoch != s.pairUse[a.epoch.pin.Contact] || servicePathLost(a.epoch.done) {
 		return zero, peerstate.ErrStale
 	}
 	if plan.before != a.current {

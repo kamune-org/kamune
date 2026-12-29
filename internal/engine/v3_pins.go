@@ -34,7 +34,7 @@ type v3Store struct{ *v3Context }
 type v3Context struct {
 	db      v3Database
 	scope   *peerpin.Scope
-	pairUse *v3PairEpoch
+	pairUse map[peerpin.Contact]*v3PairEpoch
 	memory  v3PinTable
 	trust   v3Trust
 	v3Secrets

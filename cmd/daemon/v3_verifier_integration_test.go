@@ -23,6 +23,7 @@ import (
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/internal/relayhub"
 	"github.com/kamune-org/kamune/internal/relaywire"
@@ -91,6 +92,19 @@ func openV3App(t *testing.T, path string, client relayconn.V3TestClient) *v3App 
 	return v
 }
 
+func (v *v3App) contact(t *testing.T, ref peerpin.Contact) *v3App {
+	t.Helper()
+	a := require.New(t)
+	view := *v
+	app, err := v.ForContact(ref)
+	a.NoError(err)
+	a.Same(v.Prompts(), app.Prompts())
+	view.V3TestApplication = app
+	view.store.Ledger, view.store.Pins, err = v.store.Ledger.ForContact(ref)
+	a.NoError(err)
+	return &view
+}
+
 func (v *v3App) own() attest.PublicIdentity { return v.store.Key.Identity() }
 
 func (v *v3App) pin(t *testing.T) attest.PublicIdentity {
@@ -135,6 +149,9 @@ func (v *v3App) ask(t *testing.T, ctx context.Context, other *v3App, role string
 	a.Equal(role, q.Role)
 	a.Equal(pinned, q.Pinned)
 	a.Regexp("^[0-9a-f]{32}$", q.RequestID)
+	snapshot, err := v.store.Pins.Snapshot(ctx)
+	a.NoError(err)
+	a.Equal(fmt.Sprintf("%x", snapshot.Contact), q.ContactID)
 	return q.RequestID
 }
 
@@ -315,6 +332,8 @@ func TestV3DaemonRelayInvitation(t *testing.T) {
 	target := engine.V3TestRelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 	client := relayconn.V3TestClient{Access: access}
 	dial, listen := openV3App(t, "", client), openV3App(t, "", client)
+	listen = listen.contact(t, peerpin.Contact{7})
+	dial = dial.contact(t, peerpin.Contact{8})
 	link, incoming, err := listen.Invite(ctx, target, d.Identity(), uint64(time.Now().Unix())+60)
 	a.NoError(err)
 	target.Mode = relaywire.Join
@@ -326,4 +345,54 @@ func TestV3DaemonRelayInvitation(t *testing.T) {
 	id = listen.ask(t, ctx, dial, "responder", false)
 	listen.answer(t, id, true, "")
 	exchangeV3(t, x, y)
+}
+
+func TestV3DaemonTwoContacts(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "contacts")
+	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
+	client := relayconn.V3TestClient{}
+	local := openV3App(t, path, client)
+	_, err := local.ForContact(peerpin.Contact{})
+	a.ErrorIs(err, peerpin.ErrChanged)
+	one := local.contact(t, peerpin.Contact{5})
+	two := local.contact(t, peerpin.Contact{6})
+	alice, bob := openV3App(t, "", client), openV3App(t, "", client)
+	connect := func(dial, listen *v3App) (peer.V3TestBrokerChat, peer.V3TestBrokerChat) {
+		x, y := directV3(t, ctx, dial, listen)
+		dial.answer(t, dial.ask(t, ctx, listen, "initiator", false), true, "")
+		listen.answer(t, listen.ask(t, ctx, dial, "responder", false), true, "")
+		l, r := waitV3(t, x), waitV3(t, y)
+		a.NoError(l.err)
+		a.NoError(r.err)
+		a.True(l.chat.SameSession(r.chat))
+		t.Cleanup(l.chat.Interrupt)
+		t.Cleanup(r.chat.Interrupt)
+		return l.chat, r.chat
+	}
+	first, _ := connect(one, alice)
+	remote, second := connect(bob, two)
+	a.False(first.SameSession(second))
+	a.Zero(local.pin(t))
+	_, err = one.SelectRevocation(ctx, bob.own())
+	a.ErrorIs(err, peerpin.ErrChanged)
+	revoke, err := one.SelectRevocation(ctx, alice.own())
+	a.NoError(err)
+	a.NoError(revoke.Revoke())
+	a.Error(revoke.Revoke())
+	a.ErrorIs(first.Send([]byte("revoked")), peer.ErrRetired)
+	a.NoError(second.Send([]byte("still connected")))
+	event, err := remote.Next()
+	a.NoError(err)
+	a.Equal("still connected", string(event.Data))
+	local.stop()
+	a.Error(second.Send([]byte("closed")))
+	_, err = two.ForContact(peerpin.Contact{7})
+	a.ErrorIs(err, engine.ErrV3Closed)
+	next := openV3App(t, path, client)
+	a.Equal(alice.own(), next.contact(t, peerpin.Contact{5}).pin(t))
+	a.Equal(bob.own(), next.contact(t, peerpin.Contact{6}).pin(t))
+	a.Zero(next.pin(t))
 }

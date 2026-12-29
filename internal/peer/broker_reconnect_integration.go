@@ -44,6 +44,7 @@ func (r V3TestBrokerRoute) selection(
 	if err := o.available(); err != nil {
 		return s, err
 	}
+	s.pins = c.peers.pins
 	s.pin, s.owner, s.epoch = c.pin, c.ownerDone, c.pair.Done()
 	s.deployment, s.service = c.deployment, viaBroker
 	err := o.read(c.pin, func(l *peerstate.Ledger) error {

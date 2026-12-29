@@ -40,7 +40,7 @@ func (b *relayPeers) selectRelay(
 		return nil, ErrRouting
 	}
 	o := b.peers.owner
-	pin, err := o.pins.Snapshot(ctx)
+	pin, err := b.peers.pins.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,8 @@ func (r *relayRoute) selectDirections(
 	if err := o.checkBrokerPin(pin, expected); err != nil {
 		return err
 	}
-	s := retrySelection{pin: pin, service: viaRelay, owner: o.brokerStop()}
+	s := retrySelection{pins: b.peers.pins, pin: pin, service: viaRelay,
+		owner: o.brokerStop()}
 	target.Automatic = true
 	for _, mode := range []relaywire.Mode{relaywire.Create, relaywire.Join} {
 		if mode == relaywire.Create && !enable.listen ||

@@ -16,6 +16,7 @@ import (
 // protected by the book, including while invalidating other setups.
 type setup struct {
 	ctx                       context.Context
+	pins                      peerpin.Owner
 	cancel                    context.CancelFunc
 	owner                     *localOwner
 	paired                    *pairedSetup
@@ -30,9 +31,12 @@ type setup struct {
 	armed, resolved, reserved bool
 }
 
-func (o *localOwner) begin(
-	ctx context.Context, side role, prior sessionID, deny bool,
+func (o *localOwner) beginFor(
+	ctx context.Context, side role, prior sessionID, deny bool, pins peerpin.Owner,
 ) (*setup, error) {
+	if pins == nil {
+		pins = o.pins
+	}
 	if localRole(side) == 0 || prior != "" && (side != dialer || !prior.valid()) {
 		return nil, ErrState
 	}
@@ -40,7 +44,7 @@ func (o *localOwner) begin(
 	if err != nil {
 		return nil, err
 	}
-	pin, err := o.pins.Snapshot(ctx)
+	pin, err := pins.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +62,7 @@ func (o *localOwner) begin(
 	child, cancel := context.WithCancel(ctx)
 	x := &setup{
 		ctx: child, cancel: cancel, owner: o, start: start,
-		pin: pin, side: side,
+		pin: pin, pins: pins, side: side,
 	}
 	x.plan.Role = localRole(side)
 	x.plan.DenyFallback = deny

@@ -24,7 +24,7 @@ func (o *localOwner) waitDirect(
 	if pool == nil || p.verify == nil || p.prior != "" {
 		return nil, ErrState
 	}
-	x, err := o.begin(ctx, listener, "", p.denyFallback)
+	x, err := o.beginFor(ctx, listener, "", p.denyFallback, p.pins)
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,7 @@ import (
 // These checks cannot validate a service proof or release a credential.
 type retrySelection struct {
 	routingSecret
+	pins                       peerpin.Owner
 	shared                     *selectedListener
 	owner, epoch, dial, listen <-chan struct{}
 	deployment                 attest.PublicIdentity

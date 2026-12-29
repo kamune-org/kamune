@@ -19,6 +19,7 @@ var (
 // Approval of this specific identity grants no pairing or recovery rights.
 type comparison struct {
 	local, candidate attest.PublicIdentity
+	contact          peerpin.Contact
 	side             role
 	pinned           bool
 }
@@ -26,11 +27,12 @@ type comparison struct {
 type verifier func(context.Context, comparison) error
 
 type policy struct {
-	pins   peerpin.Owner
-	verify verifier
-	pair   *pairStart
-	key    peercred.Key
-	path   path
+	original *peerpin.Revision
+	pins     peerpin.Owner
+	verify   verifier
+	pair     *pairStart
+	key      peercred.Key
+	path     path
 }
 
 // Each pending attempt belongs to one serial handshake driver.
@@ -69,7 +71,7 @@ func (p policy) prepare(ctx context.Context, side role) (*pending, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !before.ValidFor(p.key) {
+	if !before.ValidFor(p.key) || p.original != nil && *p.original != before {
 		return nil, ErrPinChanged
 	}
 	if err := p.pair.claim(p.key, before); err != nil {
@@ -184,7 +186,7 @@ func (a *pending) authenticate(
 	}
 	q := comparison{
 		local: local, candidate: got.identity, side: h.side,
-		pinned: a.before.Identity == got.identity,
+		contact: a.before.Contact, pinned: a.before.Identity == got.identity,
 	}
 	// The verifier must honor cancellation. Only this attempt can
 	// consume its synchronous result. It never gets a storage handle.

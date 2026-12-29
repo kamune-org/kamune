@@ -41,7 +41,7 @@ func (p V3TestLedger) SelectBrokerDial(
 		p.store == nil || brokers.store.v3Context != p.store {
 		return zero, ErrV3Grant
 	}
-	if pin.Contact != (peerpin.Contact{1}) || pin.Number == 0 {
+	if pin.Contact != p.contact || pin.Number == 0 {
 		return zero, peerpin.ErrChanged
 	}
 	if selected.Role != V3TestDial || !selected.Automatic {
@@ -142,7 +142,8 @@ func (c *testBrokerPreference) check(
 	p V3TestLedger, pin peerpin.Revision, r *peerstate.Relationship,
 ) error {
 	if c.owner != p.testLedgerOwner || c.epoch.pin != pin ||
-		c.epoch != p.store.pairUse || servicePathLost(c.epoch.done) ||
+		pin.Contact != p.contact || c.epoch != p.store.pairUse[p.contact] ||
+		servicePathLost(c.epoch.done) ||
 		r == nil || !r.Automatic(c.epoch.before) {
 		return peerstate.ErrStale
 	}

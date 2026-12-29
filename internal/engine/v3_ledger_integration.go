@@ -15,7 +15,29 @@ import (
 // Test-only storage port. Cloning a handle never permits two live
 // session coordinators in the same open context. The test adapter
 // supplies only private state transitions, never client callbacks.
-type V3TestLedger struct{ *testLedgerOwner }
+type V3TestLedger struct {
+	*testLedgerOwner
+	contact peerpin.Contact
+}
+
+// ForContact narrows contact inspection and route selection without
+// allocating another coordinator or granting another ledger claim.
+func (p V3TestLedger) ForContact(
+	ref peerpin.Contact,
+) (V3TestLedger, peerpin.Owner, error) {
+	if !testing.Testing() || p.testLedgerOwner == nil ||
+		ref == (peerpin.Contact{}) {
+		return V3TestLedger{}, nil, peerpin.ErrChanged
+	}
+	s := p.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !p.claimed || s.closed || !s.key.SameActive(s.key) {
+		return V3TestLedger{}, nil, ErrV3Closed
+	}
+	p.contact = ref
+	return p, v3Contact{store: s, ref: ref}, nil
+}
 
 type testLedgerOwner struct {
 	store   *v3Context
@@ -50,7 +72,7 @@ func (p V3TestLedger) Read(
 func (p V3TestLedger) InspectContact(
 	pin peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
-	if pin.Contact != (peerpin.Contact{1}) {
+	if pin.Contact != p.contact {
 		return peerpin.ErrChanged
 	}
 	return p.read(&pin, true, inspect)

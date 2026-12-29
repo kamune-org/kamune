@@ -21,6 +21,7 @@ const (
 )
 
 type directOptions struct {
+	pins         peerpin.Owner
 	verify       verifier
 	approve      func(context.Context, comparison, approvalKind) error
 	prior        sessionID
@@ -39,7 +40,8 @@ type directResult struct {
 
 func (p directOptions) policy(x *setup) policy {
 	o := x.owner
-	return policy{pair: x.start, key: o.book.key, pins: o.pins,
+	before := x.pin
+	return policy{pair: x.start, key: o.book.key, pins: x.pins, original: &before,
 		verify: p.verify, path: path{expected: p.expected}}
 }
 
@@ -68,7 +70,7 @@ func (p directOptions) approveFor(v *verified, blocked bool) error {
 		return err
 	}
 	q := comparison{local: v.key.Identity(), candidate: v.pin.Identity,
-		side: v.h.side, pinned: true}
+		contact: v.pin.Contact, side: v.h.side, pinned: true}
 	if err := p.approve(v.ctx, q, kind); err != nil {
 		return err
 	}
@@ -85,7 +87,7 @@ func (o *localOwner) dialDirect(
 		p.recovery && p.recheck {
 		return result, ErrState
 	}
-	x, err := o.begin(ctx, dialer, p.prior, p.denyFallback)
+	x, err := o.beginFor(ctx, dialer, p.prior, p.denyFallback, p.pins)
 	if err != nil {
 		return result, err
 	}

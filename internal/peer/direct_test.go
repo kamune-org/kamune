@@ -79,6 +79,12 @@ func (s *testStatePort) transaction(pin *peerpin.Revision, fn func(*peerstate.Le
 	return nil
 }
 
+func (o *localOwner) begin(
+	ctx context.Context, side role, prior sessionID, deny bool,
+) (*setup, error) {
+	return o.beginFor(ctx, side, prior, deny, o.pins)
+}
+
 func testLocalOwner(t *testing.T) *localOwner {
 	t.Helper()
 	a := require.New(t)
@@ -249,4 +255,21 @@ func testDirectPairAndContinue(t *testing.T, dial, listen *localOwner) {
 		a.Equal(peerstate.Closed, entry.State)
 		a.True(entry.Pool == (peerstate.Root{}))
 	}
+}
+
+func TestDirectListenerKeepsOriginalContact(t *testing.T) {
+	a := require.New(t)
+	o, other := testLocalOwner(t), testLocalOwner(t)
+	p := directPolicy(other)
+	pool := newAdmission(initialBudgets())
+	defer pool.shutdown()
+	wait, err := o.waitDirect(t.Context(), pool, p)
+	a.NoError(err)
+	defer func() { a.NoError(wait.cancel()) }()
+	pin := wait.setup.pin
+	a.Zero(pin.Number)
+	_, err = o.pins.Commit(t.Context(), pin, other.book.key.Identity())
+	a.NoError(err)
+	_, err = p.policy(wait.setup).prepare(t.Context(), listener)
+	a.ErrorIs(err, ErrPinChanged)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-// One lazy witness per open store for the fixed-contact test adapter.
+// One lazy witness per active contact in this store.
 // No root, token or ownership rights. Only the store closes done.
 // An old reader can never follow the store to a newer witness.
 type v3PairEpoch struct {
@@ -20,26 +20,28 @@ type v3PairEpoch struct {
 }
 
 func (s *v3Context) stopPairUse() {
-	if live := s.pairUse; live != nil {
-		close(live.done)
-		s.pairUse = nil
+	for ref := range s.pairUse {
+		s.stopContact(ref)
 	}
+}
+
+func (s *v3Context) stopContact(ref peerpin.Contact) {
+	close(s.pairUse[ref].done)
+	delete(s.pairUse, ref)
 }
 
 // Check even a failed edit before validation, persistence or publication.
 // An orphaned check can block the same revision. Ordinary checkpoints
 // and active checks leave a confirmed pair's authority unchanged.
 func (s *v3Context) checkPairUse(table v3PinTable, next *peerstate.Ledger) {
-	live := s.pairUse
-	if live == nil {
-		return
-	}
-	id := live.pin.Identity
-	old, after := s.ledger.Peers[id], next.Peers[id]
-	if !s.matches(table, live.pin) || old == nil || after == nil ||
-		!old.Automatic(live.before) || !after.Automatic(live.before) ||
-		old.Root != after.Root {
-		s.stopPairUse()
+	for ref, live := range s.pairUse {
+		id := live.pin.Identity
+		old, after := s.ledger.Peers[id], next.Peers[id]
+		if !s.matches(table, live.pin) || old == nil || after == nil ||
+			!old.Automatic(live.before) || !after.Automatic(live.before) ||
+			old.Root != after.Root {
+			s.stopContact(ref)
+		}
 	}
 }
 

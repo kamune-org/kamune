@@ -55,11 +55,22 @@ func (t v3PinTable) find(c peerpin.Contact) (int, bool) {
 	})
 }
 
+// Session and pairing rights follow the full identity. No two local
+// contacts may address the same relationship.
+func (t v3PinTable) contains(id attest.PublicIdentity) bool {
+	for i := range t {
+		if t[i].identity == id {
+			return true
+		}
+	}
+	return false
+}
+
 // Stage in a new slice. In particular, an aborted incognito enrollment
 // must not move elements of the currently committed table.
 func (t v3PinTable) insert(pin v3Pin) (v3PinTable, error) {
 	at, ok := t.find(pin.contact)
-	if ok {
+	if ok || t.contains(pin.identity) {
 		return nil, peerpin.ErrChanged
 	}
 	if len(t) >= v3MaxPins {
@@ -106,7 +117,7 @@ func parseV3Pins(raw []byte, local attest.PublicIdentity) (v3PinTable, error) {
 			return nil, ErrV3Pins
 		}
 		id, err := attest.ParsePublicIdentity(raw[v3ContactSize+8 : v3EntrySize])
-		if err != nil || id == local {
+		if err != nil || id == local || table[:i].contains(id) {
 			return nil, ErrV3Pins
 		}
 		table[i] = v3Pin{identity: id, contact: contact}
