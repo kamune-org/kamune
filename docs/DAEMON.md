@@ -41,6 +41,30 @@ the terminal and Bus test builds. It requires a Go test binary.
   reply acknowledges the answer only. Reopening closes the previous
   chats and invalidates outstanding verification requests.
 
+- Use `open_chat` with `profile_id`, a local `contact_id` (a nonzero
+  16-byte value in lowercase hex), a numeric TCP `address` with port, `listen`,
+  `deny_fallback` and an empty `previous_chat_id`. Port zero asks the
+  listener to pick a port. The response gives the bound address and a
+  fresh local `chat_id`. Answer `verify_peer` for that chat. Wait for a
+  `chat_update` with kind `new` or `continued` before sending. Only this
+  event identifies the authenticated session.
+- Send `chat_command` with the profile and chat IDs, `action`, `text`
+  and `request_id`. Leave unused fields empty. Use `send` for text.
+  Incoming `message` updates carry Base64 data. Use `pair` to request
+  permanent pairing. Both peers decide independently on `pair_request`
+  using the displayed fingerprints and their own one-use request IDs
+  with `approve_pair` or `decline_pair`. Use `cancel_pair` to withdraw.
+  Only `paired` reports local commit. This enables no service.
+- After `interrupted`, arrange an address and roles again. Pass that
+  chat's ID as `previous_chat_id` to `open_chat` on each side. This
+  consumes the interrupted handle. An authenticated `continued` keeps
+  the session and history. `deny_fallback` forbids an agreed `new`
+  outcome. Use `close` to end a chat or abandon an attempt.
+- To revoke pairing, send `revoke_pair` with `profile_id` and
+  `contact_id`. Check the peer fingerprint, then send
+  `confirm_revocation` with the profile ID, `request_id` and `accepted`.
+  Approval ends the contact's chats and retires pending reconnects.
+
 - To replace a pin, send `replace_contact` with `profile_id`, the local
   `contact_id` and `identity`, the complete RFC007 identity encoded in
   standard Base64. The response presents the previous, candidate and

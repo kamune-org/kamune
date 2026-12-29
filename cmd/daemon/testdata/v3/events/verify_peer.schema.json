@@ -5,6 +5,10 @@
   "description": "Compare both complete fingerprints independently. Each string contains all four sentences for the indicated identity. Pinned means the verified candidate already matches a stored pin.",
   "type": "object",
   "properties": {
+    "chat_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
     "contact_id": {
       "description": "The locally selected contact for this attempt.",
       "type": "string",
@@ -31,6 +35,7 @@
     }
   },
   "required": [
+    "chat_id",
     "contact_id",
     "request_id",
     "role",

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 
@@ -16,8 +17,10 @@ import (
 // Test dispatcher for the v3 stdio contract. No fallback to the v2
 // handler, including on malformed input or an unsuccessful unlock.
 type v3Daemon struct {
-	d       *Daemon
-	storage *client.V3Client
+	d        *Daemon
+	storage  *client.V3Client
+	watching string
+	mu       sync.Mutex
 }
 
 func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
@@ -87,6 +90,9 @@ func (v *v3Daemon) handleLine(line []byte) {
 			v.submit(cmd.ID, p)
 			return
 		}
+	case "open_chat", "chat_command", "revoke_pair", "confirm_revocation":
+		v.chatCommand(cmd)
+		return
 	case CmdChangePassphrase:
 		v.changePassphrase(cmd)
 		return

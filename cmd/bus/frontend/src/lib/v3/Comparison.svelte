@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { Comparison, V3Service } from './storage';
+  import type { Chat, Comparison, V3Service } from './storage';
 
-  let { service, onDone }: { service: V3Service; onDone: () => void } = $props();
+  let { service, onDone, chat }: { service: V3Service; onDone: () => void; chat?: Chat } = $props();
   let question = $state<Comparison>();
   let error = $state('');
 
   onMount(() => {
     let closed = false;
-    void service
-      .NextComparison()
+    void (chat ? service.ChatComparison(chat.profile_id, chat.chat_id) : service.NextComparison())
       .then((q) => {
         if (closed) return service.AnswerComparison(q.request_id, false);
         question = q;

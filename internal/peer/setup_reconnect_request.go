@@ -89,7 +89,7 @@ func (x *setup) contention(id sessionID) (bool, error) {
 // The matching attempt may have an older snapshot than the currently
 // attached owner. Only its original witness may reach Respond.
 func (x *setup) respondPrior(req request) (outcome, error) {
-	if x.paired == nil || x.paired.direct != nil {
+	if !x.selectedTCP && (x.paired == nil || x.paired.direct != nil) {
 		if err := x.prior(req.id); err != nil {
 			return 0, err
 		}

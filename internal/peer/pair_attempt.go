@@ -65,6 +65,13 @@ func (p *pairAttempt) end(err error) {
 	if l.slot.selected == p {
 		l.slot.selected = nil
 		l.book.advance(l.slot)
+		// After detach a mutual attempt alone kept the link alive.
+		if o, ok := l.book.owner.(*localOwner); ok {
+			link := o.links[l.bound.id]
+			if link != nil && link.record == nil && link.intent == l.bound {
+				delete(o.links, l.bound.id)
+			}
+		}
 	}
 	p.timer.Stop()
 	p.candidate.discard()

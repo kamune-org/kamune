@@ -33,7 +33,7 @@ func (c *V3Client) ChangePassphrase(
 	if f == nil {
 		return V3Rotation{}, err
 	}
-	c.pending, c.replace, c.answer = nil, nil, nil
+	c.pending, c.replace, c.answer, p.revoke = nil, nil, nil, nil
 	result := V3Rotation{Changed: true, Keychain: "unchanged"}
 	if err != nil {
 		// Publication succeeded but the file lifetime is no longer safe.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/kamune-org/kamune/internal/peerprompt"
 	"github.com/kamune-org/kamune/pkg/client"
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
@@ -78,7 +79,16 @@ type V3Comparison struct {
 }
 
 func (v *V3Service) NextComparison() (V3Comparison, error) {
-	q, err := v.profiles.Next(v.ctx)
+	return comparison(v.profiles.Next(v.ctx))
+}
+
+func (v *V3Service) ChatComparison(
+	profile, id string,
+) (V3Comparison, error) {
+	return comparison(v.profiles.CompareChat(v.ctx, profile, id))
+}
+
+func comparison(q peerprompt.Question, err error) (V3Comparison, error) {
 	if err != nil {
 		return V3Comparison{}, err
 	}
@@ -127,4 +137,28 @@ func (v *V3Service) ChangePassphrase(
 	defer clear(old)
 	defer clear(next)
 	return v.profiles.ChangePassphrase(profile, old, next, save)
+}
+
+func (v *V3Service) OpenChat(
+	r client.V3ChatRequest,
+) (client.V3ChatHandle, error) {
+	return v.profiles.StartChat(r)
+}
+
+func (v *V3Service) NextChat(profile, id string) (client.V3ChatEvent, error) {
+	return v.profiles.NextChat(v.ctx, profile, id)
+}
+
+func (v *V3Service) ChatCommand(r client.V3ChatCommand) error {
+	return v.profiles.ChatCommand(r)
+}
+
+func (v *V3Service) RevokePair(
+	profile, contact string,
+) (client.V3RevokeQuestion, error) {
+	return v.profiles.BeginRevoke(profile, contact)
+}
+
+func (v *V3Service) ConfirmRevocation(profile, id string, accept bool) error {
+	return v.profiles.ConfirmRevoke(profile, id, accept)
 }

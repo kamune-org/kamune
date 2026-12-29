@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-chat_update",
+  "title": "chat_update data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "contact_id": {
+      "type": "string",
+      "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+    },
+    "chat_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "kind": {
+      "enum": [
+        "new",
+        "continued",
+        "message",
+        "pair_request",
+        "paired",
+        "pair_canceled",
+        "pair_failed",
+        "closed",
+        "interrupted",
+        "failed",
+        "verification_failed",
+        "peer_key_mismatch",
+        "handshake_rejected",
+        "session_busy"
+      ]
+    },
+    "session_id": {
+      "type": "string",
+      "pattern": "^(?:[A-Z2-7]{24})?$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "own_fingerprint": {
+      "type": "string"
+    },
+    "peer_fingerprint": {
+      "type": "string"
+    },
+    "data": {
+      "type": "string",
+      "contentEncoding": "base64"
+    },
+    "paired": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "profile_id",
+    "contact_id",
+    "chat_id",
+    "kind",
+    "session_id",
+    "request_id",
+    "own_fingerprint",
+    "peer_fingerprint",
+    "data",
+    "paired"
+  ],
+  "additionalProperties": false
+}

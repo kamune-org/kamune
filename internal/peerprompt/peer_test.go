@@ -101,3 +101,25 @@ func TestPeerPromptLifetime(t *testing.T) {
 		}
 	})
 }
+
+func TestComparisonStaysWithSelectedChat(t *testing.T) {
+	local, other := identity(t), identity(t)
+	synctest.Test(t, func(t *testing.T) {
+		a := require.New(t)
+		s, err := New(t.Context(), local)
+		a.NoError(err)
+		defer s.Close()
+		first := WithChat(t.Context(), "one")
+		ctx, cancel := context.WithTimeout(WithChat(t.Context(), "two"), time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- s.Verify(first, peerpin.Contact{1}, local, other, false, true) }()
+		_, err = s.Next(ctx)
+		a.ErrorIs(err, context.DeadlineExceeded)
+		q, err := s.Next(first)
+		a.NoError(err)
+		a.Equal("one", q.ChatID)
+		a.NoError(s.Answer(q.ID, true))
+		a.NoError(<-done)
+	})
+}

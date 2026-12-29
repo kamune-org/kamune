@@ -60,6 +60,23 @@ func (c *V3Client) Submit(
 // profile's comparison even when the store and contact are identical.
 func (c *V3Client) Next(ctx context.Context) (peerprompt.Question, error) {
 	p := c.Active()
+	return c.next(ctx, p)
+}
+
+// A long-running dispatcher cannot consume the next profile's question.
+func (c *V3Client) NextFor(
+	ctx context.Context, profile string,
+) (peerprompt.Question, error) {
+	p := c.Active()
+	if p == nil || p.id != profile {
+		return peerprompt.Question{}, peerprompt.ErrStale
+	}
+	return c.next(ctx, p)
+}
+
+func (c *V3Client) next(
+	ctx context.Context, p *V3Profile,
+) (peerprompt.Question, error) {
 	if p == nil {
 		return peerprompt.Question{}, peerprompt.ErrStale
 	}

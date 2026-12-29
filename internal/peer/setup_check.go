@@ -218,6 +218,8 @@ func (x *setup) respond(
 		d.outcome, d.reason = stop, pairingMismatch
 	case result == peerstate.Restricted:
 		d.outcome, d.reason = stop, policyRefusal
+	case x.selectedTCP && peerstate.ID(req.id) != x.plan.Requested:
+		d.outcome, d.reason = stop, policyRefusal
 	case x.start.firstOnly && (req.mode != wantNew || req.id != "" ||
 		result != peerstate.Agreement || d.generation != (generation{}) ||
 		req.generation != (generation{})):

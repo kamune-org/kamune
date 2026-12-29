@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
@@ -180,4 +181,57 @@ func TestV3TerminalDisplayFailureRejects(t *testing.T) {
 	}}
 	a.Error(ui.compareV3(ctx, p))
 	a.ErrorIs(<-done, peerprompt.ErrRefused)
+}
+
+func TestV3TerminalPairAndReconnect(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var out bytes.Buffer
+	var deferRevoke []func()
+	open := func(contact string) clienttest.Adapter {
+		c, err := client.NewV3(ctx, client.Terminal, relayconn.V3TestClient{}, client.V3Keychain{})
+		a.NoError(err)
+		t.Cleanup(func() { a.NoError(c.Close()) })
+		ui := scripted(&out, nil, []string{"yes", "pair", "yes", "revoke"})
+		profile, err := ui.openV3(c, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+		a.NoError(err)
+		ready, err := profile.Ready()
+		a.NoError(err)
+		deferRevoke = append(deferRevoke, func() {
+			a.NoError(ui.revokeV3(ctx, c, ready.ProfileID, contact))
+		})
+		return clienttest.Adapter{Ready: ready, Contact: contact,
+			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
+				h, err := ui.openChatV3(c, r)
+				a.NoError(err)
+				return h
+			},
+			Verify: func() {
+				a.NoError(ui.compareV3(ctx, profile))
+			},
+			Command: func(cmd client.V3ChatCommand) {
+				a.NoError(ui.chatCommandV3(ctx, c, cmd))
+			},
+			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
+				e, err := ui.nextChatV3(ctx, c, h)
+				a.NoError(err)
+				return e
+			},
+			History: func() client.V3History {
+				h, err := c.History(ready.ProfileID)
+				a.NoError(err)
+				return h
+			},
+		}
+	}
+	left, right := open("01000000000000000000000000000000"), open("02000000000000000000000000000000")
+	clienttest.Exercise(t, ctx, left, right)
+	for _, revoke := range deferRevoke {
+		revoke()
+	}
+	a.Contains(out.String(), "Permanent pairing saved locally.")
+	a.Contains(out.String(), "Continued conversation")
+	a.Contains(out.String(), left.Ready.OwnFingerprint)
+	a.Contains(out.String(), right.Ready.OwnFingerprint)
 }

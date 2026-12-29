@@ -1,0 +1,125 @@
+//go:build kamune_v3_integration && (darwin || linux || windows)
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/clienttest"
+	"github.com/kamune-org/kamune/pkg/client"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+type eventLines chan []byte
+
+func (out eventLines) Write(line []byte) (int, error) {
+	out <- bytes.Clone(line)
+	return len(line), nil
+}
+
+func TestV3DaemonPairAndReconnect(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var revoke []func()
+	open := func(contact string) clienttest.Adapter {
+		v := newV3App(t, relayconn.V3TestClient{})
+		lines := make(eventLines, 16)
+		v.service.d.output = json.NewEncoder(lines)
+		type event struct {
+			Evt  Evt
+			ID   ID
+			Data json.RawMessage
+		}
+		var pending []event
+		read := func(kind Evt, reply any) {
+			t.Helper()
+			for {
+				for i, e := range pending {
+					if e.Evt == kind {
+						pending = append(pending[:i], pending[i+1:]...)
+						if reply != nil {
+							a.NoError(json.Unmarshal(e.Data, reply))
+						}
+						return
+					}
+				}
+				select {
+				case raw := <-lines:
+					var e event
+					a.NoError(json.Unmarshal(raw, &e))
+					a.NotEqual(EvtError, e.Evt, string(raw))
+					pending = append(pending, e)
+				case <-ctx.Done():
+					t.Fatalf("waiting for %s", kind)
+				}
+			}
+		}
+		command := func(name CMD, params any, kind Evt, reply any) {
+			t.Helper()
+			raw, err := json.Marshal(params)
+			a.NoError(err)
+			line, err := json.Marshal(Command{Type: "cmd", ID: "test", CMD: name, Params: raw})
+			a.NoError(err)
+			v.service.handleLine(line)
+			read(kind, reply)
+		}
+		var ready client.V3Ready
+		command(CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+		revoke = append(revoke, func() {
+			var q client.V3RevokeQuestion
+			command("revoke_pair", v3RevokeParams{ready.ProfileID, contact}, EvtResponse, &q)
+			a.NotEmpty(q.Peer)
+			var done map[string]bool
+			command("confirm_revocation", v3RevokeAnswer{ready.ProfileID, q.ID, true}, EvtResponse, &done)
+			a.True(done["revoked"])
+		})
+		var selected client.V3ChatHandle
+		return clienttest.Adapter{Ready: ready, Contact: contact,
+			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
+				command("open_chat", r, EvtResponse, &selected)
+				return selected
+			},
+			Verify: func() {
+				var q v3PeerQuestion
+				read(EvtVerifyPeer, &q)
+				a.Equal(contact, q.ContactID)
+				a.Equal(selected.ChatID, q.ChatID)
+				command(CmdVerifyResponse, v3PeerAnswer{q.RequestID, true}, EvtResponse, nil)
+			},
+			Command: func(cmd client.V3ChatCommand) { command("chat_command", cmd, EvtResponse, nil) },
+			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
+				var e client.V3ChatEvent
+				read("chat_update", &e)
+				a.Equal(h.ChatID, e.ChatID)
+				return e
+			},
+			History: func() client.V3History {
+				var h client.V3History
+				command("get_history", v3ProfileParams{ready.ProfileID}, EvtResponse, &h)
+				return h
+			},
+		}
+	}
+	clienttest.Exercise(t, ctx, open("11000000000000000000000000000000"), open("22000000000000000000000000000000"))
+	for _, fn := range revoke {
+		fn()
+	}
+}
+
+func TestV3ChatCommandFields(t *testing.T) {
+	v := newV3App(t, relayconn.V3TestClient{})
+	a := require.New(t)
+	for _, extra := range []string{`"text":null`, `"text":"","text":""`, `"Text":""`, `"text":"","session_id":"injected"`} {
+		var failure MapS
+		v.service.handleLine([]byte(`{"type":"cmd","id":"test","cmd":"chat_command","params":{"profile_id":"x","chat_id":"y","action":"pair","request_id":"",` + extra + `}}`))
+		v.read(t, EvtError, "test", &failure)
+		a.Equal("invalid_params", failure["code"])
+	}
+}

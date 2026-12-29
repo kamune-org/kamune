@@ -48,7 +48,44 @@ export type Rotation = {
   keychain: 'saved' | 'removed' | 'failed' | 'unchanged';
 };
 
+export type Chat = { profile_id: string; contact_id: string; chat_id: string; address: string };
+export type ChatRequest = {
+  profile_id: string;
+  contact_id: string;
+  address: string;
+  previous_chat_id: string;
+  listen: boolean;
+  deny_fallback: boolean;
+};
+export type ChatAction =
+  'send' | 'pair' | 'approve_pair' | 'decline_pair' | 'cancel_pair' | 'close';
+export type Update = {
+  profile_id: string;
+  contact_id: string;
+  chat_id: string;
+  kind: string;
+  session_id: string;
+  request_id: string;
+  own_fingerprint: string;
+  peer_fingerprint: string;
+  data: string | number[];
+  paired: boolean;
+};
+export type Revocation = { request_id: string; contact_id: string; peer_fingerprint: string };
+
 export interface V3Service {
+  OpenChat(request: ChatRequest): Promise<Chat>;
+  NextChat(profile: string, id: string): Promise<Update>;
+  ChatCommand(request: {
+    profile_id: string;
+    chat_id: string;
+    action: ChatAction;
+    request_id: string;
+    text: string;
+  }): Promise<void>;
+  ChatComparison(profile: string, chat: string): Promise<Comparison>;
+  RevokePair(profile: string, contact: string): Promise<Revocation>;
+  ConfirmRevocation(profile: string, id: string, accept: boolean): Promise<void>;
   ChangePassphrase(
     profile: string,
     oldPass: string,

@@ -34,6 +34,7 @@ type V3ReplacementQuestion struct {
 
 type replacement struct {
 	profile *V3Profile
+	contact string
 	action  peer.V3TestReplacement
 	until   time.Time
 	id      string
@@ -106,7 +107,7 @@ func (c *V3Client) BeginReplacement(
 	if q.Own == "" || q.Previous == "" || q.Candidate == "" {
 		return zero, ErrV3Request
 	}
-	c.replace = &replacement{profile: p, action: action,
+	c.replace = &replacement{profile: p, contact: r.ContactID, action: action,
 		until: time.Now().Add(2 * time.Minute), id: q.ID}
 	return q, nil
 }
@@ -142,5 +143,6 @@ func (c *V3Client) ConfirmReplacement(
 		}
 		return err
 	}
+	q.profile.stopChats(q.contact)
 	return nil
 }

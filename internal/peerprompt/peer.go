@@ -26,9 +26,9 @@ var (
 // Question contains only the two complete English fingerprints and
 // locally established context. Names from the network are never labels.
 type Question struct {
-	ID, Own, Peer     string
-	Contact           peerpin.Contact
-	Initiator, Pinned bool
+	ID, Own, Peer, ChatID string
+	Contact               peerpin.Contact
+	Initiator, Pinned     bool
 }
 
 type request struct {
@@ -43,7 +43,7 @@ type request struct {
 type Scope struct {
 	ctx    context.Context
 	stop   context.CancelFunc
-	ready  chan *request
+	ready  chan struct{}
 	active *request
 	local  attest.PublicIdentity
 	times  [6]time.Time
@@ -62,7 +62,7 @@ func New(ctx context.Context, local attest.PublicIdentity) (*Scope, error) {
 	}
 	life, stop := context.WithCancel(ctx)
 	return &Scope{
-		ctx: life, stop: stop, ready: make(chan *request),
+		ctx: life, stop: stop, ready: make(chan struct{}),
 		local: local, own: fingerprint.EnglishV1(digest),
 	}, nil
 }
@@ -74,6 +74,19 @@ func (s *Scope) check(r *request) error {
 		return err
 	}
 	return peerpin.CheckContext(r.ctx)
+}
+
+type chatKey struct{}
+
+// WithChat routes a local dialog. It confers no verification rights.
+// An unscoped consumer (e.g. a daemon dispatcher) sees all chats.
+func WithChat(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, chatKey{}, id)
+}
+
+func chatID(ctx context.Context) string {
+	id, _ := ctx.Value(chatKey{}).(string)
+	return id
 }
 
 // Verify runs synchronously inside the handshake after both proofs,
@@ -104,7 +117,8 @@ func (s *Scope) Verify(
 		ctx: ctx, answer: make(chan bool, 1),
 		question: Question{
 			ID: hex.EncodeToString(id[:]), Own: s.own, Contact: contact,
-			Peer: fingerprint.EnglishV1(digest), Initiator: initiator, Pinned: pinned,
+			ChatID: chatID(ctx),
+			Peer:   fingerprint.EnglishV1(digest), Initiator: initiator, Pinned: pinned,
 		},
 	}
 	if err = s.reserve(r); err != nil {
@@ -117,13 +131,6 @@ func (s *Scope) Verify(
 	}()
 	// No unbounded event queue or detached goroutine. Backpressure
 	// spends the same budget as the user's decision.
-	select {
-	case <-s.ctx.Done():
-		return s.ctx.Err()
-	case <-ctx.Done():
-		return ctx.Err()
-	case s.ready <- r:
-	}
 	select {
 	case <-s.ctx.Done():
 		return s.ctx.Err()
@@ -153,6 +160,8 @@ func (s *Scope) reserve(r *request) error {
 	s.times[s.index] = now
 	s.index = (s.index + 1) % len(s.times)
 	s.active = r
+	close(s.ready)
+	s.ready = make(chan struct{})
 	return nil
 }
 
@@ -160,28 +169,25 @@ func (s *Scope) reserve(r *request) error {
 // for the reply. An expired question has no authority, even if the
 // frontend still has it on screen.
 func (s *Scope) Next(ctx context.Context) (Question, error) {
+	id := chatID(ctx)
 	for {
+		s.mu.Lock()
+		if r := s.active; r != nil && !r.delivered && s.check(r) == nil &&
+			(id == "" || id == r.question.ChatID) && ctx.Err() == nil {
+			r.delivered = true
+			s.mu.Unlock()
+			return r.question, nil
+		}
+		ready := s.ready
+		s.mu.Unlock()
 		select {
 		case <-s.ctx.Done():
 			return Question{}, s.ctx.Err()
 		case <-ctx.Done():
 			return Question{}, ctx.Err()
-		case r := <-s.ready:
-			if s.deliver(r) {
-				return r.question, nil
-			}
+		case <-ready:
 		}
 	}
-}
-
-func (s *Scope) deliver(r *request) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.active != r || s.check(r) != nil {
-		return false
-	}
-	r.delivered = true
-	return true
 }
 
 // Answer acknowledges only a decision. The core owns the subsequent

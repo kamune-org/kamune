@@ -171,3 +171,60 @@ func (c V3TestBrokerChat) CommitPair(a V3TestPairAction) error {
 	// The current owner alone decides whether to associate the session.
 	return p.commit()
 }
+
+// The application can drive the attempt without guessing readiness
+// from a failed confirmation or exposing its authorizations.
+type V3TestPairStage byte
+
+const (
+	V3PairWaiting V3TestPairStage = iota
+	V3PairAsk
+	V3PairConfirm
+	V3PairCommit
+	V3PairEnded
+)
+
+func (a V3TestPairAction) Stage() V3TestPairStage {
+	if !a.HasAttempt() {
+		return V3PairEnded
+	}
+	p := a.step.attempt
+	l := p.link
+	l.book.mu.Lock()
+	defer l.book.mu.Unlock()
+	l.reap()
+	switch {
+	case p.ended:
+		return V3PairEnded
+	case p.mutual():
+		return V3PairCommit
+	case p.pending != nil:
+		return V3PairWaiting
+	case p.proposed && p.prompt == nil && p.proofs[l.position-1].raw == nil:
+		return V3PairAsk
+	case !p.localSent && p.candidate.root != nil:
+		return V3PairConfirm
+	default:
+		return V3PairWaiting
+	}
+}
+
+// A superseded request ends without error. Only CommitPair can
+// report successful publication of a selected proposal.
+func (a V3TestPairAction) Done() <-chan struct{} {
+	if !a.HasAttempt() {
+		return nil
+	}
+	return a.step.attempt.done
+}
+
+func (a V3TestPairAction) Failed() bool {
+	select {
+	case <-a.Done():
+		return a.step.attempt.err != nil
+	default:
+		return false
+	}
+}
+
+func (e V3TestBrokerEvent) IsPair() bool { return e.Pair.step != nil }

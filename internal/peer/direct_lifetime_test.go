@@ -24,6 +24,7 @@ func TestDirectDetachedPairOnly(t *testing.T) {
 			x.interrupt()
 		}
 		a.NoError(left.commit())
+		a.NotContains(one.links, id)
 		a.NoError(right.commit())
 		l, r := localState(t, one), localState(t, two)
 		s, other := l.Sessions[peerstate.ID(id)], r.Sessions[peerstate.ID(id)]

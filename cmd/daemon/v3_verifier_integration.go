@@ -14,6 +14,7 @@ import (
 )
 
 type v3PeerQuestion struct {
+	ChatID    string `json:"chat_id"`
 	ContactID string `json:"contact_id"`
 	RequestID string `json:"request_id"`
 	Role      string `json:"role"`
@@ -35,15 +36,19 @@ func (v *v3Daemon) prompt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	v.emitQuestion(q)
+	return nil
+}
+
+func (v *v3Daemon) emitQuestion(q peerprompt.Question) {
 	role := "responder"
 	if q.Initiator {
 		role = "initiator"
 	}
 	v.d.emit(EvtVerifyPeer, "", v3PeerQuestion{
-		ContactID: hex.EncodeToString(q.Contact[:]),
+		ChatID: q.ChatID, ContactID: hex.EncodeToString(q.Contact[:]),
 		RequestID: q.ID, Role: role, Own: q.Own, Peer: q.Peer, Pinned: q.Pinned,
 	})
-	return nil
 }
 
 // Read an exact object. Standard struct unmarshalling alone accepts

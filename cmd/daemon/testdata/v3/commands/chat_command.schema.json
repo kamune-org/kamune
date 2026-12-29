@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-chat_command",
+  "title": "chat_command data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "chat_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "action": {
+      "enum": [
+        "send",
+        "pair",
+        "approve_pair",
+        "decline_pair",
+        "cancel_pair",
+        "close"
+      ]
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "profile_id",
+    "chat_id",
+    "action",
+    "request_id",
+    "text"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "enum": [
+              "approve_pair",
+              "decline_pair"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "request_id": {
+            "const": ""
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "action": {
+            "const": "send"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "text": {
+            "const": ""
+          }
+        }
+      }
+    }
+  ]
+}

@@ -96,6 +96,10 @@ func (a *V3TestApplication) SelectRevocation(
 	return r, nil
 }
 
+func (r V3TestRevocation) Paired() bool {
+	return r.before.Generation != (peerstate.Generation{})
+}
+
 func (r V3TestRevocation) Revoke() error {
 	if r.owner == nil {
 		return ErrState

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/pkg/client"
@@ -175,4 +176,59 @@ func TestV3BusRotate(t *testing.T) {
 	a.Equal(ready.OwnFingerprint, reopened.OwnFingerprint)
 	_, err = v.ChangePassphrase(ready.ProfileID, "next", "another", true)
 	a.ErrorIs(err, client.ErrV3Selection)
+}
+
+func TestV3BusPairAndReconnect(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	var deferRevoke []func()
+	open := func(contact string) clienttest.Adapter {
+		v := testV3Service(t, ctx)
+		s, err := v.Select("incognito", "")
+		a.NoError(err)
+		ready, err := v.Submit(s.ID, "", false, false)
+		a.NoError(err)
+		deferRevoke = append(deferRevoke, func() {
+			q, err := v.RevokePair(ready.ProfileID, contact)
+			a.NoError(err)
+			a.NotEmpty(q.Peer)
+			a.NoError(v.ConfirmRevocation(ready.ProfileID, q.ID, true))
+			a.Error(v.ConfirmRevocation(ready.ProfileID, q.ID, true))
+		})
+		var selected client.V3ChatHandle
+		return clienttest.Adapter{Ready: ready, Contact: contact,
+			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
+				h, err := v.OpenChat(r)
+				a.NoError(err)
+				selected = h
+				return h
+			},
+			Verify: func() {
+				q, err := v.ChatComparison(selected.ProfileID, selected.ChatID)
+				a.NoError(err)
+				a.Equal(contact, q.Contact)
+				a.NoError(v.AnswerComparison(q.ID, true))
+			},
+			Command: func(cmd client.V3ChatCommand) {
+				a.NoError(v.ChatCommand(cmd))
+			},
+			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
+				e, err := v.NextChat(h.ProfileID, h.ChatID)
+				a.NoError(err)
+				return e
+			},
+			History: func() client.V3History {
+				h, err := v.History(ready.ProfileID)
+				a.NoError(err)
+				return h
+			},
+		}
+	}
+	left, right := open("01000000000000000000000000000000"), open("02000000000000000000000000000000")
+	clienttest.Exercise(t, ctx, left, right)
+	for _, revoke := range deferRevoke {
+		revoke()
+	}
 }

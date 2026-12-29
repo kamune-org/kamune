@@ -43,6 +43,13 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/open_chat", client.V3ChatRequest{}},
+		{"commands/chat_command", client.V3ChatCommand{}},
+		{"commands/revoke_pair", v3RevokeParams{}},
+		{"commands/confirm_revocation", v3RevokeAnswer{}},
+		{"events/revocation", client.V3RevokeQuestion{}},
+		{"events/chat_handle", client.V3ChatHandle{}},
+		{"events/chat_update", client.V3ChatEvent{}},
 		{"commands/change_passphrase", v3RotateParams{}},
 		{"events/passphrase_changed", client.V3Rotation{}},
 		{"commands/get_history", v3ProfileParams{}},
