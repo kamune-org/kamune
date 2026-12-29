@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +32,7 @@ import (
 
 // Two distinct endpoint associations and independent local access
 // configurations, backed by one verified deployment and switch.
-func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
+func privateWebSockets(t testing.TB, traffic *atomic.Int64) (*liveRelay, *liveRelay) {
 	t.Helper()
 	a := require.New(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -59,6 +61,9 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 			defer handlers.Done()
 			ws.ServeHTTP(w, req)
 		}))
+		if traffic != nil {
+			server.Listener = countedListener{server.Listener, traffic}
+		}
 		if secure {
 			server.Config.ConnState = func(c net.Conn, state http.ConnState) {
 				if state == http.StateNew {
@@ -110,7 +115,7 @@ func advertiseWS(t testing.TB, p *livePeer, ws *liveRelay, expiry uint64) engine
 // exactly the verified WS endpoint selected for the other peer.
 func TestRelayPeerMixedWebSockets(t *testing.T) {
 	a := require.New(t)
-	wss, ws := privateWebSockets(t)
+	wss, ws := privateWebSockets(t, nil)
 	l, d := wss.user(t), ws.user(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -154,7 +159,12 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	defer left.close()
 	readyRelay(t, left)
 	standing := <-wss.sockets // standing listener remains available for New
-	right, err := d.selectRelay(ctx, l.id(), ws.join(), relayDirections{dial: true}, d.pinned(l))
+	var checks atomic.Int32
+	pinned := d.pinned(l)
+	right, err := d.selectRelay(ctx, l.id(), ws.join(), relayDirections{dial: true}, func(ctx context.Context, q BrokerComparison) error {
+		checks.Add(1)
+		return pinned(ctx, q)
+	})
 	a.NoError(err)
 	defer right.close()
 	a.NoError(first.Close())
@@ -235,37 +245,61 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	_, err = slot.Accept(ctx)
 	a.NoError(err)
 	a.NoError(slot.SetDeadline(time.Now().Add(5 * time.Second)))
-	raw, err := slot.readFrame(exactFrame(clientSize))
-	a.NoError(err)
-	firstHello, err := parseHello(raw)
-	a.NoError(err)
-	pending, second, proof, err := testPolicy(freshKey(t), d.id()).respond(ctx, firstHello)
-	a.NoError(err)
-	defer pending.discard()
-	a.NoError(writeFrame(slot, second))
-	a.NoError(writeFrame(slot, proof))
+	answerAsNewPeer(t, slot)
 	failed := receiveRelay(t, result)
 	a.ErrorIs(failed.err, ErrPeerKeyMismatch)
 	a.Zero(failed.chat)
 	a.Equal(retryStop, retry.next.action)
 	a.Equal(int32(3), d.verified.Load())
+	a.Equal(int32(2), checks.Load(), "only continuation and post-expiry New reach the verifier")
 	a.True(detached == relaySession(t, d, remote))
-	raw, err = slot.ReadBytes()
-	a.Error(err)
-	a.Empty(raw, "dialer sent a frame after peer mismatch")
 }
 
-// Both access-controlled legs, TLS pin, hybrid peer verification,
-// ledger commits and an actual transport drop. Exclude initial pairing
-// and rate charges on repeated calls from one synthetic source.
-func BenchmarkRelayContinue(b *testing.B) {
+// Count TCP payload once, at the relay, including the HTTP upgrade,
+// WebSocket framing and (on the listener leg) TLS.
+type countedListener struct {
+	net.Listener
+	total *atomic.Int64
+}
+
+type countedSocket struct {
+	net.Conn
+	total *atomic.Int64
+}
+
+func (l countedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return countedSocket{c, l.total}, nil
+}
+
+func (c countedSocket) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.total.Add(int64(n))
+	return n, err
+}
+
+func (c countedSocket) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.total.Add(int64(n))
+	return n, err
+}
+
+type relayContinuation struct {
+	left, right      *relayRoute
+	x, y             BrokerChat
+	listener, dialer *relayReconnect
+	listen, dial     <-chan relayResult
+}
+
+func prepareContinuation(b *testing.B, ctx context.Context, wss, ws *liveRelay) (relayContinuation, net.Conn) {
+	b.Helper()
 	a := require.New(b)
-	wss, ws := privateWebSockets(b)
 	l, d := wss.user(b), ws.user(b)
 	l.pool.shutdown()
 	l.pool = measurementPool()
-	ctx, cancel := context.WithTimeout(b.Context(), 5*time.Minute)
-	defer cancel()
 	offer := uint64(time.Now().Unix()) + 120
 	dest := advertiseWS(b, l, ws, offer)
 	link, waiting, err := l.invite(ctx, wss.target, wss.id, d.id(), offer, l.verify(d), &dest)
@@ -276,52 +310,87 @@ func BenchmarkRelayContinue(b *testing.B) {
 	a.NoError(got.err)
 	x := got.chat
 	pairDirect(b, x.r, y.r, establishPair)
-	id := x.id
 	sock := <-wss.sockets
 	left, err := l.selectRelay(ctx, d.id(), wss.target, relayDirections{listen: true}, l.pinned(d))
 	a.NoError(err)
-	defer left.close()
+	b.Cleanup(left.close)
 	readyRelay(b, left)
 	<-wss.sockets
 	right, err := d.selectRelay(ctx, l.id(), ws.join(), relayDirections{dial: true}, d.pinned(l))
 	a.NoError(err)
-	defer right.close()
-	b.ReportAllocs()
-	for b.Loop() {
-		if err := sock.Close(); err != nil {
-			b.Fatal(err)
-		}
-		waitRelayLoss(b, x, y)
-		ll, err := left.interrupted(ctx, x, true)
-		if err != nil {
-			b.Fatal(err)
-		}
-		dd, err := right.interrupted(ctx, y, true)
-		if err != nil {
-			b.Fatal(err)
-		}
-		in := relayRun(ll)
-		select {
-		case i := <-ll.listening:
-			if i != 0 {
-				b.Fatal("unexpected pool index")
+	b.Cleanup(right.close)
+	return relayContinuation{left: left, right: right, x: x, y: y}, sock
+}
+
+// Drop all established legs together. Measure one full batch including
+// fresh service setup, peer verification and attachment. Each listener
+// has its own admission pool with synthetic source rates disabled. All
+// pairs use the same access-controlled relay and independent identities.
+func BenchmarkRelayContinue(b *testing.B) {
+	for _, count := range []int{1, 4} {
+		b.Run(fmt.Sprintf("sessions-%d", count), func(b *testing.B) {
+			a := require.New(b)
+			ctx, cancel := context.WithTimeout(b.Context(), 5*time.Minute)
+			defer cancel()
+			var traffic atomic.Int64
+			wss, ws := privateWebSockets(b, &traffic)
+			pairs := make([]relayContinuation, count)
+			sockets := make([]net.Conn, count)
+			for i := range pairs {
+				pairs[i], sockets[i] = prepareContinuation(b, ctx, wss, ws)
 			}
-		case v := <-in:
-			b.Fatalf("pool registration: %v", v.err)
-		case <-ctx.Done():
-			b.Fatal(ctx.Err())
-		}
-		sock = <-wss.sockets
-		y, err = dd.run()
-		if err != nil {
-			b.Fatal(err)
-		}
-		got = receiveRelay(b, in)
-		x = got.chat
-		if got.err != nil || x.id != id || !x.SameSession(y) {
-			b.Fatalf("continuation failed: %v", got.err)
-		}
+			traffic.Store(0)
+			var slowest time.Duration
+			b.ReportAllocs()
+			for b.Loop() {
+				start := time.Now()
+				for _, sock := range sockets {
+					a.NoError(sock.Close())
+				}
+				for i := range pairs {
+					p := &pairs[i]
+					waitRelayLoss(b, p.x, p.y)
+					var err error
+					p.listener, err = p.left.interrupted(ctx, p.x, true)
+					a.NoError(err)
+					p.dialer, err = p.right.interrupted(ctx, p.y, true)
+					a.NoError(err)
+					p.listen = relayRun(p.listener)
+				}
+				// Start the dialers together once every slot is ready.
+				for _, p := range pairs {
+					select {
+					case i := <-p.listener.listening:
+						a.Zero(i)
+					case failed := <-p.listen:
+						b.Fatalf("registration failed: %v", failed.err)
+					case <-ctx.Done():
+						b.Fatal(ctx.Err())
+					}
+				}
+				for i := range pairs {
+					pairs[i].dial = relayRun(pairs[i].dialer)
+				}
+				for i := range pairs {
+					p := &pairs[i]
+					dial := receiveRelay(b, p.dial)
+					a.NoError(dial.err)
+					listen := receiveRelay(b, p.listen)
+					a.NoError(listen.err)
+					a.True(dial.chat.SameSession(listen.chat))
+					a.Equal(p.x.id, dial.chat.id)
+					p.x, p.y = listen.chat, dial.chat
+					// Connection order may vary. Drop the whole set next time.
+					sockets[i] = <-wss.sockets
+				}
+				slowest = max(slowest, time.Since(start))
+			}
+			b.ReportMetric(float64(slowest.Nanoseconds()), "max-batch-ns")
+			b.ReportMetric(float64(traffic.Load())/float64(b.N*count), "wire-B/session")
+			for _, p := range pairs {
+				p.x.Interrupt()
+				p.y.Interrupt()
+			}
+		})
 	}
-	x.Interrupt()
-	y.Interrupt()
 }

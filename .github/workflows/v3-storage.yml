@@ -1,5 +1,5 @@
 ---
-name: V3 storage and clients
+name: V3 release validation
 
 "on":
   push:
@@ -90,23 +90,28 @@ jobs:
           CGO_ENABLED: '0'
         run: go test -count=1 -tags server,kamune_v3_integration ./...
       - name: Vet all five integration modules
-        if: runner.os == 'macOS'
         shell: bash
         run: |
-          for module in . cmd/relay cmd/tui cmd/daemon cmd/bus; do
+          for module in . cmd/relay cmd/tui cmd/daemon; do
             (cd "$module" && go vet -tags kamune_v3_integration ./...)
           done
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (cd cmd/bus && CGO_ENABLED=0 go vet \
+              -tags server,kamune_v3_integration ./...)
+          else
+            (cd cmd/bus && go vet -tags kamune_v3_integration ./...)
+          fi
+      - name: Vet the native Windows production path
+        if: runner.os == 'Windows'
+        run: go vet ./...
       - name: Measure encrypted client workflows without race instrumentation
         if: runner.os == 'macOS'
-        run: >-
-          go test -tags kamune_v3_integration -run '^$'
-          -bench '^Benchmark(Clients|ChatCapacity)$'
-          -benchmem -benchtime=3x ./pkg/client
+        run: bash .github/benchmarks.sh clients
 
   window:
-    name: Bus bindings, comparison trial and invitation QR
+    name: Production builds, race tests and Bus dispatch
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: cmd/bus
@@ -133,6 +138,14 @@ jobs:
           npm run check --prefix frontend
           npm run build --prefix frontend
           go build -o "$RUNNER_TEMP/bus" .
+      - name: Race test and vet all five modules without test controls
+        working-directory: .
+        shell: bash
+        run: |
+          for module in . cmd/relay cmd/tui cmd/daemon cmd/bus; do
+            (cd "$module" && go vet ./... &&
+              go test -race -count=1 -timeout 20m ./...)
+          done
       - name: Build the offline profile window and check storage dispatch
         run: |
           npm run check:profile --prefix frontend
@@ -144,8 +157,42 @@ jobs:
         run: |
           npm run trial
           node --test tests/*.test.*
-      - name: Verify generated method IDs and chat through Wails dispatch
+      - name: Verify bindings, QR redemption and chat through Wails
         run: |
           go vet -tags kamune_v3_integration,kamune_v3_window ./...
           go test -race -tags kamune_v3_integration,kamune_v3_window \
             -run '^TestWindow$' -count=1 .
+
+  fuzz:
+    name: Bounded protocol fuzzing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exercise every target including both UDP readers
+        run: make fuzz FUZZ_TIME=10s
+
+  measurements:
+    name: Protocol measurements without race instrumentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Measure handshakes, carriers, storage and reconnects
+        run: bash .github/benchmarks.sh latency
+      - name: Measure capacity and full broker channel lifetimes
+        run: bash .github/benchmarks.sh capacity

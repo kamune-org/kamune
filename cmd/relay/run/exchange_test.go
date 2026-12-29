@@ -4,7 +4,10 @@ package run
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -29,7 +32,7 @@ func TestRelayApplication(t *testing.T) {
 	defer cancel()
 	out := &lockedBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(out, nil)))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	c, d := serviceFixture(t)
 	id := d.Identity()
@@ -69,11 +72,13 @@ func TestRelayApplication(t *testing.T) {
 	serviceID, err := id.RelayServiceID()
 	a.NoError(err)
 	calls := 0
+	var marker [32]byte
+	copy(marker[:], "synthetic-relay-token-for-logs")
 	token := func(ctx context.Context, service [32]byte) (relaywire.Token, error) {
 		a.NoError(ctx.Err())
 		a.Equal(serviceID, service)
 		calls++
-		return relaywire.Token{Value: [32]byte{17}}, nil
+		return relaywire.Token{Value: marker}, nil
 	}
 	for _, pair := range [][2]string{{"ws", "tls"}, {"tcp", "wss"}} {
 		one, two := user(), user()
@@ -162,6 +167,17 @@ func TestRelayApplication(t *testing.T) {
 	// The startup proxy warning names the configured listener.
 	const local = `"address":"127.0.0.1:0"`
 	a.NotContains(strings.ReplaceAll(logged, local, ""), "127.0.0.1")
-	a.NotContains(logged, text)
-	a.NotContains(logged, "invitation accepted")
+	a.False(strings.Contains(logged, text), "invitation in log")
+	a.False(strings.Contains(logged, "invitation accepted"), "message in log")
+	// Check common diagnostic encodings and shortened correlation IDs
+	// without reproducing the log or credential in failure messages.
+	for _, value := range [][32]byte{marker, sha256.Sum256(marker[:])} {
+		for _, prefix := range []string{
+			string(value[:12]), hex.EncodeToString(value[:6]),
+			base64.RawStdEncoding.EncodeToString(value[:9]),
+			base64.RawURLEncoding.EncodeToString(value[:9]),
+		} {
+			a.False(strings.Contains(logged, prefix), "token-derived value in log")
+		}
+	}
 }
