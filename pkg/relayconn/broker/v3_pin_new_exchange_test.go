@@ -29,7 +29,8 @@ func newContactV3(s *registrationSideV3, local, other chatLocalV3) *newSideV3 {
 	return &newSideV3{
 		registrationSideV3: s, local: local,
 		check: &chatCheckV3{want: peer.V3TestBrokerComparison{
-			Local: local.id, Candidate: other.id, Role: pinSideV3(s.owner.role), Pinned: true,
+			Contact: [16]byte{1},
+			Local:   local.id, Candidate: other.id, Role: pinSideV3(s.owner.role), Pinned: true,
 		}},
 	}
 }

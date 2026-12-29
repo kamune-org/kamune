@@ -102,10 +102,12 @@ func newChatPairV3(t testing.TB, l invitingV3, listen, dial chatLocalV3) *chatPa
 	t.Helper()
 	c := &chatPairV3{l: l, paths: l.paths(t), listen: listen, dial: dial}
 	c.left = &chatCheckV3{want: peer.V3TestBrokerComparison{
-		Local: listen.id, Candidate: dial.id, Role: peer.V3TestBrokerListen, Pinned: listen.pin(t) == dial.id,
+		Contact: [16]byte{1},
+		Local:   listen.id, Candidate: dial.id, Role: peer.V3TestBrokerListen, Pinned: listen.pin(t) == dial.id,
 	}}
 	c.right = &chatCheckV3{want: peer.V3TestBrokerComparison{
-		Local: dial.id, Candidate: listen.id, Role: peer.V3TestBrokerDial, Pinned: dial.pin(t) == listen.id,
+		Contact: [16]byte{1},
+		Local:   dial.id, Candidate: listen.id, Role: peer.V3TestBrokerDial, Pinned: dial.pin(t) == listen.id,
 	}}
 	return c
 }

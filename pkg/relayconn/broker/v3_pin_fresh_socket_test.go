@@ -94,7 +94,8 @@ func TestV3PinnedFreshDialNative(t *testing.T) {
 		return nil, errV3Flight
 	}}
 	verify := &chatCheckV3{want: peer.V3TestBrokerComparison{
-		Local: high.id, Candidate: low.id, Role: peer.V3TestBrokerDial, Pinned: true,
+		Contact: [16]byte{1},
+		Local:   high.id, Candidate: low.id, Role: peer.V3TestBrokerDial, Pinned: true,
 	}}
 	x, report, err := choice.Dial(ctx, prior.hi.V3TestBrokerChat, true, verify.verify, d.connect)
 	a.NoError(err)
