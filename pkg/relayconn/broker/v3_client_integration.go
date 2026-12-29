@@ -251,6 +251,13 @@ func (c V3TestClient) dial(
 func (c V3TestClient) listen(
 	ctx context.Context, setup engine.V3TestBrokerSetup,
 	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+) error {
+	return c.listenOnce(ctx, setup, bind, consume, true)
+}
+
+func (c V3TestClient) listenOnce(
+	ctx context.Context, setup engine.V3TestBrokerSetup,
+	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume, resume bool,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {
@@ -259,7 +266,7 @@ func (c V3TestClient) listen(
 	p, paths, err := f.listener(ctx, setup, true)
 	if err != nil {
 		//nolint:errorlint // A mixed failure must never trigger retry.
-		if err == peer.ErrBrokerTransient {
+		if resume && err == peer.ErrBrokerTransient {
 			return err
 		}
 		return errors.Join(ErrV3Setup, err)
@@ -280,7 +287,7 @@ func (c V3TestClient) listen(
 	}
 	if err = p.await(ctx, h, false); err != nil {
 		//nolint:errorlint // Only a definitive registration refusal.
-		if err == errV3Denied && ctx.Err() == nil {
+		if resume && err == errV3Denied && ctx.Err() == nil {
 			s, read := p.owner.status(h)
 			_, live := p.serviceID()
 			if read == nil && live == nil && retryRegisterV3(s) {
@@ -294,5 +301,9 @@ func (c V3TestClient) listen(
 		return err
 	}
 	defer a.dropUnusedPair()
-	return consume(a.pair.path, a.openPair)
+	err = consume(a.pair.path, a.openPair)
+	if !resume {
+		return p.failure(h, err)
+	}
+	return err
 }

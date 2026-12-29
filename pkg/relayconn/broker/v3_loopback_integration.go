@@ -81,3 +81,32 @@ func V3TestServe(
 	defer func() { _ = pc.Close() }()
 	return servePacketsV3(ctx, pc, s.local, signer, 30*time.Second)
 }
+
+// Exchange only the physical loopback addresses of two test processes
+// before either starts reading or writing. The simulated endpoints stay
+// fixed even across an independent restart of both socket pools.
+func V3TestLink(
+	t testing.TB, sockets map[netip.AddrPort]net.PacketConn,
+	other map[netip.AddrPort]netip.AddrPort,
+) map[netip.AddrPort]netip.AddrPort {
+	t.Helper()
+	local := make(map[netip.AddrPort]netip.AddrPort)
+	for addr, pc := range sockets {
+		s, ok := pc.(*nativePeerSocketV3)
+		if !testing.Testing() || !ok || addr != s.local {
+			t.Fatal(errV3Source)
+		}
+		local[addr] = s.out[addr]
+		if len(local) != 1 {
+			continue
+		}
+		for external, physical := range other {
+			if !physical.Addr().IsLoopback() || physical.Port() == 0 ||
+				s.out[external].IsValid() || s.in[physical].IsValid() {
+				t.Fatal(errV3Destination)
+			}
+			s.out[external], s.in[physical] = physical, external
+		}
+	}
+	return local
+}
