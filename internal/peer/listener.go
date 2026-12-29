@@ -172,7 +172,8 @@ func (s *slot) accept() (_ *verified, err error) {
 		if err := s.live(helloStage); err != nil {
 			return nil, err
 		}
-		if (pending.path.broker || s.prebound != nil || s.shared != nil) && i == 1 {
+		if i == 1 && (pending.path.broker || s.oneTime ||
+			s.prebound != nil || s.shared != nil) {
 			err := checkRevision(s.ctx, pending.pins, pending.before, pending.key)
 			if err != nil {
 				return nil, err

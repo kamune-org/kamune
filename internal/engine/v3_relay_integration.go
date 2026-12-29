@@ -50,6 +50,8 @@ func (t V3TestRelayTarget) target() (v3ServiceTarget, error) {
 type V3TestRelaySetup struct{ setup *testRelaySetup }
 
 type testRelaySetup struct {
+	origin  V3TestRelayOrigin
+	epoch   <-chan struct{}
 	store   *v3Store
 	ticket  *v3Ticket
 	stop    context.CancelFunc

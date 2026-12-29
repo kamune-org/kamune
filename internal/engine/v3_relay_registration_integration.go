@@ -126,6 +126,9 @@ func (p *V3TestRelayRegistration) check() error {
 	if err := s.checkRelease(x.wire, p.permit, serviceaddr.Relay); err != nil {
 		return err
 	}
+	if servicePathLost(x.setup.epoch) {
+		return ErrV3Grant
+	}
 	if p.order.Use == relaywire.Once {
 		_, err := p.offer.window.Until(time.Now())
 		return err
@@ -189,6 +192,16 @@ func (p *V3TestRelayRegistration) Adopt(
 	if err != nil {
 		return nil, err
 	}
+	s.store.mu.Lock()
+	auth := s.store.trust.live[g]
+	s.store.mu.Unlock()
+	if auth == nil {
+		return nil, ErrV3Grant
+	}
+	rev := auth.current
+	s.mu.Lock()
+	s.origin = V3TestRelayOrigin{&rev}
+	s.mu.Unlock()
 	active := &V3TestRelayGrant{
 		store: s.store, grant: g, lost: p.permit.pathDone, registered: at,
 		inviter: s.inviter, mode: p.order.Mode, use: p.order.Use,

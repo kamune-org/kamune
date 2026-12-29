@@ -155,12 +155,17 @@ func (x *setup) dial(
 func directResponder(
 	a *pending, conn net.Conn, first []byte, handoff, end time.Time,
 ) (*verified, error) {
-	w := stream{conn}
+	return framedResponder(a, stream{conn}, first, handoff, end)
+}
+
+func framedResponder(
+	a *pending, w carrier, first []byte, handoff, end time.Time,
+) (*verified, error) {
 	cutoff := handoff.Add(waitBudget)
 	if end.Before(cutoff) {
 		cutoff = end
 	}
-	if err := conn.SetDeadline(cutoff); err != nil {
+	if err := peerDeadline(w, cutoff); err != nil {
 		return nil, err
 	}
 	// KCP can accept an immediate write even with an expired deadline.
@@ -174,7 +179,7 @@ func directResponder(
 		if !time.Now().Before(cutoff) {
 			return context.DeadlineExceeded
 		}
-		return conn.SetDeadline(end)
+		return peerDeadline(w, end)
 	})
 }
 
@@ -237,7 +242,7 @@ func (x *setup) dialVerified(
 	if err != nil {
 		return zero, err
 	}
-	if v.path.broker || x.paired != nil {
+	if v.path.broker || x.start.firstOnly || x.paired != nil {
 		if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 			return zero, err
 		}
