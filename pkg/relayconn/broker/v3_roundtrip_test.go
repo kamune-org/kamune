@@ -85,14 +85,25 @@ func (d connectedV3) step(t testing.TB) {
 
 func TestV3RoundTripUDP(t *testing.T) {
 	a := require.New(t)
-	s := serveV3(t, loopbackV3(t))
+	sock := loopbackV3(t)
+	local := addressOfV3(t, sock)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	signer := deploymentV3(t).Broker()
+	go func() { done <- Serve(ctx, sock, signer, 20*time.Second) }()
+	t.Cleanup(func() {
+		stop()
+		a.ErrorIs(<-done, context.Canceled)
+	})
 	open := func(role byte) connectedV3 {
-		e, err := newEndpointV3(loopbackV3(t), s.local)
+		e, err := newEndpointV3(loopbackV3(t), local)
 		a.NoError(err)
 		t.Cleanup(func() { _ = e.Close() })
-		return connectV3(t, driverV3(t, e, s.v3SetupService, role))
+		return connectV3(t, driverV3(t, e, &v3SetupService{local: local}, role))
 	}
 	l, d := open(v3Listen), open(v3Dial)
+	_, _, limits := serviceCapsV3()
+	a.Equal(limits, l.owner.c.limits)
 	a.NotEqual(l.owner.c.id, d.owner.c.id)
 	a.NotEqual(l.endpoint.route.socket, d.endpoint.route.socket)
 	first := listenerV3(1)

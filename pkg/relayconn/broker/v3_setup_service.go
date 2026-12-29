@@ -71,13 +71,20 @@ func newSetupServiceV3(
 	c clock.Clock, local netip.AddrPort, socket uint64,
 	signer peercred.BrokerSigner, limits v3SetupLimits,
 ) (*v3SetupService, error) {
+	return setupWithRegistryV3(c, local, socket, signer, limits,
+		registryCapsV3())
+}
+
+func setupWithRegistryV3(
+	c clock.Clock, local netip.AddrPort, socket uint64,
+	signer peercred.BrokerSigner, limits v3SetupLimits, cfg v3RegistryLimits,
+) (*v3SetupService, error) {
 	if _, err := addressV3(local); err != nil || socket == 0 {
 		return nil, errV3Source
 	}
 	if _, err := signer.Identity().BrokerServiceID(); err != nil {
 		return nil, errV3Identity
 	}
-	cfg := registryCapsV3()
 	if limits.service.channels > cfg.channels {
 		return nil, errV3Limit
 	}
