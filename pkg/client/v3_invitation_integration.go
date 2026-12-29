@@ -25,6 +25,7 @@ import (
 // The link is a separate, write-only argument. Deployment is an
 // independently obtained complete public identity for first enrollment.
 type V3InvitationRequest struct {
+	Pairing           string `json:"pairing"`
 	ProfileID         string `json:"profile_id"`
 	ContactID         string `json:"contact_id"`
 	Installation      string `json:"installation"`
@@ -36,6 +37,7 @@ type V3InvitationRequest struct {
 }
 
 type V3InvitationQuestion struct {
+	Pairing           string `json:"pairing"`
 	ID                string `json:"request_id"`
 	ContactID         string `json:"contact_id"`
 	Address           string `json:"address"`
@@ -48,6 +50,7 @@ type V3InvitationQuestion struct {
 }
 
 type v3Invitation struct {
+	check      peer.V3TestPairCheck
 	preview    *invitation.V3TestPreview
 	timer      *time.Timer
 	until      time.Time
@@ -186,7 +189,8 @@ func (c *V3Client) BeginInvitation(
 	}
 	i := &v3Invitation{ref: servicepin.Installation(ref)}
 	i.q = V3InvitationQuestion{ID: localID(), ContactID: r.ContactID,
-		Issue: r.Issue, AllowPrivatePeers: r.AllowPrivatePeers}
+		Pairing: r.Pairing,
+		Issue:   r.Issue, AllowPrivatePeers: r.AllowPrivatePeers}
 	now := time.Now()
 	if err := i.destination(r, link, now); err != nil {
 		return zero, err
@@ -206,6 +210,12 @@ func (c *V3Client) BeginInvitation(
 	i.service, i.pin, err = i.inspect(c.ctx, p)
 	if err != nil {
 		return zero, ErrV3Request
+	}
+	if r.Pairing != "" {
+		i.check, _, err = p.pairCheck(c.ctx, r.ContactID, r.Pairing, r.Issue)
+		if err != nil {
+			return zero, err
+		}
 	}
 	if r.Issue {
 		i.q.Inviter = display(p.Identity())
@@ -273,6 +283,13 @@ func (c *V3Client) ConfirmInvitation(
 	x, _, err := c.prepareChat(r, ordinaryChat)
 	if err != nil {
 		return zero, err
+	}
+	if i.q.Pairing != "" {
+		q, id, err := p.pairCheck(x.ctx, i.q.ContactID, i.q.Pairing, i.q.Issue)
+		if err != nil || q != i.check || x.selectCheck(q, id, i.q.Pairing) != nil {
+			x.stop()
+			return zero, ErrV3Selection
+		}
 	}
 	p.invite = nil
 	x.invitation = true

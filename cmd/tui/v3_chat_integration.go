@@ -43,7 +43,7 @@ func (p prompter) nextChatV3(
 	if err != nil {
 		return e, err
 	}
-	var text string
+	var text, decline string
 	switch e.Kind {
 	case "invitation_ready":
 		text = "Ready to share. Expires " +
@@ -56,22 +56,38 @@ func (p prompter) nextChatV3(
 		text = "Continued conversation " + e.SessionID
 	case "message":
 		text = fmt.Sprintf("Peer %q", e.Data)
+	case "recovery":
+		text = "Restricted recovery conversation " + e.SessionID +
+			". Approve a new pairing separately to reconnect."
+	case "recovery_request":
+		text = "Open a separate chat without history or reconnect rights?"
+		decline = "decline_recovery"
+	case "recheck_request":
+		text = "Lift suspension only if both devices hold the same pairing?"
+		decline = "decline_recheck"
+	case "replace_request":
+		text = "Replace the old pairing? Old sessions lose reconnect rights."
+		decline = "decline_replace"
 	case "pair_request":
-		text = fmt.Sprintf("Permanent pairing for contact %s\n"+
-			"Your fingerprint\n%s\nPeer fingerprint\n%s", e.ContactID, e.Own, e.Peer)
+		text = "Permanent pairing"
+		decline = "decline_pair"
 	case "paired":
 		text = "Permanent pairing saved locally."
 	case "interrupted":
 		text = "Connection lost. Reconnect to continue this chat."
 	case "pair_failed", "pair_canceled":
-		text = "Pairing was not saved."
+		text = "Pairing was not saved. Use a fresh connection to try again."
 	default:
 		text = "Connection ended (" + e.Kind + ")."
 	}
+	if decline != "" {
+		text += fmt.Sprintf("\nContact %s\nYour fingerprint\n%s\n"+
+			"Peer fingerprint\n%s", e.ContactID, e.Own, e.Peer)
+	}
 	_, err = fmt.Fprintln(p.out, text)
-	if err != nil && e.Kind == "pair_request" {
+	if err != nil && decline != "" {
 		_ = c.ChatCommand(client.V3ChatCommand{ProfileID: e.ProfileID,
-			ChatID: e.ChatID, Action: "decline_pair", RequestID: e.RequestID})
+			ChatID: e.ChatID, Action: decline, RequestID: e.RequestID})
 	}
 	return e, err
 }
@@ -81,16 +97,26 @@ func (p prompter) nextChatV3(
 func (p prompter) chatCommandV3(
 	ctx context.Context, c *client.V3Client, r client.V3ChatCommand,
 ) error {
-	if r.Action != "approve_pair" {
+	var word, decline string
+	switch r.Action {
+	case "approve_pair":
+		word, decline = "pair", "decline_pair"
+	case "approve_recovery":
+		word, decline = "recover", "decline_recovery"
+	case "approve_recheck":
+		word, decline = "recheck", "decline_recheck"
+	case "approve_replace":
+		word, decline = "replace", "decline_replace"
+	default:
 		return c.ChatCommand(r)
 	}
-	_, err := fmt.Fprint(p.out, "Type pair to approve permanent pairing: ")
+	_, err := fmt.Fprintf(p.out, "Type %s to approve: ", word)
 	var line string
 	if err == nil {
 		line, err = p.readLine()
 	}
-	if err != nil || ctx.Err() != nil || line != "pair" {
-		r.Action = "decline_pair"
+	if err != nil || ctx.Err() != nil || line != word {
+		r.Action = decline
 	}
 	return errors.Join(err, ctx.Err(), c.ChatCommand(r))
 }
@@ -129,6 +155,9 @@ func (p prompter) invitationV3(
 		"Inviter fingerprint\n%s\n", action, q.ContactID, q.Address,
 		time.Unix(q.Expires, 0).UTC().Format(time.RFC3339),
 		q.Deployment, q.Inviter)
+	if err == nil && q.Pairing != "" {
+		_, err = fmt.Fprintln(p.out, "Pairing operation", q.Pairing)
+	}
 	if err == nil && q.Enrolling {
 		_, err = fmt.Fprintln(p.out, "Verify all four relay sentences "+
 			"independently before trusting this installation.")

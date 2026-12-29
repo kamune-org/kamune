@@ -27,6 +27,7 @@ import (
 // One local handle per attempt, including continuation. Previous is a
 // handle returned for an interrupted chat, never an on-wire session ID.
 type V3ChatRequest struct {
+	Pairing           string `json:"pairing"`
 	RelayInstallation string `json:"relay_installation"`
 	ProfileID         string `json:"profile_id"`
 	ContactID         string `json:"contact_id"`
@@ -85,6 +86,7 @@ var ErrV3CancellationUnknown = errors.New(
 var ErrV3Chat = errors.New("chat is no longer available")
 
 type v3Chat struct {
+	check      atomic.Pointer[v3PairCheck]
 	direct     *peer.V3TestDirectUDP
 	saved      *v3SavedChat
 	offer      atomic.Pointer[v3Offer]
@@ -134,6 +136,9 @@ func (p *V3Profile) stopChats(contact string) {
 }
 
 func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
+	if r.Pairing != "" && (r.RelayInstallation != "" || r.Previous != "") {
+		return V3ChatHandle{}, ErrV3Request
+	}
 	if r.RelayInstallation != "" {
 		return c.startRelay(r)
 	}
@@ -148,6 +153,16 @@ func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
 	x, prev, err := c.prepareChat(r, ordinaryChat)
 	if err != nil {
 		return zero, err
+	}
+	if r.Pairing != "" {
+		q, id, err := c.active.pairCheck(x.ctx, r.ContactID, r.Pairing, r.Listen)
+		if err == nil {
+			err = x.selectCheck(q, id, r.Pairing)
+		}
+		if err != nil {
+			x.stop()
+			return zero, err
+		}
 	}
 	var ln *net.TCPListener
 	if r.Listen {
@@ -356,7 +371,9 @@ func (x *v3Chat) run(
 		return
 	}
 	kind := "new"
-	if a.Continued {
+	if a.Recovery {
+		kind = "recovery"
+	} else if a.Continued {
 		kind = "continued"
 	}
 	x.emit(V3ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own, Peer: x.peer,
@@ -449,7 +466,11 @@ func (c *V3Client) NextChat(
 }
 
 func (x *v3Chat) deliver(e V3ChatEvent) bool {
-	if e.Kind == "pair_request" {
+	if e.Kind == "recovery_request" || e.Kind == "recheck_request" {
+		p := x.check.Load()
+		return p != nil && p.request == e.RequestID && p.ctx.Err() == nil
+	}
+	if e.Kind == "pair_request" || e.Kind == "replace_request" {
 		x.pairMu.Lock()
 		defer x.pairMu.Unlock()
 		if x.request != e.RequestID || x.attempt.Stage() == peer.V3PairEnded {
@@ -461,7 +482,8 @@ func (x *v3Chat) deliver(e V3ChatEvent) bool {
 		return x.ctx.Err() == nil
 	}
 	switch e.Kind {
-	case "message", "pair_request", "new", "continued":
+	case "message", "pair_request", "replace_request",
+		"new", "continued", "recovery":
 		select {
 		case <-x.wire.Load().Done():
 			return false
@@ -487,13 +509,24 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 		}
 		return wire.Send([]byte(r.Text))
 	}
-	decision := r.Action == "approve_pair" || r.Action == "decline_pair"
+	var check bool
+	switch r.Action {
+	case "approve_recovery", "decline_recovery",
+		"approve_recheck", "decline_recheck":
+		check = true
+	}
+	decision := check ||
+		r.Action == "approve_pair" || r.Action == "decline_pair" ||
+		r.Action == "approve_replace" || r.Action == "decline_replace"
 	if r.Action != "send" && r.Text != "" || decision != (r.RequestID != "") {
 		return ErrV3Request
 	}
 	x, err := c.lookup(r.ProfileID, r.ChatID)
 	if err != nil {
 		return err
+	}
+	if check {
+		return x.answerCheck(r)
 	}
 	if r.Action == "close" {
 		c.forget(x)

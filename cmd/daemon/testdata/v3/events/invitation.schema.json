@@ -4,6 +4,7 @@
   "title": "invitation data",
   "type": "object",
   "properties": {
+    "pairing": { "enum": ["", "recheck", "recovery"] },
     "contact_id": {
       "type": "string",
       "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
@@ -36,6 +37,7 @@
     }
   },
   "required": [
+    "pairing",
     "contact_id",
     "address",
     "issue",

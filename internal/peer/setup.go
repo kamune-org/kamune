@@ -20,6 +20,7 @@ type setup struct {
 	cancel                    context.CancelFunc
 	owner                     *localOwner
 	paired                    *pairedSetup
+	explicit                  *explicitCheck
 	start                     *pairStart
 	slot                      *slot
 	check                     peerstate.Check

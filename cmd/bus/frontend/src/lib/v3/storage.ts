@@ -49,7 +49,9 @@ export type Rotation = {
 };
 
 export type Chat = { profile_id: string; contact_id: string; chat_id: string; address: string };
+export type PairingPurpose = '' | 'recovery' | 'recheck';
 export type ChatRequest = {
+  pairing: PairingPurpose;
   relay_installation: string;
   profile_id: string;
   contact_id: string;
@@ -75,7 +77,20 @@ export type Route = {
 };
 export type RouteInfo = { route: Route; listen: boolean };
 export type ChatAction =
-  'send' | 'send_paired' | 'pair' | 'approve_pair' | 'decline_pair' | 'cancel_pair' | 'close';
+  | 'send'
+  | 'send_paired'
+  | 'pair'
+  | 'approve_pair'
+  | 'decline_pair'
+  | 'cancel_pair'
+  | 'close'
+  | 'approve_recovery'
+  | 'decline_recovery'
+  | 'approve_recheck'
+  | 'decline_recheck'
+  | 'replace_pair'
+  | 'approve_replace'
+  | 'decline_replace';
 export type Update = {
   profile_id: string;
   contact_id: string;
@@ -92,6 +107,7 @@ export type Update = {
 export type Revocation = { request_id: string; contact_id: string; peer_fingerprint: string };
 
 export type InvitationRequest = {
+  pairing: PairingPurpose;
   profile_id: string;
   contact_id: string;
   installation: string;
@@ -102,6 +118,7 @@ export type InvitationRequest = {
   allow_private_peers: boolean;
 };
 export type InvitationQuestion = {
+  pairing: PairingPurpose;
   request_id: string;
   contact_id: string;
   address: string;

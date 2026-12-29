@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import Purpose from './PairingPurpose.svelte';
   import jsQR from 'jsqr';
-  import type { Chat, InvitationQuestion, V3Service } from './storage';
+  import type { Chat, InvitationQuestion, PairingPurpose, V3Service } from './storage';
 
   let {
     service,
@@ -16,6 +17,7 @@
     onStart: (chat: Chat, installation: string, issue: boolean) => void;
     onCancel: () => void;
   } = $props();
+  let pairing = $state<PairingPurpose>('');
   let issue = $state(true);
   let address = $state('');
   let installation = $state('');
@@ -80,6 +82,7 @@
           profile_id: profile,
           contact_id: contact,
           installation,
+          pairing,
           deployment,
           address: issue ? address : '',
           issue,
@@ -88,7 +91,7 @@
         },
         issue ? '' : link
       );
-      if (closed || q.contact_id !== contact || q.issue !== issue) {
+      if (closed || q.contact_id !== contact || q.issue !== issue || q.pairing !== pairing) {
         await service.ConfirmInvitation(profile, q.request_id, false);
         return;
       }
@@ -134,6 +137,11 @@
     {question.issue ? 'Requested expiry' : 'Expires'}
     {new Date(question.expires * 1000).toLocaleString()}
   </p>
+  {#if question.pairing}
+    <p>
+      {question.pairing === 'recovery' ? 'Restricted pairing recovery' : 'Recheck this pairing'}
+    </p>
+  {/if}
   <h4>Service fingerprint</h4>
   <p lang="en" dir="ltr">{question.deployment_fingerprint}</p>
   {#if question.enrolling}
@@ -156,6 +164,7 @@
     }}
   >
     <fieldset disabled={pending}>
+      <Purpose bind:pairing />
       <label
         >Action <select
           bind:value={issue}

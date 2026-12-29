@@ -102,7 +102,7 @@ func TestV3PersistentBusDaemon(t *testing.T) {
 	build.Dir = "../daemon"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
-	for _, service := range []string{"relay", "broker", "direct"} {
+	for _, service := range []string{"relay", "broker", "direct", "relay-recovery", "broker-recovery"} {
 		t.Run(service, func(t *testing.T) {
 			pairedWorkflow(t, binary, service)
 		})
@@ -111,6 +111,7 @@ func TestV3PersistentBusDaemon(t *testing.T) {
 
 func pairedWorkflow(t *testing.T, binary, service string) {
 	a := require.New(t)
+	service, recovery := strings.CutSuffix(service, "-recovery")
 	direct := service == "direct"
 	if direct {
 		service = "relay"
@@ -129,10 +130,21 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 	const pass = "synthetic persistent test passphrase"
 	installation := strings.Repeat("12", 16)
 	bc, dc := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
-	var firstID string
+	var firstID, recoveryID string
 	var oldBus, oldDaemon client.V3Ready
-	for _, mode := range []string{"create", "reopen"} {
-		ok := t.Run(mode, func(t *testing.T) {
+	phases := []string{"create", "reopen"}
+	if recovery && service == "broker" {
+		phases = []string{"create", "decline", "reopen"}
+	}
+	if recovery {
+		phases = append(phases, "restored")
+	}
+	for _, phase := range phases {
+		ok := t.Run(phase, func(t *testing.T) {
+			mode := "reopen"
+			if phase == "create" {
+				mode = "create"
+			}
 			a := require.New(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			t.Cleanup(cancel)
@@ -188,11 +200,26 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				t.Helper()
 				d.call("chat_command", client.V3ChatCommand{ProfileID: dp, ChatID: dh.ChatID, Action: action, RequestID: request, Text: text}, "response", nil)
 			}
-			if mode == "create" {
-				oldBus, oldDaemon = br, dr
-				_, err = b.SetRoute(bRoute)
-				a.Error(err)
-				q, err := b.BeginInvitation(client.V3InvitationRequest{ProfileID: bp, ContactID: bc, Installation: installation,
+			if mode == "create" || recovery && phase != "restored" {
+				purpose := ""
+				if mode == "create" {
+					oldBus, oldDaemon = br, dr
+				} else {
+					purpose = "recovery"
+					a.Equal(oldDaemon.OwnFingerprint, dr.OwnFingerprint)
+					a.Equal(oldBus.OwnFingerprint, br.OwnFingerprint)
+				}
+				if phase != "decline" {
+					_, err = b.SetRoute(bRoute)
+					a.Error(err)
+				}
+				if purpose == "recovery" && service == "broker" && phase == "reopen" {
+					list, err := b.Contacts(bp)
+					a.NoError(err)
+					a.True(list.Contacts[0].Paired)
+					a.False(list.Contacts[0].Eligible)
+				}
+				q, err := b.BeginInvitation(client.V3InvitationRequest{Pairing: purpose, ProfileID: bp, ContactID: bc, Installation: installation,
 					Address: address, Deployment: base64.StdEncoding.EncodeToString(raw), Issue: true, Expires: time.Now().Unix() + 3600}, "")
 				a.NoError(err)
 				bh, err = b.ConfirmInvitation(bp, q.ID, true)
@@ -201,7 +228,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				link, err := b.ShareInvitation(bp, bh.ChatID)
 				a.NoError(err)
 				var question client.V3InvitationQuestion
-				d.call("begin_invitation", args{"profile_id": dp, "contact_id": dc, "installation": installation, "address": "",
+				d.call("begin_invitation", args{"pairing": purpose, "profile_id": dp, "contact_id": dc, "installation": installation, "address": "",
 					"deployment": base64.StdEncoding.EncodeToString(raw), "issue": false, "expires": 0, "allow_private_peers": false, "link": link}, "response", &question)
 				a.Equal(br.OwnFingerprint, question.Inviter)
 				d.call("confirm_invitation", args{"profile_id": dp, "request_id": question.ID, "accepted": true}, "response", &dh)
@@ -209,10 +236,53 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				d.read("verify_peer", &comparison)
 				a.Equal(br.OwnFingerprint, comparison.Peer)
 				d.call("verify_response", args{"request_id": comparison.ID, "accepted": true}, "response", nil)
+				if purpose == "recovery" {
+					r := daemonNext("recovery_request")
+					a.Equal(br.OwnFingerprint, r.Peer)
+					daemonCmd("approve_recovery", r.RequestID, "")
+				}
 				bq, err := b.ChatComparison(bp, bh.ChatID)
 				a.NoError(err)
 				a.Equal(dr.OwnFingerprint, bq.Peer)
 				a.NoError(b.AnswerComparison(bq.ID, true))
+				if purpose == "recovery" {
+					r := busNext("recovery_request")
+					a.Equal(dr.OwnFingerprint, r.Peer)
+					if phase == "decline" {
+						a.NoError(busCmd("decline_recovery", r.RequestID, ""))
+						busNext("handshake_rejected")
+						daemonNext("handshake_rejected")
+						return
+					}
+					a.NoError(busCmd("approve_recovery", r.RequestID, ""))
+					l, r := busNext("recovery"), daemonNext("recovery")
+					a.False(l.Paired || r.Paired)
+					a.Equal(l.SessionID, r.SessionID)
+					a.NotEqual(firstID, l.SessionID)
+					recoveryID = l.SessionID
+					_, err = b.SetRoute(bRoute)
+					a.Error(err)
+					_, err = b.OpenDirectUDP(client.V3DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: "127.0.0.1:0", Peer: "127.0.0.1:9", Listen: true})
+					a.Error(err)
+					daemonCmd("replace_pair", "", "")
+					x, y := busNext("replace_request"), daemonNext("replace_request")
+					a.ErrorIs(busCmd("approve_pair", x.RequestID, ""), client.ErrV3Selection)
+					a.NoError(busCmd("approve_replace", x.RequestID, ""))
+					daemonCmd("approve_replace", y.RequestID, "")
+					busNext("paired")
+					daemonNext("paired")
+					a.NoError(busCmd("send", "", "after recovery"))
+					a.Equal("after recovery", string(daemonNext("message").Data))
+					h, err := b.History(bp)
+					a.NoError(err)
+					a.Len(h.Conversations, 2)
+					a.Equal(firstID, h.Conversations[0].SessionID)
+					a.Equal(l.SessionID, h.Conversations[1].SessionID)
+					_, err = b.SetRoute(bRoute)
+					a.NoError(err)
+					d.call("set_route", dRoute, "response", nil)
+					return
+				}
 				firstID = busNext("new").SessionID
 				a.Equal(firstID, daemonNext("new").SessionID)
 				a.NoError(busCmd("send", "", "before restart"))
@@ -227,6 +297,18 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				daemonNext("paired")
 				_, err = b.StartPaired(bp, bc, service, true)
 				a.ErrorIs(err, client.ErrV3Selection)
+				if recovery && service == "broker" {
+					var q client.V3RevokeQuestion
+					d.call("revoke_pair", args{"profile_id": dp, "contact_id": dc}, "response", &q)
+					d.call("confirm_revocation", args{"profile_id": dp, "request_id": q.ID, "accepted": true}, "response", nil)
+					return
+				}
+				if recovery {
+					r, err := b.RevokePair(bp, bc)
+					a.NoError(err)
+					a.NoError(b.ConfirmRevocation(bp, r.ID, true))
+					return
+				}
 				if direct {
 					// No rendezvous grants for a dedicated UDP chat.
 					return
@@ -262,7 +344,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			d.call("get_contacts", args{"profile_id": dp}, "response", &peers)
 			a.Equal([]client.V3Contact{{ContactID: dc, Peer: br.OwnFingerprint, Paired: true, Eligible: true}}, peers.Contacts)
 			bc, dc := contacts.Contacts[0].ContactID, peers.Contacts[0].ContactID
-			if direct {
+			if direct || phase == "restored" {
 				const local = "127.0.0.1:0"
 				br := client.V3DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: local, Peer: "127.0.0.1:9", Listen: true}
 				dr := client.V3DirectUDPRequest{ProfileID: dp, ContactID: dc, Local: local}
@@ -274,6 +356,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				a.True(x.Paired && y.Paired)
 				a.Equal(x.SessionID, y.SessionID)
 				a.NotEqual(firstID, x.SessionID)
+				a.NotEqual(recoveryID, x.SessionID)
 				a.NoError(busCmd("send", "", "on direct UDP"))
 				a.Equal("on direct UDP", string(daemonNext("message").Data))
 				a.NoError(b.profiles.V3TestDropDirect(bp, bh.ChatID))
@@ -294,8 +377,15 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				a.Equal("after switching roles", string(busNext("message").Data))
 				h, err := b.History(bp)
 				a.NoError(err)
-				a.Len(h.Conversations, 2)
-				a.Len(h.Conversations[1].Messages, 2)
+				last := 1
+				if recoveryID != "" {
+					last++
+					a.Len(h.Conversations, 3)
+					a.Equal(recoveryID, h.Conversations[1].SessionID)
+				}
+				a.Len(h.Conversations, last+1)
+				a.Equal(x.SessionID, h.Conversations[last].SessionID)
+				a.Len(h.Conversations[last].Messages, 2)
 				a.NoError(busCmd("close", "", ""))
 				daemonNext("closed")
 				return

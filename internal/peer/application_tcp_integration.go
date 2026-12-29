@@ -21,6 +21,7 @@ type V3TestAttachment struct {
 	Contact   peerpin.Contact
 	Continued bool
 	Paired    bool
+	Recovery  bool
 }
 
 func (c V3TestBrokerChat) Attachment() (V3TestAttachment, error) {
@@ -34,7 +35,8 @@ func (c V3TestBrokerChat) Attachment() (V3TestAttachment, error) {
 		return V3TestAttachment{}, ErrRetired
 	}
 	return V3TestAttachment{ID: string(a.id), Contact: a.pin.Contact,
-		Peer: a.pin.Identity, Continued: a.result.outcome == continued,
+		Peer: a.pin.Identity, Recovery: a.result.outcome == recovery,
+		Continued: a.result.outcome == continued,
 		Paired: a.result.generation != (generation{}) &&
 			a.result.generation == a.req.generation}, nil
 }
@@ -135,6 +137,13 @@ func (a *V3TestApplication) tcpAttempt(
 	if err != nil {
 		return directResult{}, err
 	}
+	if err = a.relay.choice.bind(x); err != nil {
+		return directResult{}, errors.Join(err, x.abandon())
+	}
+	if x.explicit != nil {
+		opts := x.checkOptions()
+		p.approve, p.recovery, p.recheck = opts.approve, opts.recovery, opts.recheck
+	}
 	if err = x.selectDirect(loss); err != nil {
 		return directResult{}, errors.Join(err, x.abandon())
 	}
@@ -182,7 +191,7 @@ func (a *V3TestApplication) OpenTCP(
 	}
 	var loss *droppedChat
 	if previous != nil {
-		if previous.r.recordState == nil {
+		if a.relay.choice != nil || previous.r.recordState == nil {
 			return zero, ErrRouting
 		}
 		wire, ok := previous.r.wire.(stream)

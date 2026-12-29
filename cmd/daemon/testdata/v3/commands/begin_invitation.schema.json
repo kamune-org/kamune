@@ -4,6 +4,7 @@
   "title": "begin_invitation data",
   "type": "object",
   "properties": {
+    "pairing": { "enum": ["", "recheck", "recovery"] },
     "profile_id": {
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
@@ -39,6 +40,7 @@
     }
   },
   "required": [
+    "pairing",
     "profile_id",
     "contact_id",
     "address",

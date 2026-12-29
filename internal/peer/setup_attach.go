@@ -16,6 +16,11 @@ func (a attachment) firstChat() bool {
 }
 
 func (x *setup) matches(a attachment) bool {
+	if q := x.explicit; q != nil && (a.req.mode != q.mode || a.req.id != "" ||
+		q.mode == wantNew && (a.req.generation == (generation{}) ||
+			a.req.generation != a.result.generation)) {
+		return false
+	}
 	if x.start.firstOnly && !a.firstChat() {
 		return false
 	}

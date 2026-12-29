@@ -181,3 +181,30 @@ func TestV3RouteFields(t *testing.T) {
 		delete(key, field)
 	}
 }
+
+func TestV3ExplicitPairingFields(t *testing.T) {
+	v := newV3App(t, relayconn.V3TestClient{})
+	a := require.New(t)
+	var ready client.V3Ready
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	contact := "01000000000000000000000000000000"
+	var failure MapS
+	for _, r := range []client.V3ChatRequest{
+		{Pairing: "automatic"},
+		{Pairing: "recovery", Previous: contact},
+		{Pairing: "recheck", RelayInstallation: contact},
+		{Pairing: "recovery"}, // no independently verified pin
+	} {
+		r.ProfileID, r.ContactID, r.Listen, r.Address = ready.ProfileID, contact, true, "127.0.0.1:0"
+		v.command(t, "open_chat", r, EvtError, &failure)
+		a.Equal("chat_failed", failure["code"])
+	}
+	udp := map[string]any{"profile_id": ready.ProfileID, "contact_id": contact, "previous_chat_id": "",
+		"local_address": "127.0.0.1:0", "peer_address": "127.0.0.1:9", "listen": true}
+	for _, name := range []string{"pairing", "knock_key", "deny_fallback", "generation"} {
+		udp[name] = "unexpected"
+		v.command(t, "open_direct_udp", udp, EvtError, &failure)
+		a.Equal("invalid_params", failure["code"])
+		delete(udp, name)
+	}
+}

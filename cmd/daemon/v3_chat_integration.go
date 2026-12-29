@@ -90,7 +90,8 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"installation": &r.Installation, "deployment": &r.Deployment,
-			"issue": &r.Issue, "address": &r.Address, "expires": &r.Expires,
+			"pairing": &r.Pairing,
+			"issue":   &r.Issue, "address": &r.Address, "expires": &r.Expires,
 			"allow_private_peers": &r.AllowPrivatePeers, "link": &link,
 		}) {
 			return
@@ -141,6 +142,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		var r client.V3ChatRequest
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"pairing":            &r.Pairing,
 			"relay_installation": &r.RelayInstallation,
 			"address":            &r.Address, "listen": &r.Listen,
 			"previous_chat_id": &r.Previous, "deny_fallback": &r.DenyFallback,

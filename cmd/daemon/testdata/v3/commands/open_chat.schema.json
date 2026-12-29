@@ -4,6 +4,7 @@
   "title": "open_chat data",
   "type": "object",
   "properties": {
+    "pairing": { "enum": ["", "recheck", "recovery"] },
     "relay_installation": {
       "type": "string",
       "pattern": "^(?:(?!0{32}$)[0-9a-f]{32})?$"
@@ -32,6 +33,7 @@
     }
   },
   "required": [
+    "pairing",
     "relay_installation",
     "profile_id",
     "contact_id",
@@ -40,5 +42,14 @@
     "listen",
     "deny_fallback"
   ],
+  "if": {
+    "properties": { "pairing": { "enum": ["recheck", "recovery"] } }
+  },
+  "then": {
+    "properties": {
+      "relay_installation": { "const": "" },
+      "previous_chat_id": { "const": "" }
+    }
+  },
   "additionalProperties": false
 }

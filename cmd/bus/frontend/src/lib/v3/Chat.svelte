@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import Purpose from './PairingPurpose.svelte';
   import SavedRoute from './SavedRoute.svelte';
   import Invitation from './Invitation.svelte';
   import ShareInvitation from './ShareInvitation.svelte';
@@ -7,6 +8,7 @@
   import type {
     Chat,
     ChatAction,
+    PairingPurpose,
     Revocation,
     RouteInfo,
     RouteService,
@@ -41,6 +43,10 @@
   let attachment = $state('');
   let routeRevision = $state(0);
   const kinds: RouteService[] = ['relay', 'broker'];
+  let pairing = $state<PairingPurpose>('');
+  let check = $state<Update>();
+  let restricted = $state(false);
+  let pairingEnded = $state(false);
   let proposal = $state<Update>();
   let revoke = $state<Revocation>();
   let pending = $state(false);
@@ -74,6 +80,9 @@
     }
     expires = 0;
     live = opening = interrupted = pending = paired = false;
+    pairing = '';
+    check = undefined;
+    restricted = pairingEnded = false;
     proposal = undefined;
     messages = [];
     text = '';
@@ -134,16 +143,32 @@
             reset();
             status = 'Route disabled. The pairing is still saved.';
             return;
+          case 'recovery_request':
+          case 'recheck_request':
+            expires = 0;
+            check = e;
+            status = 'Review the verified contact and decide whether to proceed.';
+            break;
+          case 'recovery':
           case 'continued':
           case 'new':
             expires = 0;
-            if (e.kind === 'new') messages = [];
-            status = e.kind === 'continued' ? 'Conversation continued' : 'New conversation';
+            if (e.kind !== 'continued') messages = [];
+            restricted = e.kind === 'recovery';
+            pairingEnded = false;
+            pairing = '';
+            check = undefined;
+            status = restricted
+              ? 'Restricted recovery chat'
+              : e.kind === 'continued'
+                ? 'Conversation continued'
+                : 'New conversation';
             paired = e.paired;
             if (saved) attachment = e.request_id;
             opening = false;
             live = true;
             break;
+          case 'replace_request':
           case 'pair_request':
             proposal = e;
             pending = true;
@@ -154,6 +179,11 @@
             pending = false;
             proposal = undefined;
             paired = e.kind === 'paired';
+            pairingEnded = !paired;
+            if (paired) {
+              restricted = false;
+              routeRevision++;
+            }
             status = paired ? 'Permanent pairing saved locally.' : 'Pairing was not saved.';
             break;
           case 'message': {
@@ -246,6 +276,7 @@
                 profile_id: profile,
                 contact_id: contact,
                 address: relay ? relayAddress : address,
+                pairing: relay || prior ? '' : pairing,
                 relay_installation: relay ? installation : '',
                 listen,
                 previous_chat_id: prior?.chat_id ?? '',
@@ -274,16 +305,42 @@
     }
   }
 
+  async function decideCheck(accept: boolean) {
+    const h = handle;
+    const q = check;
+    if (!h || !q || h.chat_id !== q.chat_id) return;
+    check = undefined;
+    status = accept ? 'Waiting for the peer…' : 'Declined.';
+    const recovery = q.kind === 'recovery_request';
+    try {
+      await command(
+        h,
+        recovery
+          ? accept
+            ? 'approve_recovery'
+            : 'decline_recovery'
+          : accept
+            ? 'approve_recheck'
+            : 'decline_recheck',
+        q.request_id
+      );
+    } catch {
+      if (handle?.chat_id === h.chat_id) error = 'This request is no longer available.';
+    }
+  }
+
   async function act(action: ChatAction) {
     const h = handle;
     if (!h || !live) return;
     const body = action === 'send' ? text : '';
     const sending = attachment;
     const id =
-      action === 'approve_pair' || action === 'decline_pair' ? (proposal?.request_id ?? '') : '';
+      action.startsWith('approve_') || action.startsWith('decline_')
+        ? (proposal?.request_id ?? '')
+        : '';
     if (id) proposal = undefined;
     error = '';
-    if (action === 'pair') pending = true;
+    if (action === 'pair' || action === 'replace_pair') pending = true;
     try {
       if (saved && action === 'send') {
         await command(h, 'send_paired', sending, body);
@@ -296,7 +353,7 @@
       }
     } catch {
       if (handle?.chat_id === h.chat_id) {
-        if (action === 'pair') pending = false;
+        if (action === 'pair' || action === 'replace_pair') pending = false;
         error = 'Chat operation could not be completed.';
       }
     }
@@ -369,6 +426,7 @@
         <label>Local UDP address <input bind:value={localUDP} /></label>
         <label>Peer UDP address <input placeholder="192.0.2.1:7000" bind:value={peerUDP} /></label>
       {:else}
+        {#if !interrupted}<Purpose bind:pairing />{/if}
         <label>TCP address <input bind:value={address} /></label>
       {/if}
     {/if}
@@ -383,7 +441,30 @@
     {/if}
   {/if}
   <p role="status">{status}</p>
-  {#if !inviting && !interrupted}
+  {#if check}
+    <h3>
+      {check.kind === 'recovery_request'
+        ? 'Open a restricted recovery chat?'
+        : 'Lift the pairing suspension if both devices agree?'}
+    </h3>
+    {#if check.kind === 'recovery_request'}
+      <p>
+        This new conversation has no prior history or reconnect rights. Approve replacement
+        separately to pair again.
+      </p>
+    {:else}
+      <p>Only a successful connection with the same pairing on both devices can restore access.</p>
+    {/if}
+    <h4>Your fingerprint</h4>
+    <p lang="en">{check.own_fingerprint}</p>
+    <h4>Peer fingerprint</h4>
+    <p lang="en">{check.peer_fingerprint}</p>
+    <button onclick={() => decideCheck(false)}>Decline</button>
+    <button onclick={() => decideCheck(true)}
+      >{check.kind === 'recovery_request' ? 'Approve recovery chat' : 'Approve recheck'}</button
+    >
+  {/if}
+  {#if !inviting && !interrupted && !restricted && !check}
     {#key routeRevision}
       {#each kinds as kind}
         <SavedRoute
@@ -400,7 +481,7 @@
       {/each}
     {/key}
   {/if}
-  {#if opening && handle && !interrupted && !saved && !udp}
+  {#if opening && handle && !interrupted && !saved && !udp && !check}
     {#if expires}
       <ShareInvitation {service} chat={handle} {expires} />
     {/if}
@@ -411,6 +492,15 @@
       />{/key}
   {/if}
   {#if live}
+    {#if pairingEnded}
+      <p>
+        {restricted
+          ? 'To pair again, start a fresh recovery chat.'
+          : 'Start a new chat to try pairing again.'} You can still exchange messages here.
+      </p>
+    {:else if restricted}
+      <p>This chat cannot reconnect until you both approve a new pairing.</p>
+    {/if}
     <div role="log" aria-label="Messages">
       {#each messages as m}<p><strong>{m.who}</strong> <bdi>{m.text}</bdi></p>{/each}
     </div>
@@ -424,7 +514,11 @@
       <button>Send</button>
     </form>
     {#if proposal}
-      <h3>Approve permanent pairing?</h3>
+      {@const replace = proposal.kind === 'replace_request'}
+      <h3>{replace ? 'Replace the old pairing?' : 'Approve permanent pairing?'}</h3>
+      {#if replace}<p>
+          Old sessions will lose their reconnect rights. Saved messages stay separate.
+        </p>{/if}
       <p>
         Allow this contact to reconnect after a connection loss. This does not enable any service.
       </p>
@@ -432,11 +526,15 @@
       <p lang="en">{proposal.own_fingerprint}</p>
       <h4>Peer fingerprint</h4>
       <p lang="en">{proposal.peer_fingerprint}</p>
-      <button onclick={() => act('decline_pair')}>Decline</button>
-      <button onclick={() => act('approve_pair')}>Approve permanent pairing</button>
+      <button onclick={() => act(replace ? 'decline_replace' : 'decline_pair')}>Decline</button>
+      <button onclick={() => act(replace ? 'approve_replace' : 'approve_pair')}
+        >{replace ? 'Approve replacement' : 'Approve permanent pairing'}</button
+      >
     {:else if pending}
       <button onclick={() => act('cancel_pair')}>Cancel pairing</button>
-    {:else if !paired}
+    {:else if restricted && !pairingEnded}
+      <button onclick={() => act('replace_pair')}>Request a new pairing</button>
+    {:else if !paired && !pairingEnded}
       <button onclick={() => act('pair')}>Request pairing</button>
     {/if}
   {/if}

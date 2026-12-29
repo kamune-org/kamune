@@ -20,7 +20,8 @@ import (
 // the opaque mark and attempt can cross into the UDP path table.
 type V3TestBrokerPeers struct {
 	routingSecret
-	peers *brokerPeers
+	peers  *brokerPeers
+	choice *checkChoice
 }
 
 type brokerPeers struct {
@@ -166,9 +167,13 @@ func (p V3TestBrokerPeers) begin(
 		return nil, err
 	}
 	b := p.peers
-	x.start.firstOnly = true
-	x.start.allowFirstPair = b.pairing
 	q := &brokerPeerOrder{x: x, peers: b, verify: verify, expected: expected}
+	if err := p.choice.bind(x); err != nil {
+		q.finish()
+		return nil, err
+	}
+	x.start.firstOnly = x.explicit == nil
+	x.start.allowFirstPair = b.pairing
 	if id := x.pin.Identity; id != (attest.PublicIdentity{}) {
 		if expected != (attest.PublicIdentity{}) && expected != id {
 			q.finish()
@@ -320,6 +325,21 @@ func (q *brokerPeerOrder) checkLocked(
 		}
 		return x.checkPaired(ctx)
 	}
+	if c := x.explicit; c != nil {
+		if pin != x.pin || candidate != q.expected || candidate != pin.Identity {
+			return ErrPeerKeyMismatch
+		}
+		before := c.before
+		if x.resolved {
+			before = x.plan.Before
+		}
+		return x.owner.read(pin, func(l *peerstate.Ledger) error {
+			if revision(l, candidate) != before {
+				return ErrPairStale
+			}
+			return nil
+		})
+	}
 	if candidate != (attest.PublicIdentity{}) {
 		if pin.Number != 0 && pin.Identity != candidate ||
 			q.expected != (attest.PublicIdentity{}) && q.expected != candidate {
@@ -362,6 +382,12 @@ func (q *brokerPeerOrder) Snapshot(
 	x := q.x
 	x.owner.book.mu.Lock()
 	defer x.owner.book.mu.Unlock()
+	if c := x.explicit; c != nil && c.refusal != 0 {
+		if err := x.suspendedRefusal(ctx, c.before, c.refusal); err != nil {
+			return peerpin.Revision{}, err
+		}
+		return x.pin, nil
+	}
 	if x.paired != nil && x.paired.refusal != 0 {
 		if err := x.checkRefusal(ctx); err != nil {
 			return peerpin.Revision{}, err
@@ -390,7 +416,7 @@ func (q *brokerPeerOrder) Commit(
 	if err := q.checkLocked(ctx, before, candidate); err != nil {
 		return peerpin.Revision{}, err
 	}
-	if x.paired != nil {
+	if x.paired != nil || x.explicit != nil {
 		// The existing complete pin is the only permitted identity.
 		return before, nil
 	}

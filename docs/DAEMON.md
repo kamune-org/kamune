@@ -44,7 +44,7 @@ the terminal and Bus test builds. It requires a Go test binary.
 
 - Use `open_chat` with `profile_id`, a local `contact_id` (a nonzero
   16-byte value in lowercase hex), an empty `relay_installation`,
-  a numeric TCP `address` with port, `listen`,
+  a numeric TCP `address` with port, `listen`, an empty `pairing`,
   `deny_fallback` and an empty `previous_chat_id`. Port zero asks the
   listener to pick a port. The response gives the bound address and a
   fresh local `chat_id`. Answer `verify_peer` for that chat. Wait for a
@@ -73,8 +73,8 @@ the terminal and Bus test builds. It requires a Go test binary.
 - To create or use a one-time invitation, call `begin_invitation` with
   `profile_id`, `contact_id`, `installation` (a local nonzero 16-byte
   ID in lowercase hex), `deployment`, `issue`, `address`, `expires`,
-  `link` and `allow_private_peers`. For a new installation, obtain its
-  complete public deployment identity independently and supply it in
+  `link`, `pairing` and `allow_private_peers`. For a new installation, obtain
+  its complete public deployment identity independently and supply it in
   standard Base64. Leave `deployment` empty to use the existing pin.
   A link alone cannot enroll or replace an installation.
   - To issue, set `issue` to true. Supply the relay or UDP broker
@@ -99,6 +99,27 @@ the terminal and Bus test builds. It requires a Go test binary.
     commands and responses containing links from logs and history.
     A close response with `status` of `canceled_locally` ends local
     participation. Remote cancellation is unconfirmed.
+- Leave `pairing` empty for ordinary chats and invitations. For a
+  verified contact, select `recheck` or `recovery` locally on a fresh
+  direct TCP connection or a new relay or broker invitation. Never
+  supply a prior chat or a reusable route. Check the purpose in the
+  invitation preview. The link grants no recovery rights. Complete
+  `verify_peer` first. Answer each subsequent question with
+  `chat_command` and its own one-use `request_id`.
+  - Use `recheck` when the pair may still agree. A blocked endpoint
+    asks `recheck_request`. Use `approve_recheck` or `decline_recheck`.
+    Only a successful `new` with matching generations lifts suspension.
+  - For a lost or mismatched pairing select `recovery` on both sides.
+    Both users decide on `recovery_request` with `approve_recovery` or
+    `decline_recovery`. Verified disagreement suspends any retained
+    pairing even on refusal. A `recovery` event opens a separate
+    conversation with no previous history or reconnect rights.
+  - To pair again in that conversation, use `replace_pair`. Both users
+    must answer `replace_request` with `approve_replace` or
+    `decline_replace`. Only `paired` reports local commitment. The old
+    sessions lose reconnect rights. Existing contact pins stay intact.
+    After `pair_canceled` or `pair_failed`, the chat can continue.
+    Start a fresh recovery connection to try replacement again.
 - Use `get_contacts` with the current `profile_id` to list verified
   contacts even when history is off. Each entry includes its local
   `contact_id`, `peer_fingerprint`, `paired` and `pair_eligible`. A

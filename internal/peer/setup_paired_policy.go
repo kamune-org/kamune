@@ -32,19 +32,28 @@ func (x *setup) checkPaired(ctx context.Context) error {
 // this listener can still send Stop, under the exact new suspension
 // and the unchanged pin. Never use this exception to attach or recover.
 func (x *setup) checkRefusal(ctx context.Context) error {
-	p, o := x.paired, x.owner
+	p := x.paired
+	if p.reconnect == nil && p.current() {
+		return ErrPairStale
+	}
+	return x.suspendedRefusal(ctx, p.before, p.refusal)
+}
+
+func (x *setup) suspendedRefusal(
+	ctx context.Context, before peerstate.PairRevision, refusal uint64,
+) error {
+	o := x.owner
 	if _, ok := o.pending[x]; !ok || x.side != listener || !x.resolved ||
 		x.slot == nil || x.start.book != o.book || x.reserved ||
-		p.reconnect == nil && p.current() ||
 		x.plan.ApprovedRecovery || x.plan.Result != peerstate.Outcome(stop) ||
-		o.book.revision == math.MaxUint64 || p.refusal == 0 ||
-		o.book.slot(x.pin.Identity).changed != p.refusal {
+		o.book.revision == math.MaxUint64 || refusal == 0 ||
+		o.book.slot(x.pin.Identity).changed != refusal {
 		return ErrPairStale
 	}
 	// A service epoch notification may be delayed. For rediscovery
 	// the owner change above and the durable suspension below must
 	// both belong to this exact listener's comparison.
-	after := p.before
+	after := before
 	after.Authority++
 	if x.plan.Before != after || x.plan.Received == after.Generation {
 		return ErrPairStale

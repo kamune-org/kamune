@@ -196,7 +196,11 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 		c, err := client.NewV3(ctx, client.Terminal, relay.Client, client.V3Keychain{})
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(c.Close()) })
-		ui := scripted(&out, nil, []string{"yes", "pair", "yes", "yes", "revoke"})
+		answers := []string{"yes", "pair", "yes", "yes", "revoke"}
+		if inviting {
+			answers = []string{"yes", "pair", "yes", "yes", "recover", "replace"}
+		}
+		ui := scripted(&out, nil, answers)
 		profile, err := ui.openV3(c, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
 		a.NoError(err)
 		ready, err := profile.Ready()
@@ -260,9 +264,44 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 	}
 	left, right = newPair()
 	relay.Invitations(t, left, right)
+	left, right = newPair()
+	clienttest.Exercise(t, ctx, left, right)
+	recoverTerminal(t, left, right)
+	a.Contains(out.String(), "Type recover to approve")
+	a.Contains(out.String(), "Type replace to approve")
 	a.NotContains(out.String(), "kamune://invite/")
 	a.Contains(out.String(), "Permanent pairing saved locally.")
 	a.Contains(out.String(), "Continued conversation")
 	a.Contains(out.String(), left.Ready.OwnFingerprint)
 	a.Contains(out.String(), right.Ready.OwnFingerprint)
+}
+
+func recoverTerminal(t *testing.T, x, y clienttest.Adapter) {
+	t.Helper()
+	a := require.New(t)
+	q, err := x.Client.BeginRevoke(x.Ready.ProfileID, x.Contact)
+	a.NoError(err)
+	a.NoError(x.Client.ConfirmRevoke(x.Ready.ProfileID, q.ID, true))
+	l := x.Open(client.V3ChatRequest{ProfileID: x.Ready.ProfileID, ContactID: x.Contact,
+		Address: "127.0.0.1:0", Listen: true, Pairing: "recovery"})
+	r := y.Open(client.V3ChatRequest{ProfileID: y.Ready.ProfileID, ContactID: y.Contact,
+		Address: l.Address, Pairing: "recovery"})
+	decide := func(ui clienttest.Adapter, h client.V3ChatHandle, kind string) {
+		t.Helper()
+		e := ui.Next(h)
+		a.Equal(kind+"_request", e.Kind)
+		ui.Command(client.V3ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID,
+			Action: "approve_" + kind, RequestID: e.RequestID})
+	}
+	y.Verify()
+	decide(y, r, "recovery")
+	x.Verify()
+	decide(x, l, "recovery")
+	a.Equal("recovery", x.Next(l).Kind)
+	a.Equal("recovery", y.Next(r).Kind)
+	x.Command(client.V3ChatCommand{ProfileID: l.ProfileID, ChatID: l.ChatID, Action: "replace_pair"})
+	decide(x, l, "replace")
+	decide(y, r, "replace")
+	a.True(x.Next(l).Paired)
+	a.True(y.Next(r).Paired)
 }

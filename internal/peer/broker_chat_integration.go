@@ -144,7 +144,7 @@ func (q *brokerPeerOrder) handshake(
 		return directResult{}, err
 	}
 	defer v.h.discard()
-	return q.x.dialVerified(v, s.wire, directOptions{})
+	return q.x.dialVerified(v, s.wire, q.x.checkOptions())
 }
 
 // Register the waiter before installation and the single NAT kick.
@@ -191,7 +191,7 @@ func (q *brokerPeerOrder) accept(
 	if err != nil {
 		return V3TestBrokerChat{}, err
 	}
-	r, err := x.acceptPeer(slot, directOptions{})
+	r, err := x.acceptPeer(slot, x.checkOptions())
 	// Only a fully written terminal Confirm returns Busy or Stop.
 	// A KCP write queues the frame. Immediate close can discard it.
 	if r.outcome == busy || r.outcome == stop {

@@ -17,6 +17,13 @@
         "send",
         "send_paired",
         "pair",
+        "replace_pair",
+        "approve_recovery",
+        "decline_recovery",
+        "approve_recheck",
+        "decline_recheck",
+        "approve_replace",
+        "decline_replace",
         "approve_pair",
         "decline_pair",
         "cancel_pair",
@@ -45,6 +52,12 @@
         "properties": {
           "action": {
             "enum": [
+              "approve_recovery",
+              "decline_recovery",
+              "approve_recheck",
+              "decline_recheck",
+              "approve_replace",
+              "decline_replace",
               "approve_pair",
               "send_paired",
               "decline_pair"

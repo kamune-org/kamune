@@ -24,13 +24,20 @@ func (x *v3Chat) pairCommand(
 	switch r.Action {
 	case "pair":
 		a, err = chat.AskToPair()
-	case "approve_pair", "decline_pair":
+	case "replace_pair":
+		a, err = chat.AskToReplacePair()
+	case "approve_pair", "decline_pair", "approve_replace", "decline_replace":
+		replace := r.Action == "approve_replace" || r.Action == "decline_replace"
+		if replace != x.attempt.ReplacesPair() {
+			return ErrV3Selection
+		}
 		if x.request == "" || r.RequestID != x.request {
 			return ErrV3Selection
 		}
 		q := x.prompt
 		x.prompt, x.request = peer.V3TestPairPrompt{}, ""
-		a, err = chat.DecidePair(q, r.Action == "approve_pair")
+		a, err = chat.DecidePair(q, r.Action == "approve_pair" ||
+			r.Action == "approve_replace")
 	case "cancel_pair":
 		a, err = chat.CancelPair(x.attempt)
 	default:
@@ -39,7 +46,8 @@ func (x *v3Chat) pairCommand(
 	if err != nil {
 		return err
 	}
-	if r.Action == "decline_pair" || r.Action == "cancel_pair" {
+	if r.Action == "decline_pair" || r.Action == "decline_replace" ||
+		r.Action == "cancel_pair" {
 		x.endPair("pair_canceled")
 		if a.HasWrite() {
 			return chat.SendPair(a)
@@ -52,7 +60,8 @@ func (x *v3Chat) pairCommand(
 	err = x.drive(chat, a)
 	// The queued incoming proposal owns the only approval prompt.
 	//nolint:errorlint // Never discard a mixed write or transport failure.
-	if r.Action == "pair" && err == peer.ErrPairStale &&
+	if (r.Action == "pair" || r.Action == "replace_pair") &&
+		err == peer.ErrPairStale &&
 		chat.JoinedPairRequest(a) {
 		return nil
 	}
@@ -128,7 +137,11 @@ func (x *v3Chat) drive(
 				return err
 			}
 			x.prompt, x.request = q, localID()
-			x.emit(V3ChatEvent{Kind: "pair_request", RequestID: x.request,
+			kind := "pair_request"
+			if a.ReplacesPair() {
+				kind = "replace_request"
+			}
+			x.emit(V3ChatEvent{Kind: kind, RequestID: x.request,
 				Own: x.own, Peer: x.peer})
 			return nil
 		case peer.V3PairConfirm:

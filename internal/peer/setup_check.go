@@ -29,7 +29,8 @@ func (x *setup) arm(v *verified) (bool, error) {
 			return ErrPairStale
 		}
 		before := revision(l, x.pin.Identity)
-		if x.plan.Requested != "" && x.plan.Before != before {
+		if x.explicit != nil && x.explicit.before != before ||
+			x.plan.Requested != "" && x.plan.Before != before {
 			return ErrPairStale
 		}
 		x.plan.Before = before
@@ -141,6 +142,9 @@ func (x *setup) compare(
 				// Only this Stop may use the post-suspension revision.
 				x.paired.refusal = o.book.slot(x.pin.Identity).changed
 			}
+			if x.explicit != nil && x.side == listener && !x.plan.ApprovedRecovery {
+				x.explicit.refusal = o.book.slot(x.pin.Identity).changed
+			}
 		}
 	}
 	return result, nil
@@ -157,6 +161,10 @@ func (x *setup) request(recoveryApproved bool) (request, error) {
 	}
 	if err := x.live(); err != nil {
 		return request{}, err
+	}
+	if q := x.explicit; q != nil && (x.plan.Requested != "" ||
+		(q.mode == wantRecovery) != recoveryApproved) {
+		return request{}, ErrOutcome
 	}
 	if x.start.firstOnly && (x.plan.Requested != "" || recoveryApproved ||
 		x.plan.Before.Generation != (peerstate.Generation{})) {
@@ -217,6 +225,8 @@ func (x *setup) respond(
 	case result == peerstate.Disagreement:
 		d.outcome, d.reason = stop, pairingMismatch
 	case result == peerstate.Restricted:
+		d.outcome, d.reason = stop, policyRefusal
+	case x.explicit != nil && x.explicit.mode != req.mode:
 		d.outcome, d.reason = stop, policyRefusal
 	case x.selectedDirect && peerstate.ID(req.id) != x.plan.Requested:
 		d.outcome, d.reason = stop, policyRefusal

@@ -91,6 +91,19 @@ func (c V3TestBrokerChat) AskToPair() (V3TestPairAction, error) {
 	return V3TestPairAction{step: step}, err
 }
 
+func (c V3TestBrokerChat) AskToReplacePair() (V3TestPairAction, error) {
+	if c.r.recordState == nil || c.r.pair == nil ||
+		c.r.pair.bound.result.outcome != recovery {
+		return V3TestPairAction{}, ErrPairState
+	}
+	step, err := c.r.pair.ask(replacePair)
+	return V3TestPairAction{step: step}, err
+}
+
+func (a V3TestPairAction) ReplacesPair() bool {
+	return a.HasAttempt() && a.step.attempt.intent == replacePair
+}
+
 func (c V3TestBrokerChat) ownsAttempt(p *pairAttempt) bool {
 	return c.r.recordState != nil && p != nil && p.link != nil &&
 		c.r.pair == p.link

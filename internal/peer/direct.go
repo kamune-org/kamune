@@ -11,9 +11,16 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Explicitly arranged TCP only. Neither a generic stream nor the
-// absence of a broker association proves this path. A driver receives
-// a single verified approval callback for its requested operation.
+// Only explicitly arranged TCP and fresh service invitations may
+// request recovery or clear a suspension. The listener compares the
+// authenticated generations even on a wrong-mode request.
+type explicitCheck struct {
+	approve func(context.Context, comparison, approvalKind) error
+	before  peerstate.PairRevision
+	refusal uint64
+	mode    requestMode
+}
+
 type approvalKind byte
 
 const (
@@ -275,7 +282,8 @@ func (x *setup) dialVerified(
 	if err != nil {
 		return zero, err
 	}
-	if v.path.broker || x.start.firstOnly || x.paired != nil {
+	if v.path.broker || x.start.firstOnly || x.paired != nil ||
+		x.explicit != nil {
 		if err := checkRevision(v.ctx, v.pins, v.pin, v.key); err != nil {
 			return zero, err
 		}

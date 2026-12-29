@@ -216,6 +216,20 @@ func (q *brokerPeerOrder) relayPolicy(w relayCarrier, route path) policy {
 	return p
 }
 
+// A dropped relay also withdraws an outstanding recovery question.
+// acceptPeer still compares a verified generation after refusal.
+func (w relayCarrier) checkOptions(x *setup) directOptions {
+	opts := x.checkOptions()
+	if approve := opts.approve; approve != nil {
+		opts.approve = func(ctx context.Context, c comparison, k approvalKind) error {
+			return w.verify(func(child context.Context, peer comparison) error {
+				return approve(child, peer, k)
+			})(ctx, c)
+		}
+	}
+	return opts
+}
+
 func (q *brokerPeerOrder) listenRelay(
 	w relayCarrier, pool *admission,
 ) (V3TestBrokerChat, error) {
@@ -229,7 +243,7 @@ func (q *brokerPeerOrder) listenRelay(
 	if err != nil {
 		return V3TestBrokerChat{}, err
 	}
-	result, err := q.x.acceptPeer(s, directOptions{})
+	result, err := q.x.acceptPeer(s, w.checkOptions(q.x))
 	if err == nil {
 		err = w.SetDeadline(time.Time{})
 	}
@@ -268,7 +282,7 @@ func (q *brokerPeerOrder) handshakeRelay(
 		return directResult{}, err
 	}
 	defer v.h.discard()
-	return q.x.dialVerified(v, w, directOptions{})
+	return q.x.dialVerified(v, w, w.checkOptions(q.x))
 }
 
 func (q *brokerPeerOrder) finishRelay(
