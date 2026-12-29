@@ -23,13 +23,22 @@ authorship evidence degrades under that assumption.
   use a test-only catalog with the production record path. A paired
   relay continuation keeps the session ID, rejects stale attachments
   and negotiates a different version from fresh offers.
+- [Extension consent tests](../../internal/peer/consent_test.go) exercise
+  [RFC007 check 15](RFC007_handshake-v2.md#implementation-and-release-checks)
+  with a test-only whiteboard handler. Both roles receive requests over
+  the production peer record layer. Disabling the board cancels pending
+  and approved edits. Restoring it preserves both offers and the selected
+  version. Each edit needs fresh approval for its exact ID and colour.
+  Both directions continue chat after refusals. Sequence counts include
+  every request, decision and edit without a second advertisement.
+
+The shipping clients have no extension handlers. Each future extension
+must validate its own policy for active operations and consent. The
+file-chunk case in RFC007 check 11 awaits the
+[RFC005 revision](RFC007_handshake-v2.md#dispatch).
 
 ## Remaining release gates
 
-- Exercise availability changes and per-operation consent under
-  [RFC007 check 15](RFC007_handshake-v2.md#implementation-and-release-checks).
-  The shipping clients have no extension handlers. Reading a snapshot
-  does not exercise a handler's authorization decisions.
 - Run the workflow on the candidate commit. Review actual native
   failures, skipped cases and measurements against §6.5 and the owning
   RFCs. Record the runner, limits, observed results and disposition.
@@ -105,7 +114,7 @@ bindings. The [14 frozen files](testdata/v3/) are read without regeneration.
 | Signed message history | `TestSignedApplicationRecord`, `TestSignedRoutes`, `TestRecordVectors`, `TestBrokerChatInspection`, `TestSignedMessages`, `TestClientHistoryContinues` |
 | Application version | `TestLiveAdmission` checks all four presence combinations for new, continued and recovery handshakes. |
 | Capability advertisement | `TestAdvertisementOrderAndOwnership`, `TestExplicitEmptyAndUnknownAdvertisement`, `TestNoAdvertisementDeadline`, `TestBrokerChatInspection`, `TestChatCapabilities` |
-| Capability lifecycle | `TestImmediateExtensionBeforeWriteReturn`, `TestContinuationStartsWithoutAdvertisements`, `TestPairedCapabilities`. See the availability and consent gate above. |
+| Capability lifecycle | `TestImmediateExtensionBeforeWriteReturn`, `TestContinuationStartsWithoutAdvertisements`, `TestPairedCapabilities`, `TestExtensionAvailabilityAndConsent` |
 | Feature identifiers | `TestSharedFeatureIdentifiers`, `TestAdvertisementBounds`, `TestExtensionNamespaces` |
 | Feature versions | `TestVersionExamples`, `TestAdvertisementOrderAndOwnership`, `TestExtensionRejectionKeepsSelections` |
 | Extension routing | `TestExtensionNamespaces`, `TestExtensionEnvelopeBytes`, `TestAdvertisementPreflightAndCompetingSends` |
@@ -164,6 +173,11 @@ Focused macOS race runs passed for the signed record vectors, rejected
 frames and Go inspection workflows, including paired relay continuation.
 Production and offline API checks, the daemon payload schema test and
 vet of the affected packages also passed.
+
+The whiteboard case passed on macOS with the default build and in the
+focused integration race run for discovery and extension routing.
+Peer vet passed. Independent design and implementation reviews found
+no blocking issues for this validation case.
 
 Native Windows and Linux results, the full five-module runs, sustained
 resource measurements and final review remain pending. The controlled

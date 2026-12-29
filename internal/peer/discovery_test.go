@@ -29,8 +29,13 @@ func testCatalog(list advertisement) catalog {
 
 func announce(t testing.TB, from, to records, list advertisement) {
 	t.Helper()
+	announceWithCatalog(t, from, to, list, testCatalog(list))
+}
+
+func announceWithCatalog(t testing.TB, from, to records, list advertisement, known catalog) {
+	t.Helper()
 	a := require.New(t)
-	done := asyncSend(func() error { return from.advertise(list, testCatalog(list)) })
+	done := asyncSend(func() error { return from.advertise(list, known) })
 	rec, err := to.read(true)
 	a.NoError(err)
 	a.Zero(rec)
@@ -258,14 +263,8 @@ func TestExtensionNamespaces(t *testing.T) {
 		standard:     handlers{{fileExample, 1}: {1: 32}},
 		applications: handlers{{app, 1}: {2: 32}},
 	}
-	for _, side := range [][2]records{{c, s}, {s, c}} {
-		from, to := side[0], side[1]
-		done := asyncSend(func() error { return from.advertise(list, known) })
-		rec, err := to.read(false)
-		a.NoError(err)
-		a.Zero(rec)
-		a.NoError(<-done)
-	}
+	announceWithCatalog(t, c, s, list, known)
+	announceWithCatalog(t, s, c, list, known)
 	for _, side := range [][2]records{{c, s}, {s, c}} {
 		from, to := side[0], side[1]
 		before := installed(t, to)
