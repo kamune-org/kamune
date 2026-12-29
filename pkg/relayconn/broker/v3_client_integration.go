@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
-	"strings"
 	"testing"
 
 	"github.com/kamune-org/kamune/internal/engine"
@@ -27,7 +25,6 @@ type V3TestClient struct {
 type V3TestRoute struct {
 	v3Redacted
 	client V3TestClient
-	remote netip.AddrPort
 	origin engine.V3TestBrokerOrigin
 }
 
@@ -40,9 +37,15 @@ var (
 	ErrV3Path      = errors.New("broker path failed")
 )
 
-func (c V3TestClient) fresh(remote netip.AddrPort) (pinFreshDialV3, error) {
+func (c V3TestClient) fresh(
+	setup engine.V3TestBrokerSetup,
+) (pinFreshDialV3, error) {
 	if !testing.Testing() {
 		return pinFreshDialV3{}, engine.ErrV3TestOnly
+	}
+	remote, err := setup.Resolve()
+	if err != nil {
+		return pinFreshDialV3{}, err
 	}
 	cfg := v3AddressConfig{AllowPrivatePeers: c.AllowPrivatePeers}
 	policy, err := cfg.snapshot(remote, nil)
@@ -144,25 +147,32 @@ func (c V3TestClient) Invite(
 ) (peer.V3TestBrokerChat, V3TestRoute, error) {
 	var zero peer.V3TestBrokerChat
 	var route V3TestRoute
-	key := target.Address.Key().String()
-	remote, err := netip.ParseAddrPort(strings.TrimPrefix(key, "udp://"))
-	if err != nil || !remote.Addr().Is4() || target.Automatic {
+	if target.Automatic {
 		return zero, route, errV3Source
 	}
-	f, err := c.fresh(remote)
-	if err != nil {
-		return zero, route, err
-	}
-	route.client, route.remote = c, remote
+	route.client = c
 	peers, services, verify := app.Broker()
 	var empty attest.PublicIdentity
 	if target.Role == engine.V3TestDial {
-		d, err := f.driver(ctx, target.Role)
+		q, setup, order, err := peers.Redeem(
+			ctx, target, deployment, empty, "", verify,
+		)
 		if err != nil {
+			return zero, route, err
+		}
+		defer setup.Cancel()
+		defer order.Close()
+		f, err := c.fresh(setup)
+		if err != nil {
+			q.Cancel()
 			return zero, route, errors.Join(ErrV3Setup, err)
 		}
-		k, err := d.redeemChat(ctx, peers, target, deployment,
-			empty, "", verify)
+		d, err := f.driver(ctx, target.Role)
+		if err != nil {
+			q.Cancel()
+			return zero, route, errors.Join(ErrV3Setup, err)
+		}
+		k, err := d.redeemOrder(ctx, q, setup, order)
 		if err != nil {
 			_ = d.endpoint.Close()
 			return zero, route, errors.Join(ErrV3Setup, err)
@@ -184,6 +194,10 @@ func (c V3TestClient) Invite(
 		return zero, route, err
 	}
 	defer setup.Cancel()
+	f, err := c.fresh(setup)
+	if err != nil {
+		return zero, route, errors.Join(ErrV3Setup, err)
+	}
 	p, paths, err := f.listener(ctx, setup, false)
 	if err != nil {
 		return zero, route, errors.Join(ErrV3Setup, err)
@@ -217,19 +231,31 @@ func (r V3TestRoute) Resume(
 	ctx context.Context, app *peer.V3TestApplication,
 	previous peer.V3TestBrokerChat, deny bool,
 ) (peer.V3TestBrokerChat, error) {
-	f, err := r.client.fresh(r.remote)
+	return app.ResumeBroker(ctx, previous, r.origin, deny,
+		r.client.listen, r.client.dial)
+}
+
+func (c V3TestClient) dial(
+	ctx context.Context, setup engine.V3TestBrokerSetup,
+	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
+) error {
+	f, err := c.fresh(setup)
 	if err != nil {
-		return peer.V3TestBrokerChat{}, err
+		return errors.Join(ErrV3Setup, err)
 	}
-	return app.ResumeBroker(ctx, previous, r.origin, deny, f.listen, f.connect)
+	return f.connect(ctx, setup, bind, consume)
 }
 
 // One authenticated registration per candidate. An accepted KCP path
 // keeps the socket after the signaling reader and listener retire.
-func (f pinFreshDialV3) listen(
+func (c V3TestClient) listen(
 	ctx context.Context, setup engine.V3TestBrokerSetup,
 	bind peer.V3TestBrokerBind, consume peer.V3TestBrokerConsume,
 ) (result error) {
+	f, err := c.fresh(setup)
+	if err != nil {
+		return errors.Join(ErrV3Setup, err)
+	}
 	p, paths, err := f.listener(ctx, setup, true)
 	if err != nil {
 		//nolint:errorlint // A mixed failure must never trigger retry.

@@ -65,6 +65,13 @@ func (d *pinDriverV3) redeemChat(
 		return nil, err
 	}
 	defer order.Close()
+	return d.redeemOrder(ctx, q, setup, order)
+}
+
+func (d *pinDriverV3) redeemOrder(
+	ctx context.Context, q peer.V3TestPeerOrder,
+	setup engine.V3TestBrokerSetup, order engine.V3TestBrokerOrder,
+) (*pinChatV3, error) {
 	p, question, err := d.connect(ctx, setup)
 	if err != nil {
 		question.Cancel()
