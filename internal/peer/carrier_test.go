@@ -244,14 +244,47 @@ func TestRecordedCarriers(t *testing.T) {
 			v.checkKeys(t, v.replay(t, confirm))
 			streams := recordedStreams(t)
 			for _, tc := range readVectors[recordVector](t, "records", nil) {
-				got := transfer(tc.Input.Direction == c2s, fromHex(t, tc.Expected.Wire))
+				forward := tc.Input.Direction == c2s
+				wire := fromHex(t, tc.Expected.Wire)
 				receiver := streams[tc.Input.Direction]
+				reject := func(d direction, wire []byte) {
+					t.Helper()
+					count, used := d.count, d.used
+					got := transfer(forward, wire)
+					rec, err := d.open(receiver.key.Identity(), got, true)
+					a.ErrorIs(err, ErrRecordAuth)
+					a.Zero(rec)
+					a.Equal(count, d.count)
+					a.Equal(used, d.used)
+				}
+				corrupt := bytes.Clone(wire)
+				corrupt[len(corrupt)-1] ^= 1
+				reject(*receiver.direction, corrupt)
+				if tc.Input.Sequence > 1 {
+					behind := *receiver.direction
+					behind.count, behind.used = 0, 0
+					reject(behind, wire)
+				}
+				got := transfer(forward, wire)
 				rec, err := receiver.direction.open(receiver.key.Identity(), got, false)
 				a.NoError(err)
 				a.Equal(tc.Input.Sequence, rec.metadata.Sequence)
 				a.EqualValues(tc.Input.Route, rec.metadata.Route)
 				a.Equal(tc.Input.Data, hex.EncodeToString(rec.data))
+				reject(*receiver.direction, wire)
 			}
+			// A fresh key pair, independent of the frozen transcript.
+			sender, receiver := newDirections(t)
+			key := freshKey(t)
+			data := bytes.Repeat([]byte{42}, maxPlaintext-512)
+			plain, err := sender.prepare(key, chat, data, time.Now())
+			a.NoError(err)
+			wire, err := sender.seal(plain)
+			a.NoError(err)
+			a.Len(wire, maxRecord)
+			got, err := receiver.open(key.Identity(), transfer(true, wire), false)
+			a.NoError(err)
+			a.Equal(data, got.data)
 		})
 	}
 }

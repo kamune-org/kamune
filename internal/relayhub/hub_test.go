@@ -168,6 +168,44 @@ func TestOneTimeMatch(t *testing.T) {
 	})
 }
 
+func TestInvitationCommitBoundary(t *testing.T) {
+	for _, delta := range []time.Duration{-time.Nanosecond, 0, time.Nanosecond} {
+		t.Run(delta.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := require.New(t)
+				h := newHub(t, 2, 2)
+				create, _ := requests()
+				create.Use = relaywire.Once
+				create.Created = uint64(time.Now().Unix())
+				create.Expiry = create.Created + 86400
+				listener, ack := register(t, h, create)
+				join := create
+				join.Mode, join.Expiry, join.Instance = relaywire.Join, ack.Expiry, ack.Instance
+				cutoff := time.Unix(int64(ack.Expiry), 0)
+				time.Sleep(time.Until(cutoff.Add(delta)))
+				if delta >= 0 {
+					dialer, reply, err := h.Register(t.Context(), join)
+					a.NoError(err)
+					a.Nil(dialer)
+					// The timer may already have removed the expired slot.
+					a.Contains([]relaywire.Refused{{Reason: relaywire.Expired}, {Reason: relaywire.NotFound}}, reply)
+					_, err = listener.Next(t.Context())
+					a.ErrorIs(err, ErrClosed)
+					return
+				}
+				dialer, _ := register(t, h, join)
+				a.IsType(relaywire.Matched{}, read(t, listener))
+				// Silence after the match cannot reopen the invitation.
+				rejected(t, h, join, relaywire.NotFound)
+				time.Sleep(time.Second)
+				send(t, dialer, listener, 1)
+				dialer.Close()
+				rejected(t, h, join, relaywire.NotFound)
+			})
+		})
+	}
+}
+
 func TestReusableGraceAndExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http/httptest"
+	"os/exec"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -139,7 +140,34 @@ func TestWindow(t *testing.T) {
 	h = left("ConfirmDeploymentReplacement", one.ProfileID, review.ID, true).(client.ChatHandle)
 	next(left, h, "deployment_replaced")
 	next(left, h, "invitation_ready")
-	a.True(left("ShareInvitation", one.ProfileID, h.ChatID).(string) != "")
+	copied := left("ShareInvitation", one.ProfileID, h.ChatID).(string)
+	a.True(copied != "")
+	scan := exec.CommandContext(ctx, "node", "frontend/tests/invitation-qr.cjs")
+	scan.Stdin = strings.NewReader(copied)
+	scanned, err := scan.Output()
+	a.NoError(err)
+	a.True(string(scanned) == copied, "scanned invitation differs from the shared link")
+	redeem := func(link string) client.ChatHandle {
+		t.Helper()
+		join := client.InvitationRequest{
+			ProfileID: two.ProfileID, ContactID: y.ContactID,
+			Installation: req.Installation, Deployment: public,
+		}
+		question := right("BeginInvitation", join, link).(client.InvitationQuestion)
+		a.Equal(one.OwnFingerprint, question.Inviter)
+		a.Equal(review.Deployment, question.Deployment)
+		return right("ConfirmInvitation", two.ProfileID, question.ID, true).(client.ChatHandle)
+	}
+	joined := redeem(string(scanned))
+	verify(right, joined, two, one)
+	verify(left, h, one, two)
+	a.Equal(next(left, h, "new").SessionID, next(right, joined, "new").SessionID)
+	again := redeem(copied)
+	next(right, again, "failed")
+	left("ChatCommand", client.ChatCommand{
+		ProfileID: h.ProfileID, ChatID: h.ChatID, Action: "send", Text: "still connected",
+	})
+	a.Equal("still connected", string(next(right, joined, "message").Data))
 }
 
 type windowCall func(string, ...any) any

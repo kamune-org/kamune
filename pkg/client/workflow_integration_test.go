@@ -211,6 +211,7 @@ func TestWorkflowSelectedReconnect(t *testing.T) {
 func TestWorkflowInvalidation(t *testing.T) {
 	a := require.New(t)
 	x, y, _ := connected(t)
+	before := x.c.Active().Identity()
 	a.NoError(x.command("pair", ""))
 	q := x.next(t, "pair_request")
 	r := y.next(t, "pair_request")
@@ -221,7 +222,114 @@ func TestWorkflowInvalidation(t *testing.T) {
 	a.ErrorIs(x.command("approve_pair", q.RequestID), client.ErrSelection)
 	y.next(t, "pair_failed")
 	a.Error(y.command("approve_pair", r.RequestID))
-	a.NotEqual(x.c.Active().Identity(), y.c.Active().Identity())
+	a.NotEqual(before, x.c.Active().Identity())
+}
+
+func TestWorkflowIncognitoSwitch(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	store := client.StorageRequest{Mode: client.Create, Path: filepath.Join(t.TempDir(), "profile")}
+	c, original := openProfile(t, ctx, client.Bus, store)
+	_, remote := endpoint(t, ctx, client.Daemon)
+	clienttest.Exercise(t, ctx, original, remote)
+	profile := original.Ready.ProfileID
+	contacts, err := c.Contacts(profile)
+	a.NoError(err)
+	a.Len(contacts.Contacts, 1)
+	a.True(contacts.Contacts[0].Paired)
+	history := original.History()
+	_, err = c.Settings(profile, &client.Settings{LocalName: "work"})
+	a.NoError(err)
+	ready, err := c.Active().Ready()
+	a.NoError(err)
+	a.Equal(original.Ready.OwnFingerprint, ready.OwnFingerprint)
+
+	// Leave a listener open and a different contact awaiting approval.
+	listening := managedChat{c: c, ui: original}
+	listening.open("127.0.0.1:0", true, false)
+	other := managedChat{c: c, ui: original}
+	other.ui.Contact = strings.Repeat("0b", 16)
+	other.open("127.0.0.1:0", true, false)
+	d, guest := endpoint(t, ctx, client.Daemon)
+	dialer := managedChat{c: d, ui: guest}
+	dialer.open(other.h.Address, false, false)
+	guest.Verify()
+	stale, err := c.NextFor(ctx, profile)
+	a.NoError(err)
+	a.Equal(other.h.ChatID, stale.ChatID)
+
+	private := selectProfile(t, ctx, c, client.StorageRequest{Mode: client.Incognito})
+	a.NotEqual(ready.OwnFingerprint, private.Ready.OwnFingerprint)
+	a.Error(c.Answer(stale.ID, true))
+	a.ErrorIs(listening.command("close", ""), client.ErrSelection)
+	_, err = c.History(profile)
+	a.ErrorIs(err, client.ErrSelection)
+	empty, err := c.Contacts(private.Ready.ProfileID)
+	a.NoError(err)
+	a.Empty(empty.Contacts)
+	a.Empty(private.History().Conversations)
+	settings, err := c.Settings(private.Ready.ProfileID, nil)
+	a.NoError(err)
+	a.Empty(settings.LocalName)
+
+	// Reuse the local contact label with a different identity. Its
+	// pairing and messages must disappear with this ephemeral owner.
+	_, visitor := endpoint(t, ctx, client.Daemon)
+	clienttest.Exercise(t, ctx, private, visitor)
+	store.Mode = client.Reopen
+	back := selectProfile(t, ctx, c, store)
+	a.Equal(ready.OwnFingerprint, back.Ready.OwnFingerprint)
+	a.NotEqual(profile, back.Ready.ProfileID)
+	a.Error(c.Answer(stale.ID, true))
+	_, err = c.Contacts(private.Ready.ProfileID)
+	a.ErrorIs(err, client.ErrSelection)
+	got, err := c.Contacts(back.Ready.ProfileID)
+	a.NoError(err)
+	a.Equal(contacts, got)
+	a.Equal(history, back.History())
+	settings, err = c.Settings(back.Ready.ProfileID, nil)
+	a.NoError(err)
+	a.Equal("work", settings.LocalName)
+}
+
+func TestWorkflowFailedPinCommit(t *testing.T) {
+	for _, role := range []string{"dialer", "listener"} {
+		t.Run(role, func(t *testing.T) {
+			a := require.New(t)
+			x, y, _ := connected(t)
+			a.NoError(y.command("send", ""))
+			x.next(t, "message")
+			a.NoError(x.command("close", ""))
+			y.next(t, "closed")
+			profile := x.h.ProfileID
+			before, err := x.c.Contacts(profile)
+			a.NoError(err)
+			a.Len(before.Contacts, 1)
+			history := x.ui.History()
+			// Approval cannot enroll a pinned identity under a second
+			// contact. Exercise a real failed commit on either role.
+			x.ui.Contact = strings.Repeat("0b", 16)
+			listener, dialer := &x, &y
+			if role == "dialer" {
+				listener, dialer = dialer, listener
+			}
+			listener.open("127.0.0.1:0", true, false)
+			dialer.open(listener.h.Address, false, false)
+			dialer.ui.Verify()
+			if role == "listener" {
+				listener.ui.Verify()
+			}
+			failed := x.next(t, "failed")
+			a.Empty(failed.SessionID)
+			a.False(failed.Paired)
+			a.True(y.ui.Next(y.h).Terminal())
+			after, err := x.c.Contacts(profile)
+			a.NoError(err)
+			a.Equal(before, after)
+			a.Equal(history, x.ui.History())
+		})
+	}
 }
 
 func TestWorkflowRevoke(t *testing.T) {

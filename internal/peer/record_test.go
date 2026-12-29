@@ -187,6 +187,92 @@ func TestRecordInnerFailures(t *testing.T) {
 	}
 }
 
+// Keep the outer AEAD valid except in the explicit tag case. Changing
+// the evidence preference must never change what the receiver accepts.
+func TestSignedRoutes(t *testing.T) {
+	a := require.New(t)
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	a.NoError(err)
+	key, err := peercred.FromSeeds(private.Seed(), bytes.Repeat([]byte{1}, 32))
+	a.NoError(err)
+	defer key.Close()
+	other := freshKey(t)
+	for _, route := range []pb.Route{chat, closeChat, ping, pong, sessionData, capabilities, pairing} {
+		t.Run(route.String(), func(t *testing.T) {
+			a := require.New(t)
+			meta, err := encodeMetadata([16]byte{1}, time.Unix(1, 0), 1, route)
+			a.NoError(err)
+			changed, err := encodeMetadata([16]byte{2}, time.Unix(1, 0), 1, route)
+			a.NoError(err)
+			var data []byte
+			if route != closeChat {
+				data = []byte("12345678")
+			}
+			signature, err := key.SignFrame(meta, data)
+			a.NoError(err)
+			a.Equal(ed25519.Sign(private, signBytes(meta, data)), signature)
+			foreign, err := other.SignFrame(meta, data)
+			a.NoError(err)
+			wrong := signBytes(meta, data)
+			wrong[1] ^= 1
+			bad := peercred.ErrFrameSignature
+			for _, tc := range []struct {
+				name            string
+				meta, data, sig []byte
+				want            error
+			}{
+				{"accepted", meta, data, signature, nil},
+				{"missing", meta, data, nil, ErrEnvelope},
+				{"short", meta, data, signature[:63], ErrEnvelope},
+				{"key", meta, data, foreign, bad},
+				{"context", meta, data, ed25519.Sign(private, wrong), bad},
+				{"metadata", changed, data, signature, bad},
+				{"payload", meta, append(bytes.Clone(data), 0), signature, bad},
+				{"tag", meta, data, signature, ErrRecordAuth},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					a := require.New(t)
+					plain, err := marshalPadded(&pb.SignedTransport{
+						Metadata: tc.meta, Data: tc.data, Signature: tc.sig,
+					}, 0)
+					a.NoError(err)
+					send, initial := newDirections(t)
+					wire, err := send.seal(plain)
+					a.NoError(err)
+					if tc.want == ErrRecordAuth {
+						wire[len(wire)-1] ^= 1
+					}
+					for _, evidence := range []bool{false, true} {
+						recv := *initial
+						got, err := recv.open(key.Identity(), wire, evidence)
+						a.ErrorIs(err, tc.want)
+						if err != nil {
+							a.Zero(got)
+							a.Zero(recv.count)
+							a.Zero(recv.used)
+							continue
+						}
+						a.Equal(route, got.metadata.Route)
+						a.Equal(data, got.data)
+						a.Equal(send.count, recv.count)
+						a.Equal(send.used, recv.used)
+						if !evidence || route != chat {
+							a.Nil(got.signed)
+							continue
+						}
+						s := got.signed
+						a.NotNil(s)
+						a.Equal(meta, s.metadata)
+						a.Equal(data, s.data)
+						a.Equal(signature, s.signature)
+						a.NoError(peercred.VerifyFrame(s.signer, s.metadata, s.data, s.signature))
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestRecordLimits(t *testing.T) {
 	a := require.New(t)
 	key := freshKey(t)

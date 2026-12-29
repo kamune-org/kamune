@@ -272,23 +272,29 @@ func loseRelayConfirm(t *testing.T, ctx context.Context, d *relayReconnect, left
 	return accepted.chat
 }
 
-// Hold actual authenticated stale registrations. No clock adjustment,
-// private hub access or shortcuts through the retry state machine.
-func occupyRelayPool(t *testing.T, ctx context.Context, left *relayRoute, root peerstate.Root) {
+func registerPoolSlot(t *testing.T, ctx context.Context, left *relayRoute, root peerstate.Root, i byte) relayCarrier {
 	t.Helper()
 	a := require.New(t)
 	pool := relayPool{root: root}
 	defer pool.discard()
+	setup, err := left.create.Begin(ctx, relaywire.Create)
+	a.NoError(err)
+	c, err := left.local.connect(ctx, setup, func(context.Context, [32]byte) (relaywire.Token, error) {
+		token, err := pool.token(relayService{deployment: left.choice.deployment}, i)
+		defer token.discard()
+		return relaywire.Token{Value: token.value}, err
+	})
+	a.NoError(err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// Hold actual authenticated stale registrations. No clock adjustment,
+// private hub access or shortcuts through the retry state machine.
+func occupyRelayPool(t *testing.T, ctx context.Context, left *relayRoute, root peerstate.Root) {
+	t.Helper()
 	for i := range byte(poolTokens) {
-		setup, err := left.create.Begin(ctx, relaywire.Create)
-		a.NoError(err)
-		c, err := left.local.connect(ctx, setup, func(context.Context, [32]byte) (relaywire.Token, error) {
-			token, err := pool.token(relayService{deployment: left.choice.deployment}, i)
-			defer token.discard()
-			return relaywire.Token{Value: token.value}, err
-		})
-		a.NoError(err)
-		t.Cleanup(func() { _ = c.Close() })
+		registerPoolSlot(t, ctx, left, root, i)
 	}
 }
 

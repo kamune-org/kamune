@@ -153,7 +153,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	a.NoError(err)
 	defer left.close()
 	readyRelay(t, left)
-	<-wss.sockets // standing listener remains available for New
+	standing := <-wss.sockets // standing listener remains available for New
 	right, err := d.selectRelay(ctx, l.id(), ws.join(), relayDirections{dial: true}, d.pinned(l))
 	a.NoError(err)
 	defer right.close()
@@ -221,6 +221,38 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	a.Equal(before.Generation, relaySession(t, d, remote).Generation)
 	a.Equal(int32(3), l.verified.Load())
 	a.Equal(int32(3), d.verified.Load())
+
+	// The right deployment and first pool token lead to a responder
+	// with a different, valid identity. No approval or fallback is due.
+	a.NoError(standing.Close())
+	waitRelayLoss(t, fresh, remote)
+	detached := relaySession(t, d, remote)
+	a.Equal(peerstate.Detached, detached.State)
+	slot := registerPoolSlot(t, ctx, left, relaySession(t, l, fresh).Pool, 0)
+	retry, err := right.interrupted(ctx, remote, true)
+	a.NoError(err)
+	result := relayRun(retry)
+	_, err = slot.Accept(ctx)
+	a.NoError(err)
+	a.NoError(slot.SetDeadline(time.Now().Add(5 * time.Second)))
+	raw, err := slot.readFrame(exactFrame(clientSize))
+	a.NoError(err)
+	firstHello, err := parseHello(raw)
+	a.NoError(err)
+	pending, second, proof, err := testPolicy(freshKey(t), d.id()).respond(ctx, firstHello)
+	a.NoError(err)
+	defer pending.discard()
+	a.NoError(writeFrame(slot, second))
+	a.NoError(writeFrame(slot, proof))
+	failed := receiveRelay(t, result)
+	a.ErrorIs(failed.err, ErrPeerKeyMismatch)
+	a.Zero(failed.chat)
+	a.Equal(retryStop, retry.next.action)
+	a.Equal(int32(3), d.verified.Load())
+	a.True(detached == relaySession(t, d, remote))
+	raw, err = slot.ReadBytes()
+	a.Error(err)
+	a.Empty(raw, "dialer sent a frame after peer mismatch")
 }
 
 // Both access-controlled legs, TLS pin, hybrid peer verification,

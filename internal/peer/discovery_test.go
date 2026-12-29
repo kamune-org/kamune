@@ -249,6 +249,44 @@ func TestExtensionRejectionKeepsSelections(t *testing.T) {
 	a.Equal(before, installed(t, s))
 }
 
+func TestExtensionNamespaces(t *testing.T) {
+	a := require.New(t)
+	c, s := connected(t)
+	const app = "com.example.file-transfer"
+	list := advertisement{{app, []uint16{1}}, {fileExample, []uint16{1}}}
+	known := catalog{
+		standard:     handlers{{fileExample, 1}: {1: 32}},
+		applications: handlers{{app, 1}: {2: 32}},
+	}
+	for _, side := range [][2]records{{c, s}, {s, c}} {
+		from, to := side[0], side[1]
+		done := asyncSend(func() error { return from.advertise(list, known) })
+		rec, err := to.read(false)
+		a.NoError(err)
+		a.Zero(rec)
+		a.NoError(<-done)
+	}
+	for _, side := range [][2]records{{c, s}, {s, c}} {
+		from, to := side[0], side[1]
+		before := installed(t, to)
+		a.Equal(map[string]uint16{fileExample: 1, app: 1}, before.selected)
+		for _, msg := range []extension{
+			{id: fileExample, version: 1, kind: 1, payload: []byte{1}},
+			{id: app, version: 1, kind: 2, payload: []byte{2}},
+		} {
+			// A type implemented only by the other namespace is invalid.
+			operation(t, from, to, sessionData, rawExtension(msg.id, 1, 3-msg.kind), ErrMessageType)
+			done := asyncSend(func() error { return from.sendExtension(msg) })
+			got, err := to.read(true)
+			a.NoError(err)
+			a.NoError(<-done)
+			a.Equal(&msg, got.extension)
+			a.Nil(got.signed)
+			a.Equal(before, installed(t, to))
+		}
+	}
+}
+
 func TestAdvertisementPreflightAndCompetingSends(t *testing.T) {
 	a := require.New(t)
 	c, s := connected(t)

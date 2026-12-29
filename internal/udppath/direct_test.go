@@ -392,6 +392,21 @@ func TestDirectLiveSocket(t *testing.T) {
 		return client, p
 	}
 	c, p := open(nil, first)
+	// Use real sockets here. In particular, a short receive buffer on
+	// Windows can turn a large datagram into a socket read error.
+	other := listen()
+	before := s.Stats()
+	for _, size := range []int{MaxDatagram + 1, 1501, 8192} {
+		n, err := other.WriteTo(rawData(1, size), net.UDPAddrFromAddrPort(addr))
+		a.NoError(err)
+		a.Equal(size, n)
+	}
+	a.Eventually(func() bool {
+		return s.Stats().Malformed == before.Malformed+3
+	}, 3*time.Second, time.Millisecond)
+	a.Equal(before.ReadErrors, s.Stats().ReadErrors)
+	write(t, c, []byte("after oversized datagrams"))
+	a.Equal([]byte("after oversized datagrams"), readWithin(t, p).data)
 	pending, err := first.PauseForCommit()
 	a.NoError(err)
 	a.False(first.Permits(p))
