@@ -36,7 +36,17 @@ func (p V3TestLedger) SelectBrokerDial(
 	ctx context.Context, brokers V3TestBrokers, pin peerpin.Revision,
 	selected V3TestBrokerTarget,
 ) (V3TestBrokerPreference, error) {
-	if selected.Role != V3TestDial || !selected.Automatic {
+	if selected.Role != V3TestDial {
+		return V3TestBrokerPreference{}, ErrV3ServiceTrust
+	}
+	return p.SelectPairedBroker(ctx, brokers, pin, selected)
+}
+
+func (p V3TestLedger) SelectPairedBroker(
+	ctx context.Context, brokers V3TestBrokers, pin peerpin.Revision,
+	selected V3TestBrokerTarget,
+) (V3TestBrokerPreference, error) {
+	if !selected.Automatic {
 		return V3TestBrokerPreference{}, ErrV3ServiceTrust
 	}
 	target, err := selected.target()

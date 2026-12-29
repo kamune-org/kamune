@@ -102,13 +102,21 @@ func (d brokerReconnect) bindTrial(
 	if err := d.reserved(ctx, c); err != nil {
 		return zero, err
 	}
+	return c.boundOrder(ctx, pair, ch.Role)
+}
+
+func (c *brokerDialChoice) boundOrder(
+	ctx context.Context, pair engine.V3TestBrokerPair,
+	side engine.V3TestBrokerRole,
+) (V3TestBrokerRouteOrder, error) {
 	r := V3TestBrokerRoute{choice: &brokerRouteChoice{
-		peers: b, ownerDone: c.route.owner, brokerPreference: c.brokerPreference,
-		pin: x.pin, pair: pair, deployment: c.route.deployment, role: ch.Role,
+		peers: c.local.peers, ownerDone: c.route.owner,
+		brokerPreference: c.brokerPreference,
+		pin:              c.route.pin, pair: pair, deployment: c.route.deployment, role: side,
 	}}
 	order, err := r.Order(ctx)
 	if err != nil {
-		return zero, err
+		return V3TestBrokerRouteOrder{}, err
 	}
 	order.order.binding = new(byte)
 	return order, nil
@@ -119,13 +127,14 @@ func (d brokerReconnect) bindTrial(
 // any callback still in flight before the peer can release its claim.
 type brokerTrialScope struct {
 	routingSecret
-	cancel  context.CancelFunc
-	order   V3TestBrokerRouteOrder
-	failure error
-	path    reconnectPath
-	mu      sync.Mutex
-	invalid atomic.Bool
-	closed  bool
+	cancel   context.CancelFunc
+	order    V3TestBrokerRouteOrder
+	failure  error
+	path     reconnectPath
+	mu       sync.Mutex
+	invalid  atomic.Bool
+	closed   bool
+	consumed bool
 }
 
 func (s *brokerTrialScope) begin(binding bool) bool {
@@ -135,12 +144,13 @@ func (s *brokerTrialScope) begin(binding bool) bool {
 		return false
 	}
 	if s.closed || s.invalid.Load() || s.failure != nil ||
-		binding != (s.order.order == nil) || s.path.wire != nil {
+		binding != (s.order.order == nil) || s.consumed {
 		s.invalid.Store(true)
 		s.mu.Unlock()
 		s.cancel()
 		return false
 	}
+	s.consumed = !binding
 	return true
 }
 
@@ -179,11 +189,7 @@ func (d brokerReconnect) trial(
 	return s.finish(err)
 }
 
-// A successful launch alone cannot authorize retry. Keep a local
-// refusal or a cleanup failure even if the connector reports otherwise.
-//
-//nolint:errorlint // A wrapped or joined failure must stop the search.
-func (s *brokerTrialScope) finish(err error) (reconnectPath, error) {
+func (s *brokerTrialScope) seal() {
 	if !s.mu.TryLock() {
 		s.invalid.Store(true)
 		s.cancel()
@@ -191,11 +197,19 @@ func (s *brokerTrialScope) finish(err error) (reconnectPath, error) {
 	}
 	s.closed = true
 	s.order.Discard()
+	s.mu.Unlock()
+	s.cancel()
+}
+
+// A successful launch alone cannot authorize retry. Keep a local
+// refusal or a cleanup failure even if the connector reports otherwise.
+//
+//nolint:errorlint // A wrapped or joined failure must stop the search.
+func (s *brokerTrialScope) finish(err error) (reconnectPath, error) {
+	s.seal()
 	path, failure := s.path, s.failure
 	s.path, s.order = reconnectPath{}, V3TestBrokerRouteOrder{}
 	invalid := s.invalid.Load()
-	s.mu.Unlock()
-	s.cancel()
 
 	switch {
 	case invalid || err == nil && path.wire == nil:

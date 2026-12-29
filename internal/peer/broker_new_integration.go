@@ -27,8 +27,9 @@ func (v V3TestBrokerPairPath) claim(b V3TestBrokerPeers, binding *byte) error {
 // broker credentials outside the peer and the peer outside signaling.
 func (v V3TestBrokerPairPath) newOrder(
 	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
+	binding *byte, deny bool,
 ) (*brokerPeerOrder, error) {
-	if err := v.claim(b, nil); err != nil {
+	if err := v.claim(b, binding); err != nil {
 		return nil, err
 	}
 	p := v.bound
@@ -43,6 +44,7 @@ func (v V3TestBrokerPairPath) newOrder(
 	}
 	o := x.owner
 	o.book.mu.Lock()
+	x.plan.DenyFallback = deny
 	x.paired = &pairedSetup{
 		before: origin.before, epoch: w.pair, owner: w.owner,
 		disabled: w.disabled, caller: w.canceled, end: w.end,
@@ -67,6 +69,13 @@ func (v V3TestBrokerPairPath) newOrder(
 func (v V3TestBrokerPairPath) New(
 	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
 	open func(context.Context) (V3TestBrokerStream, error),
+) (V3TestBrokerChat, error) {
+	return v.pairedNew(ctx, b, verify, open, nil, true)
+}
+
+func (v V3TestBrokerPairPath) pairedNew(
+	ctx context.Context, b V3TestBrokerPeers, verify V3TestBrokerVerifier,
+	open V3TestBrokerOpen, binding *byte, deny bool,
 ) (_ V3TestBrokerChat, err error) {
 	var zero V3TestBrokerChat
 	p := v.bound
@@ -75,7 +84,7 @@ func (v V3TestBrokerPairPath) New(
 	}
 	ctx, cancel := context.WithDeadline(ctx, p.ticket.watch.end)
 	defer cancel()
-	q, err := v.newOrder(ctx, b, verify)
+	q, err := v.newOrder(ctx, b, verify, binding, deny)
 	if err != nil {
 		return zero, err
 	}

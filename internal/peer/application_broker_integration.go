@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
-	"github.com/kamune-org/kamune/internal/peerpin"
 )
 
 // Keep UDP orders on the same contact view, prompt scope and owner
@@ -46,17 +45,7 @@ func (a *V3TestApplication) ResumeBroker(
 	if r.choice.route.pin != pin {
 		return zero, ErrPinChanged
 	}
-	role := V3TestBrokerDial
-	if pos == pairLo {
-		role = V3TestBrokerListen
-	}
-	verify := func(ctx context.Context, c V3TestBrokerComparison) error {
-		if !c.Pinned || c.Local != local || c.Candidate != pin.Identity ||
-			c.Contact != pin.Contact || c.Role != role {
-			return ErrVerification
-		}
-		return peerpin.CheckContext(ctx)
-	}
+	verify := a.pinnedVerifier(pin, pos == pairLo)
 	if pos == pairHi {
 		chat, _, err := r.Dial(ctx, previous, deny, verify, dial)
 		return chat, err

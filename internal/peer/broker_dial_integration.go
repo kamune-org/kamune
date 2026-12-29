@@ -57,7 +57,12 @@ func (p V3TestBrokerPeers) brokerChoice(
 		return zero, err
 	}
 	var pref engine.V3TestBrokerPreference
-	if origin == nil {
+	if origin == nil && listen {
+		if target.Role != engine.V3TestListen {
+			return zero, ErrRouting
+		}
+		pref, err = b.ledger.SelectPairedBroker(ctx, b.brokers, pin, target)
+	} else if origin == nil {
 		pref, err = b.ledger.SelectBrokerDial(ctx, b.brokers, pin, target)
 	} else {
 		pref, err = b.ledger.SelectBrokerResume(ctx, b.brokers, pin, *origin, listen)
@@ -98,7 +103,7 @@ type V3TestBrokerDialReport struct {
 
 // Count backoff and setup against both the owner drain and the same
 // caller admission slot. Shutdown cannot miss the gap between attempts.
-func (c *brokerDialChoice) enter(ctx context.Context) error {
+func (c *brokerDialChoice) enter(ctx context.Context, side role) error {
 	o := c.local.peers.owner
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
@@ -108,7 +113,7 @@ func (c *brokerDialChoice) enter(ctx context.Context) error {
 	if err := o.checkBrokerPin(c.route.pin, c.route.before.Remote); err != nil {
 		return err
 	}
-	if !c.route.enabled(dialer) || c.route.owner != o.routeStop {
+	if !c.route.enabled(side) || c.route.owner != o.routeStop {
 		return ErrRouting
 	}
 	o.drivers.Add(1)
@@ -131,7 +136,7 @@ func (r V3TestBrokerDialChoice) Dial(
 		return zero, report, err
 	}
 	b := c.local.peers
-	if err := c.enter(ctx); err != nil {
+	if err := c.enter(ctx, dialer); err != nil {
 		<-b.pending
 		return zero, report, err
 	}

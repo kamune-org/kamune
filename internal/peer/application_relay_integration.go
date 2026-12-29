@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/engine"
-	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerstate"
 	"github.com/kamune-org/kamune/internal/relaywire"
 )
@@ -21,6 +20,14 @@ import (
 func (a *V3TestApplication) OpenRelay(
 	ctx context.Context, target engine.V3TestRelayTarget,
 	previous *V3TestBrokerChat, deny bool, registered func(),
+) (V3TestBrokerChat, error) {
+	return a.openRelay(ctx, target, previous, deny, registered, nil)
+}
+
+func (a *V3TestApplication) openRelay(
+	ctx context.Context, target engine.V3TestRelayTarget,
+	previous *V3TestBrokerChat, deny bool, registered func(),
+	saved *engine.V3TestRendezvous,
 ) (V3TestBrokerChat, error) {
 	var zero V3TestBrokerChat
 	listen := target.Mode == relaywire.Create
@@ -35,21 +42,8 @@ func (a *V3TestApplication) OpenRelay(
 		return zero, ErrRouting
 	}
 	verify := a.verify
-	if previous != nil {
-		// An unchanged pair still runs the full verifier after the
-		// handshake proofs and the independent peer constraints.
-		local := a.relay.peers.owner.book.key.Identity()
-		role := V3TestBrokerDial
-		if listen {
-			role = V3TestBrokerListen
-		}
-		verify = func(ctx context.Context, c V3TestBrokerComparison) error {
-			if !c.Pinned || c.Local != local || c.Candidate != pin.Identity ||
-				c.Contact != pin.Contact || c.Role != role {
-				return ErrVerification
-			}
-			return peerpin.CheckContext(ctx)
-		}
+	if previous != nil || saved != nil {
+		verify = a.pinnedVerifier(pin, listen)
 	}
 	dirs := relayDirections{listen: listen, dial: !listen}
 	r, err := a.relay.chooseRelay(ctx, pin.Identity, target, dirs,
@@ -58,6 +52,9 @@ func (a *V3TestApplication) OpenRelay(
 		return zero, err
 	}
 	defer r.close()
+	if saved != nil && !saved.Relay(r.create) && !saved.Relay(r.join) {
+		return zero, ErrPinChanged
+	}
 	if r.choice.pin != pin {
 		return zero, ErrPinChanged
 	}

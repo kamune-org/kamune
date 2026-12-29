@@ -294,3 +294,25 @@ func TestBrokerNewRefusal(t *testing.T) {
 		})
 	}
 }
+
+// The two local fallback preferences are independent. The match must
+// also belong to this exact New attempt before either stream opens.
+func TestBrokerNewSelectedPolicy(t *testing.T) {
+	a := require.New(t)
+	left, right := confirmedBrokerEndpoints(t)
+	d, l := newPairedWire(t, left, right)
+	binding := new(byte)
+	_, err := d.path.pairedNew(d.ctx, d.local.V3TestBrokerPeers, d.verify, d.open, binding, false)
+	a.ErrorIs(err, ErrAssociation)
+	a.Zero(d.calls.Load())
+	server := l.start()
+	chat, err := d.path.pairedNew(d.ctx, d.local.V3TestBrokerPeers, d.verify, d.open, nil, false)
+	defer chat.Interrupt()
+	a.NoError(err)
+	other := <-server
+	defer other.chat.Interrupt()
+	a.NoError(other.err)
+	id := peerstate.ID(chat.id)
+	a.False(d.state(t).Sessions[id].DenyFallback)
+	a.True(l.state(t).Sessions[id].DenyFallback)
+}

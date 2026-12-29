@@ -20,7 +20,7 @@ import (
 // for settings even when no more whole messages fit.
 const (
 	v3HistoryLimit = 256 << 10
-	v3ClientLimit  = v3HistoryLimit + 8192
+	v3ClientLimit  = v3HistoryLimit + 8192 + v3RoutesLimit
 	v3MessageLimit = 1024
 )
 
@@ -78,6 +78,7 @@ type v3Thread struct {
 
 type v3ClientData struct {
 	History  []v3Thread
+	Routes   []v3RoutePreference `json:",omitempty"`
 	Settings [3]V3Settings
 }
 
@@ -125,6 +126,9 @@ func (p v3PinCipher) loadClient(
 }
 
 func (d *v3ClientData) valid(local attest.PublicIdentity, raw []byte) bool {
+	if !validRoutes(d.Routes) {
+		return false
+	}
 	for _, s := range d.Settings {
 		if !s.Valid() {
 			return false
