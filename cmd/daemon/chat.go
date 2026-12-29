@@ -8,44 +8,44 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-type v3RouteParams struct {
+type routeParams struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
 	Service   string `json:"service"`
 }
 
-type v3PairedParams struct {
+type pairedParams struct {
 	ProfileID    string `json:"profile_id"`
 	ContactID    string `json:"contact_id"`
 	Service      string `json:"service"`
 	DenyFallback bool   `json:"deny_fallback"`
 }
 
-type v3RevokeParams struct {
+type revokeParams struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
 }
 
-type v3RevokeAnswer struct {
+type revokeAnswer struct {
 	ProfileID string `json:"profile_id"`
 	RequestID string `json:"request_id"`
 	Accepted  bool   `json:"accepted"`
 }
 
-type v3ShareParams struct {
+type shareParams struct {
 	ProfileID string `json:"profile_id"`
 	ChatID    string `json:"chat_id"`
 }
 
-type v3ResumeParams struct {
+type resumeParams struct {
 	ProfileID    string `json:"profile_id"`
 	Previous     string `json:"previous_chat_id"`
 	DenyFallback bool   `json:"deny_fallback"`
 }
 
-func (v *v3Daemon) chatCommand(cmd Command) {
+func (v *dispatcher) chatCommand(cmd Command) {
 	parse := func(fields map[string]any) bool {
-		if v3Fields(cmd.Params, fields) && len(fields) == 0 {
+		if decodeFields(cmd.Params, fields) && len(fields) == 0 {
 			return true
 		}
 		v.d.emitError(cmd.ID, "invalid_params", "invalid chat parameters")
@@ -55,7 +55,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 	var result any
 	switch string(cmd.CMD) {
 	case "get_route":
-		var r v3RouteParams
+		var r routeParams
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"service": &r.Service,
@@ -64,7 +64,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.Route(r.ProfileID, r.ContactID, r.Service)
 	case "set_route":
-		var r client.V3Route
+		var r client.Route
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"service": &r.Service, "address": &r.Address,
@@ -74,7 +74,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.SetRoute(r)
 	case "start_paired":
-		var r v3PairedParams
+		var r pairedParams
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"service": &r.Service, "deny_fallback": &r.DenyFallback,
@@ -85,7 +85,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 			r.ProfileID, r.ContactID, r.Service, r.DenyFallback,
 		)
 	case "begin_deployment_replacement":
-		var r client.V3DeploymentRequest
+		var r client.DeploymentRequest
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"installation": &r.Installation, "deployment": &r.Deployment,
@@ -96,7 +96,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.BeginDeploymentReplacement(r)
 	case "begin_invitation":
-		var r client.V3InvitationRequest
+		var r client.InvitationRequest
 		var link string
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
@@ -109,7 +109,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.BeginInvitation(r, link)
 	case "confirm_invitation", "confirm_deployment_replacement":
-		var r v3RevokeAnswer
+		var r revokeAnswer
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "request_id": &r.RequestID,
 			"accepted": &r.Accepted,
@@ -125,7 +125,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 			result = MapS{"status": "declined"}
 		}
 	case "share_invitation":
-		var r v3ShareParams
+		var r shareParams
 		if !parse(map[string]any{"profile_id": &r.ProfileID, "chat_id": &r.ChatID}) {
 			return
 		}
@@ -133,7 +133,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		link, err = v.storage.ShareInvitation(r.ProfileID, r.ChatID)
 		result = MapS{"link": link}
 	case "resume_broker":
-		var r v3ResumeParams
+		var r resumeParams
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "previous_chat_id": &r.Previous,
 			"deny_fallback": &r.DenyFallback,
@@ -142,7 +142,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.ResumeBroker(r.ProfileID, r.Previous, r.DenyFallback)
 	case "open_direct_udp":
-		var r client.V3DirectUDPRequest
+		var r client.DirectUDPRequest
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"local_address": &r.Local, "peer_address": &r.Peer,
@@ -152,7 +152,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.OpenDirectUDP(r)
 	case "open_chat":
-		var r client.V3ChatRequest
+		var r client.ChatRequest
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 			"pairing":            &r.Pairing,
@@ -164,7 +164,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.StartChat(r)
 	case "chat_command":
-		var r client.V3ChatCommand
+		var r client.ChatCommand
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "chat_id": &r.ChatID, "action": &r.Action,
 			"request_id": &r.RequestID, "text": &r.Text,
@@ -173,11 +173,11 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		err = v.storage.ChatCommand(r)
 		result = MapS{"status": "ok"}
-		if errors.Is(err, client.ErrV3CancellationUnknown) {
+		if errors.Is(err, client.ErrCancellationUnknown) {
 			result, err = MapS{"status": "canceled_locally"}, nil
 		}
 	case "revoke_pair":
-		var r v3RevokeParams
+		var r revokeParams
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
 		}) {
@@ -185,7 +185,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		result, err = v.storage.BeginRevoke(r.ProfileID, r.ContactID)
 	case "confirm_revocation":
-		var r v3RevokeAnswer
+		var r revokeAnswer
 		if !parse(map[string]any{
 			"profile_id": &r.ProfileID, "request_id": &r.RequestID,
 			"accepted": &r.Accepted,
@@ -200,14 +200,14 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		return
 	}
 	v.d.emit(EvtResponse, cmd.ID, result)
-	if h, ok := result.(client.V3ChatHandle); ok {
+	if h, ok := result.(client.ChatHandle); ok {
 		v.watch(h)
 	}
 }
 
 // Comparisons belong to the profile. Pairing and message events belong
 // to one connection. Neither reader occupies the stdio command loop.
-func (v *v3Daemon) watch(h client.V3ChatHandle) {
+func (v *dispatcher) watch(h client.ChatHandle) {
 	v.mu.Lock()
 	profile := v.storage.Active()
 	if v.watching != h.ProfileID {

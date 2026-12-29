@@ -8,7 +8,7 @@ import (
 )
 
 // A fixed transport test only. Do not expose the untrusted stream.
-func (s V3BrokerStream) Probe(write bool, deadline time.Time) error {
+func (s BrokerStream) Probe(write bool, deadline time.Time) error {
 	if s.stream == nil || s.spent == nil || s.spent.Load() ||
 		s.stream.path.match == nil || s.stream.path.match.origin.owner != nil ||
 		deadline.IsZero() {
@@ -32,21 +32,21 @@ func (s V3BrokerStream) Probe(write bool, deadline time.Time) error {
 	return nil
 }
 
-func (l V3BrokerListener) Accept() (V3BrokerStream, error) {
+func (l BrokerListener) Accept() (BrokerStream, error) {
 	if l.listener == nil {
-		return V3BrokerStream{}, ErrAssociation
+		return BrokerStream{}, ErrAssociation
 	}
 	d := l.dispatch
 	d.mu.Lock()
 	if d.done != nil || d.managed {
 		d.mu.Unlock()
-		return V3BrokerStream{}, ErrAssociation
+		return BrokerStream{}, ErrAssociation
 	}
 	d.manual = true
 	d.mu.Unlock()
 	s, err := acceptBrokerKCP(l.listener)
 	if err != nil {
-		return V3BrokerStream{}, err
+		return BrokerStream{}, err
 	}
-	return V3BrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
+	return BrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
 }

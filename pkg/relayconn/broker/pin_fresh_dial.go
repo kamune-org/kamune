@@ -22,8 +22,8 @@ type pinFreshDial struct {
 }
 
 func (f pinFreshDial) connect(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume,
 ) error {
 	if f.socket == nil || f.policy.broadcasts == nil || bind == nil || consume == nil {
 		return errAssociation
@@ -44,7 +44,7 @@ func (f pinFreshDial) connect(
 	}
 	f.policy.broadcasts = maps.Clone(f.policy.broadcasts)
 	driver := &pinDriver{
-		endpoint: e, role: engine.V3Dial, policy: f.policy, trial: true,
+		endpoint: e, role: engine.Dial, policy: f.policy, trial: true,
 	}
 	p, question, err := driver.connect(ctx, setup)
 	if err == nil {
@@ -99,15 +99,15 @@ func (p *pinFlight) dialSilence(
 
 // Never call the peer while holding the broker channel lock.
 func (p *pinned) dialOrder(
-	bind peer.V3BrokerBind,
-) (peer.V3BrokerRouteOrder, error) {
+	bind peer.BrokerBind,
+) (peer.BrokerRouteOrder, error) {
 	o := p.owner
 	o.c.mu.Lock()
 	a, err := p.authorityLocked()
 	id := o.service
 	o.c.mu.Unlock()
 	if err != nil {
-		return peer.V3BrokerRouteOrder{}, err
+		return peer.BrokerRouteOrder{}, err
 	}
 	return bind(a.auth, a.channel, id)
 }
@@ -118,7 +118,7 @@ func (p *pinned) dialOrder(
 //
 //nolint:errorlint // Wrapped, mixed and uncertain causes must stop.
 func (d *pinReconnectDial) exchange(
-	ctx context.Context, bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, bind peer.BrokerBind, consume peer.BrokerConsume,
 ) error {
 	p := d.p
 	if err := p.automate(); err != nil {

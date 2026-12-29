@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { toDataURL } from 'qrcode';
-  import type { Chat, V3Service } from './storage';
+  import type { Chat, Service } from './storage';
 
-  let { service, chat, expires }: { service: V3Service; chat: Chat; expires: number } = $props();
+  let { service, chat, expires }: { service: Service; chat: Chat; expires: number } = $props();
   let link = $state('');
   let image = $state('');
   let error = $state('');

@@ -23,7 +23,7 @@ type Client struct {
 type Route struct {
 	redacted
 	client Client
-	origin engine.V3BrokerOrigin
+	origin engine.BrokerOrigin
 }
 
 var (
@@ -36,7 +36,7 @@ var (
 )
 
 func (c Client) fresh(
-	setup engine.V3BrokerSetup,
+	setup engine.BrokerSetup,
 ) (pinFreshDial, error) {
 	remote, err := setup.Resolve()
 	if err != nil {
@@ -56,7 +56,7 @@ func (c Client) fresh(
 }
 
 func (f pinFreshDial) driver(
-	ctx context.Context, role engine.V3BrokerRole,
+	ctx context.Context, role engine.BrokerRole,
 ) (*pinDriver, error) {
 	pc, err := f.socket(ctx)
 	if err != nil {
@@ -73,9 +73,9 @@ func (f pinFreshDial) driver(
 }
 
 func (f pinFreshDial) listener(
-	ctx context.Context, setup engine.V3BrokerSetup, trial bool,
+	ctx context.Context, setup engine.BrokerSetup, trial bool,
 ) (*pinned, *pinPaths, error) {
-	d, err := f.driver(ctx, engine.V3Listen)
+	d, err := f.driver(ctx, engine.Listen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -100,12 +100,12 @@ func (f pinFreshDial) listener(
 	return p, paths, nil
 }
 
-func (p *pinned) origin() (engine.V3BrokerOrigin, error) {
+func (p *pinned) origin() (engine.BrokerOrigin, error) {
 	p.owner.c.mu.Lock()
 	defer p.owner.c.mu.Unlock()
 	a, err := p.authorityLocked()
 	if err != nil {
-		return engine.V3BrokerOrigin{}, err
+		return engine.BrokerOrigin{}, err
 	}
 	return a.auth.Origin(), nil
 }
@@ -136,11 +136,11 @@ func (p *pinned) failure(h *registrationHandle, err error) error {
 // A listener publishes only the capability to ask the live lease for
 // a share. The importer spends the approved preview bound to ctx.
 func (c Client) Invite(
-	ctx context.Context, app *peer.V3Application,
-	target engine.V3BrokerTarget, deployment attest.PublicIdentity,
+	ctx context.Context, app *peer.Application,
+	target engine.BrokerTarget, deployment attest.PublicIdentity,
 	expiry uint64, established func(), ready func(uint64, func() (string, error)),
-) (peer.V3BrokerChat, Route, error) {
-	var zero peer.V3BrokerChat
+) (peer.BrokerChat, Route, error) {
+	var zero peer.BrokerChat
 	var route Route
 	if target.Automatic {
 		return zero, route, errSource
@@ -148,7 +148,7 @@ func (c Client) Invite(
 	route.client = c
 	peers, services, verify := app.Broker()
 	var empty attest.PublicIdentity
-	if target.Role == engine.V3Dial {
+	if target.Role == engine.Dial {
 		q, setup, order, err := peers.Redeem(
 			ctx, target, deployment, empty, "", verify,
 		)
@@ -181,7 +181,7 @@ func (c Client) Invite(
 		chat, err := k.dial()
 		return chat, route, k.p.failure(k.h, err)
 	}
-	if target.Role != engine.V3Listen || ready == nil {
+	if target.Role != engine.Listen || ready == nil {
 		return zero, route, errAssociation
 	}
 	setup, err := services.Issue(ctx, target, deployment)
@@ -227,16 +227,16 @@ func (c Client) Invite(
 }
 
 func (r Route) Resume(
-	ctx context.Context, app *peer.V3Application,
-	previous peer.V3BrokerChat, deny bool,
-) (peer.V3BrokerChat, error) {
+	ctx context.Context, app *peer.Application,
+	previous peer.BrokerChat, deny bool,
+) (peer.BrokerChat, error) {
 	return app.ResumeBroker(ctx, previous, r.origin, deny,
 		r.client.listen, r.client.dial)
 }
 
 func (c Client) dial(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume,
 ) error {
 	f, err := c.fresh(setup)
 	if err != nil {
@@ -248,15 +248,15 @@ func (c Client) dial(
 // One authenticated registration per candidate. An accepted KCP path
 // keeps the socket after the signaling reader and listener retire.
 func (c Client) listen(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume,
 ) error {
 	return c.listenOnce(ctx, setup, bind, consume, true)
 }
 
 func (c Client) listenOnce(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume, resume bool,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume, resume bool,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {

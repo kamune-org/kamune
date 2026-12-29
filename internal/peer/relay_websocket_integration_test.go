@@ -78,7 +78,7 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 		a.NoError(err)
 		r.client.AccessEndpoint, err = address.Shared(digest)
 		a.NoError(err)
-		r.target = engine.V3RelayTarget{Address: address, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
+		r.target = engine.RelayTarget{Address: address, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 		return r
 	}
 	secure, plain := endpoint(true), endpoint(false)
@@ -86,8 +86,8 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 	return secure, plain
 }
 
-func (p *livePeer) pinned(other *livePeer) V3BrokerVerifier {
-	return func(ctx context.Context, c V3BrokerComparison) error {
+func (p *livePeer) pinned(other *livePeer) BrokerVerifier {
+	return func(ctx context.Context, c BrokerComparison) error {
 		if !c.Pinned {
 			return ErrVerification
 		}
@@ -95,7 +95,7 @@ func (p *livePeer) pinned(other *livePeer) V3BrokerVerifier {
 	}
 }
 
-func advertiseWS(t testing.TB, p *livePeer, ws *liveRelay, expiry uint64) engine.V3RelayOrigin {
+func advertiseWS(t testing.TB, p *livePeer, ws *liveRelay, expiry uint64) engine.RelayOrigin {
 	t.Helper()
 	a := require.New(t)
 	setup, err := p.services.Issue(t.Context(), ws.target, ws.id, expiry)
@@ -118,16 +118,16 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	// Associate the second endpoint explicitly on the inviter's owner.
 	dest := advertiseWS(t, l, ws, offer)
 	_, err := d.services.IssueAt(ctx, wss.target, wss.id, offer, &dest)
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	foreign := wss.target
 	foreign.Installation[0]++
 	_, err = l.services.IssueAt(ctx, foreign, wss.id, offer, &dest)
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	link, waiting, err := l.invite(ctx, wss.target, wss.id, d.id(), offer, l.verify(d), &dest)
 	a.NoError(err)
 	first := <-wss.sockets
 	_, err = d.redeem(ctx, wss.join(), wss.id, l.id(), link, d.verify(l))
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	a.Zero(d.verified.Load())
 	y, err := d.redeem(ctx, ws.join(), ws.id, l.id(), link, d.verify(l))
 	a.NoError(err)
@@ -197,7 +197,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 	waitRelayLoss(t, listen.chat, dial)
 	for _, side := range []struct {
 		route *relayRoute
-		chat  V3BrokerChat
+		chat  BrokerChat
 	}{{left, listen.chat}, {right, dial}} {
 		o := side.route.local.peers.owner
 		key := peerstate.ID(side.chat.id)
@@ -226,7 +226,7 @@ func TestRelayPeerMixedWebSockets(t *testing.T) {
 // Both access-controlled legs, TLS pin, hybrid peer verification,
 // ledger commits and an actual transport drop. Exclude initial pairing
 // and rate charges on repeated calls from one synthetic source.
-func BenchmarkV3RelayContinue(b *testing.B) {
+func BenchmarkRelayContinue(b *testing.B) {
 	a := require.New(b)
 	wss, ws := privateWebSockets(b)
 	l, d := wss.user(b), ws.user(b)

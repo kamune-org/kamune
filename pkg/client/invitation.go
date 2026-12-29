@@ -23,7 +23,7 @@ import (
 
 // The link is a separate, write-only argument. Deployment is an
 // independently obtained complete public identity for first enrollment.
-type V3InvitationRequest struct {
+type InvitationRequest struct {
 	Pairing           string `json:"pairing"`
 	ProfileID         string `json:"profile_id"`
 	ContactID         string `json:"contact_id"`
@@ -37,7 +37,7 @@ type V3InvitationRequest struct {
 
 // Replacement never accepts a bearer, background route or pairing intent.
 // The one-time listener is a new operation at the selected installation.
-type V3DeploymentRequest struct {
+type DeploymentRequest struct {
 	ProfileID         string `json:"profile_id"`
 	ContactID         string `json:"contact_id"`
 	Installation      string `json:"installation"`
@@ -47,7 +47,7 @@ type V3DeploymentRequest struct {
 	AllowPrivatePeers bool   `json:"allow_private_peers"`
 }
 
-type V3InvitationQuestion struct {
+type InvitationQuestion struct {
 	Installation      string `json:"installation"`
 	Service           string `json:"service"`
 	Previous          string `json:"previous_deployment_fingerprint"`
@@ -63,14 +63,14 @@ type V3InvitationQuestion struct {
 	AllowPrivatePeers bool   `json:"allow_private_peers"`
 }
 
-type v3Invitation struct {
-	check      peer.V3PairCheck
-	preview    *invitation.V3Preview
+type chatInvitation struct {
+	check      peer.PairCheck
+	preview    *invitation.Preview
 	timer      *time.Timer
 	until      time.Time
 	approveBy  time.Time
 	deployment attest.PublicIdentity
-	q          V3InvitationQuestion
+	q          InvitationQuestion
 	service    servicepin.Snapshot
 	pin        peerpin.Revision
 	addr       serviceaddr.Address
@@ -78,9 +78,9 @@ type v3Invitation struct {
 	inviter    [32]byte
 }
 
-type v3Offer struct{ share func() (string, error) }
+type chatOffer struct{ share func() (string, error) }
 
-func (p *V3Profile) clearInvitation() {
+func (p *Profile) clearInvitation() {
 	if i := p.invite; i != nil {
 		i.timer.Stop()
 		if i.preview != nil {
@@ -90,13 +90,13 @@ func (p *V3Profile) clearInvitation() {
 	}
 }
 
-func (i *v3Invitation) destination(
-	r V3InvitationRequest, link string, now time.Time,
+func (i *chatInvitation) destination(
+	r InvitationRequest, link string, now time.Time,
 ) error {
 	if r.Issue {
 		if link != "" || r.Expires <= now.Unix() ||
 			r.Expires-now.Unix() > 86400 {
-			return ErrV3Request
+			return ErrRequest
 		}
 		role := serviceaddr.Relay
 		if strings.HasPrefix(r.Address, "udp://") {
@@ -104,7 +104,7 @@ func (i *v3Invitation) destination(
 		}
 		addr, err := serviceaddr.Parse(r.Address, role, serviceaddr.Manual)
 		if err != nil {
-			return ErrV3Request
+			return ErrRequest
 		}
 		i.addr = addr
 		i.q.Expires = r.Expires
@@ -112,11 +112,11 @@ func (i *v3Invitation) destination(
 		return nil
 	}
 	if r.Address != "" || r.Expires != 0 {
-		return ErrV3Request
+		return ErrRequest
 	}
-	v, info, err := invitation.V3Inspect(link, now)
+	v, info, err := invitation.Inspect(link, now)
 	if err != nil {
-		return ErrV3Request
+		return ErrRequest
 	}
 	i.preview, i.addr, i.until = v, info.Endpoint.Address(), info.Until
 	i.inviter = info.Inviter
@@ -125,8 +125,8 @@ func (i *v3Invitation) destination(
 	return nil
 }
 
-func (i *v3Invitation) inspect(
-	ctx context.Context, p *V3Profile,
+func (i *chatInvitation) inspect(
+	ctx context.Context, p *Profile,
 ) (servicepin.Snapshot, peerpin.Revision, error) {
 	ref, err := contactRef(i.q.ContactID)
 	if err != nil {
@@ -144,44 +144,44 @@ func (i *v3Invitation) inspect(
 	return view, pin, err
 }
 
-func (i *v3Invitation) identify(text string, replace bool) error {
+func (i *chatInvitation) identify(text string, replace bool) error {
 	id := i.service.Identity()
 	if replace {
 		if text == "" || i.service.Number() == 0 {
-			return ErrV3Request
+			return ErrRequest
 		}
 		old, err := id.DeploymentFingerprint()
 		if err != nil {
-			return ErrV3Request
+			return ErrRequest
 		}
 		i.q.Previous = fingerprint.EnglishV1(old)
 	}
 	if text != "" {
 		if len(text) != base64.StdEncoding.EncodedLen(attest.PublicIdentitySize) {
-			return ErrV3Request
+			return ErrRequest
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(text)
 		if err != nil {
-			return ErrV3Request
+			return ErrRequest
 		}
 		candidate, err := attest.ParsePublicIdentity(raw)
 		if err != nil {
-			return ErrV3Request
+			return ErrRequest
 		}
 		if replace && candidate == id ||
 			!replace && i.service.Number() != 0 && candidate != id {
-			return ErrV3Request
+			return ErrRequest
 		}
 		id = candidate
 	} else if i.service.Number() == 0 {
-		return ErrV3Request
+		return ErrRequest
 	}
 	digest, err := id.DeploymentFingerprint()
 	if err != nil {
-		return ErrV3Request
+		return ErrRequest
 	}
 	if want, ok := i.addr.Constraint(); ok && want != digest {
-		return ErrV3Request
+		return ErrRequest
 	}
 	i.deployment = id
 	i.q.Deployment = fingerprint.EnglishV1(digest)
@@ -191,16 +191,16 @@ func (i *v3Invitation) identify(text string, replace bool) error {
 
 // Local preview only. Never authorize a deployment from dp, the
 // inviter fingerprint, a scan, or the fact that the link parsed.
-func (c *V3Client) BeginInvitation(
-	r V3InvitationRequest, link string,
-) (V3InvitationQuestion, error) {
+func (c *Client) BeginInvitation(
+	r InvitationRequest, link string,
+) (InvitationQuestion, error) {
 	return c.beginInvitation(r, link, false)
 }
 
-func (c *V3Client) BeginDeploymentReplacement(
-	r V3DeploymentRequest,
-) (V3InvitationQuestion, error) {
-	return c.beginInvitation(V3InvitationRequest{
+func (c *Client) BeginDeploymentReplacement(
+	r DeploymentRequest,
+) (InvitationQuestion, error) {
+	return c.beginInvitation(InvitationRequest{
 		ProfileID: r.ProfileID, ContactID: r.ContactID, Issue: true,
 		Installation: r.Installation, Deployment: r.Deployment,
 		Address: r.Address, Expires: r.Expires,
@@ -208,23 +208,23 @@ func (c *V3Client) BeginDeploymentReplacement(
 	}, "", true)
 }
 
-func (c *V3Client) beginInvitation(
-	r V3InvitationRequest, link string, replace bool,
-) (V3InvitationQuestion, error) {
+func (c *Client) beginInvitation(
+	r InvitationRequest, link string, replace bool,
+) (InvitationQuestion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3InvitationQuestion
+	var zero InvitationQuestion
 	p := c.active
 	if p == nil || p.id != r.ProfileID {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	p.clearInvitation()
 	ref, err := contactRef(r.Installation)
 	if err != nil {
 		return zero, err
 	}
-	i := &v3Invitation{ref: servicepin.Installation(ref)}
-	i.q = V3InvitationQuestion{ID: localID(), ContactID: r.ContactID,
+	i := &chatInvitation{ref: servicepin.Installation(ref)}
+	i.q = InvitationQuestion{ID: localID(), ContactID: r.ContactID,
 		Installation: r.Installation, Service: "relay",
 		Pairing: r.Pairing,
 		Issue:   r.Issue, AllowPrivatePeers: r.AllowPrivatePeers}
@@ -240,14 +240,14 @@ func (c *V3Client) beginInvitation(
 	if i.addr.Key().Transport() == serviceaddr.UDP {
 		i.q.Service = "broker"
 		if c.application == Terminal {
-			return zero, ErrV3Request
+			return zero, ErrRequest
 		}
 	} else if r.AllowPrivatePeers {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	i.service, i.pin, err = i.inspect(c.ctx, p)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	if r.Pairing != "" {
 		i.check, _, err = p.pairCheck(c.ctx, r.ContactID, r.Pairing, r.Issue)
@@ -260,12 +260,12 @@ func (c *V3Client) beginInvitation(
 	} else {
 		self, err := p.Identity().PeerFingerprint()
 		if err != nil || self == i.inviter {
-			return zero, ErrV3Request
+			return zero, ErrRequest
 		}
 		if i.pin.Number != 0 {
 			known, err := i.pin.Identity.PeerFingerprint()
 			if err != nil || known != i.inviter {
-				return zero, ErrV3Request
+				return zero, ErrRequest
 			}
 		}
 	}
@@ -286,32 +286,32 @@ func (c *V3Client) beginInvitation(
 	return i.q, nil
 }
 
-func (c *V3Client) ConfirmInvitation(
+func (c *Client) ConfirmInvitation(
 	profile, id string, accepted bool,
-) (V3ChatHandle, error) {
+) (ChatHandle, error) {
 	return c.confirmInvitation(profile, id, accepted, false)
 }
 
-func (c *V3Client) ConfirmDeploymentReplacement(
+func (c *Client) ConfirmDeploymentReplacement(
 	profile, id string, accepted bool,
-) (V3ChatHandle, error) {
+) (ChatHandle, error) {
 	return c.confirmInvitation(profile, id, accepted, true)
 }
 
-func (c *V3Client) confirmInvitation(
+func (c *Client) confirmInvitation(
 	profile, id string, accepted, replace bool,
-) (V3ChatHandle, error) {
+) (ChatHandle, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3ChatHandle
+	var zero ChatHandle
 	p := c.active
 	if p == nil || profile != p.id || p.invite == nil || p.invite.q.ID != id {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	i := p.invite
 	if (i.q.Previous != "") != replace {
 		p.clearInvitation()
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	if !accepted {
 		p.clearInvitation()
@@ -326,14 +326,14 @@ func (c *V3Client) confirmInvitation(
 	if err != nil || view != i.service || pin != i.pin ||
 		!time.Now().Before(i.until) || !time.Now().Before(i.approveBy) ||
 		!i.timer.Stop() {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	review, err := p.owner.ReviewService(view, i.deployment, replace)
 	if err != nil {
 		return zero, err
 	}
 	udp := i.addr.Key().Transport() == serviceaddr.UDP
-	r := V3ChatRequest{ProfileID: profile, ContactID: i.q.ContactID,
+	r := ChatRequest{ProfileID: profile, ContactID: i.q.ContactID,
 		Address: i.q.Address, Listen: i.q.Issue}
 	if !udp {
 		r.RelayInstallation = hex.EncodeToString(i.ref[:])
@@ -346,7 +346,7 @@ func (c *V3Client) confirmInvitation(
 		q, id, err := p.pairCheck(x.ctx, i.q.ContactID, i.q.Pairing, i.q.Issue)
 		if err != nil || q != i.check || x.selectCheck(q, id, i.q.Pairing) != nil {
 			x.stop()
-			return zero, ErrV3Selection
+			return zero, ErrSelection
 		}
 	}
 	p.invite = nil
@@ -357,7 +357,7 @@ func (c *V3Client) confirmInvitation(
 	}
 	b := p.broker
 	b.AllowPrivatePeers = i.q.AllowPrivatePeers
-	c.launch(x, "", func(ctx context.Context) (peer.V3BrokerChat, error) {
+	c.launch(x, "", func(ctx context.Context) (peer.BrokerChat, error) {
 		if i.preview != nil {
 			defer i.preview.Discard()
 			ctx = i.preview.Bind(ctx)
@@ -366,22 +366,22 @@ func (c *V3Client) confirmInvitation(
 		// Report the actual winner, including a late registration failure.
 		report := func() {
 			if replace && review.Committed() {
-				x.emit(V3ChatEvent{Kind: "deployment_replaced"})
+				x.emit(ChatEvent{Kind: "deployment_replaced"})
 				replace = false
 			}
 		}
 		defer report()
 		ready := func(expires uint64, share func() (string, error)) {
 			report()
-			x.offer.Store(&v3Offer{share: share})
-			x.emit(V3ChatEvent{Kind: "invitation_ready", Expires: expires})
+			x.offer.Store(&chatOffer{share: share})
+			x.emit(ChatEvent{Kind: "invitation_ready", Expires: expires})
 		}
 		expiry := uint64(i.q.Expires)
 		if udp {
-			target := engine.V3BrokerTarget{Address: i.addr, Review: review,
-				Installation: i.ref, Role: engine.V3Dial}
+			target := engine.BrokerTarget{Address: i.addr, Review: review,
+				Installation: i.ref, Role: engine.Dial}
 			if r.Listen {
-				target.Role = engine.V3Listen
+				target.Role = engine.Listen
 			}
 			chat, route, err := b.Invite(
 				ctx, x.app, target, i.deployment, expiry, report, ready,
@@ -389,7 +389,7 @@ func (c *V3Client) confirmInvitation(
 			*x.route = route
 			return chat, err
 		}
-		target := engine.V3RelayTarget{Address: i.addr, Review: review,
+		target := engine.RelayTarget{Address: i.addr, Review: review,
 			Installation: i.ref, Mode: relaywire.Join}
 		if r.Listen {
 			target.Mode = relaywire.Create
@@ -401,37 +401,37 @@ func (c *V3Client) confirmInvitation(
 }
 
 // Ask the live registration every time. Never cache or emit the bearer.
-func (c *V3Client) ShareInvitation(profile, id string) (string, error) {
+func (c *Client) ShareInvitation(profile, id string) (string, error) {
 	x, err := c.lookup(profile, id)
 	if err != nil {
 		return "", err
 	}
 	o := x.offer.Load()
 	if o == nil {
-		return "", ErrV3Chat
+		return "", ErrChat
 	}
 	link, err := o.share()
 	if err != nil || x.offer.Load() != o || x.ctx.Err() != nil {
-		return "", ErrV3Chat
+		return "", ErrChat
 	}
 	return link, nil
 }
 
-func (c *V3Client) ResumeBroker(
+func (c *Client) ResumeBroker(
 	profile, previous string, deny bool,
-) (V3ChatHandle, error) {
+) (ChatHandle, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3ChatHandle
+	var zero ChatHandle
 	p := c.active
 	if c.application == Terminal || p == nil || p.id != profile {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	old := p.chats[previous]
 	if old == nil || old.route == nil {
-		return zero, ErrV3Chat
+		return zero, ErrChat
 	}
-	x, prev, err := c.prepareChat(V3ChatRequest{ProfileID: profile,
+	x, prev, err := c.prepareChat(ChatRequest{ProfileID: profile,
 		ContactID: old.handle.ContactID, Previous: previous,
 		Address: old.handle.Address}, brokerUDP)
 	if err != nil {
@@ -440,7 +440,7 @@ func (c *V3Client) ResumeBroker(
 	x.route = old.route
 	c.launch(x, previous, func(
 		ctx context.Context,
-	) (peer.V3BrokerChat, error) {
+	) (peer.BrokerChat, error) {
 		return x.route.Resume(ctx, x.app, *prev, deny)
 	})
 	return x.handle, nil

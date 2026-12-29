@@ -15,19 +15,19 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-// V3Application binds one explicit contact, store, prompt scope
+// Application binds one explicit contact, store, prompt scope
 // and session owner across TCP and relay. The caller owns the store
 // and closes it only after the application has stopped.
-type V3Application struct {
+type Application struct {
 	relay   *relayPeers
 	tcp     *admission
 	prompts *peerprompt.Scope
 }
 
-func V3OpenApplication(
-	ctx context.Context, o engine.V3Owner,
+func OpenApplication(
+	ctx context.Context, o engine.Owner,
 	client relayconn.Client,
-) (*V3Application, error) {
+) (*Application, error) {
 	prompts, err := peerprompt.New(ctx, o.Key.Identity())
 	if err != nil {
 		return nil, err
@@ -37,64 +37,64 @@ func V3OpenApplication(
 		prompts.Close()
 		return nil, err
 	}
-	return &V3Application{
+	return &Application{
 		relay: b, tcp: newAdmission(initialBudgets()), prompts: prompts,
 	}, nil
 }
 
 // ForContact selects a local reference without changing any other
 // attempt. Close on any view shuts down the entire application.
-func (a *V3Application) ForContact(
+func (a *Application) ForContact(
 	ref peerpin.Contact,
-) (*V3Application, error) {
+) (*Application, error) {
 	b, err := a.relay.ForContact(ref)
 	if err != nil {
 		return nil, err
 	}
 	relay := *a.relay
-	relay.V3BrokerPeers = b
-	return &V3Application{&relay, a.tcp, a.prompts}, nil
+	relay.BrokerPeers = b
+	return &Application{&relay, a.tcp, a.prompts}, nil
 }
 
 // A revocation captures one verified relationship, including its
 // revision. It cannot follow a newer pairing or another open store.
-type V3Revocation struct {
+type Revocation struct {
 	routingSecret
 	owner  *localOwner
 	pin    peerpin.Revision
 	before peerstate.PairRevision
 }
 
-func (a *V3Application) SelectRevocation(
+func (a *Application) SelectRevocation(
 	ctx context.Context, expected attest.PublicIdentity,
-) (V3Revocation, error) {
+) (Revocation, error) {
 	b := a.relay.peers
 	pin, err := b.pins.Snapshot(ctx)
 	if err != nil {
-		return V3Revocation{}, err
+		return Revocation{}, err
 	}
 	if pin.Number == 0 || pin.Identity != expected {
-		return V3Revocation{}, ErrPinChanged
+		return Revocation{}, ErrPinChanged
 	}
 	o := b.owner
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
-	r := V3Revocation{owner: o, pin: pin}
+	r := Revocation{owner: o, pin: pin}
 	err = o.read(pin, func(l *peerstate.Ledger) error {
 		r.before = revision(l, pin.Identity)
 		return peerpin.CheckContext(ctx)
 	})
 	if err != nil {
-		return V3Revocation{}, err
+		return Revocation{}, err
 	}
 	return r, nil
 }
 
-func (r V3Revocation) Paired() bool {
+func (r Revocation) Paired() bool {
 	return r.before.Generation != (peerstate.Generation{})
 }
 
-func (r V3Revocation) Revoke() error {
+func (r Revocation) Revoke() error {
 	if r.owner == nil {
 		return ErrState
 	}
@@ -104,15 +104,15 @@ func (r V3Revocation) Revoke() error {
 // A distinct local operation. The new identity is supplied explicitly,
 // never by a failed handshake. Both pins and the old pairing revision
 // are fixed before the caller displays the replacement question.
-type V3Replacement struct {
+type Replacement struct {
 	routingSecret
 	commit func(context.Context) error
 }
 
-func (a *V3Application) SelectReplacement(
+func (a *Application) SelectReplacement(
 	ctx context.Context, old, next attest.PublicIdentity,
-) (V3Replacement, error) {
-	var zero V3Replacement
+) (Replacement, error) {
+	var zero Replacement
 	b := a.relay.peers
 	if _, err := next.MarshalBinary(); err != nil || next == old ||
 		next == b.owner.book.key.Identity() {
@@ -123,14 +123,14 @@ func (a *V3Application) SelectReplacement(
 		return zero, err
 	}
 	var spent atomic.Bool
-	return V3Replacement{commit: func(ctx context.Context) error {
+	return Replacement{commit: func(ctx context.Context) error {
 		if !spent.CompareAndSwap(false, true) {
 			return ErrPinChanged
 		}
 		return r.owner.retireContact(r.pin, r.before, next, func() error {
 			err := b.ledger.Replace(ctx, r.pin, r.before, next)
-			if errors.Is(err, engine.ErrV3Uncertain) ||
-				errors.Is(err, engine.ErrV3Closed) {
+			if errors.Is(err, engine.ErrUncertain) ||
+				errors.Is(err, engine.ErrClosed) {
 				return r.owner.fence(err)
 			}
 			return err
@@ -138,7 +138,7 @@ func (a *V3Application) SelectReplacement(
 	}}, nil
 }
 
-func (r V3Replacement) Approve(ctx context.Context) error {
+func (r Replacement) Approve(ctx context.Context) error {
 	if r.commit == nil {
 		return ErrPinChanged
 	}
@@ -149,10 +149,10 @@ var ErrStorageBusy = errors.New("close active chats and attempts first")
 
 // Serialize rekeying with new attempts, publication and detachment.
 // Keep the same identity and coordinator after a successful rotation.
-func (a *V3Application) RotateStorage(
-	ctx context.Context, f *engine.V3File, store *engine.V3Owner,
+func (a *Application) RotateStorage(
+	ctx context.Context, f *engine.File, store *engine.Owner,
 	old, next []byte,
-) (*engine.V3File, error) {
+) (*engine.File, error) {
 	o := a.relay.peers.owner
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()
@@ -168,29 +168,29 @@ func (a *V3Application) RotateStorage(
 	return f.Rotate(ctx, store, old, next)
 }
 
-func (a *V3Application) Prompts() *peerprompt.Scope { return a.prompts }
+func (a *Application) Prompts() *peerprompt.Scope { return a.prompts }
 
-func (a *V3Application) Close() error {
+func (a *Application) Close() error {
 	a.prompts.Close()
 	a.tcp.shutdown()
 	return a.relay.close()
 }
 
-func (a *V3Application) verify(
-	ctx context.Context, c V3BrokerComparison,
+func (a *Application) verify(
+	ctx context.Context, c BrokerComparison,
 ) error {
-	if c.Role != V3BrokerDial && c.Role != V3BrokerListen {
+	if c.Role != BrokerDial && c.Role != BrokerListen {
 		return ErrVerification
 	}
 	return a.prompts.Verify(ctx, c.Contact, c.Local, c.Candidate,
-		c.Role == V3BrokerDial, c.Pinned)
+		c.Role == BrokerDial, c.Pinned)
 }
 
-func (a *V3Application) direct() directOptions {
+func (a *Application) direct() directOptions {
 	return directOptions{pins: a.relay.peers.pins,
 		verify: func(ctx context.Context, c comparison) error {
-			return a.verify(ctx, V3BrokerComparison{
-				Local: c.local, Candidate: c.candidate, Role: V3BrokerRole(c.side),
+			return a.verify(ctx, BrokerComparison{
+				Local: c.local, Candidate: c.candidate, Role: BrokerRole(c.side),
 				Contact: c.contact, Pinned: c.pinned,
 			})
 		}}
@@ -198,31 +198,31 @@ func (a *V3Application) direct() directOptions {
 
 func applicationChat(
 	r directResult, err error,
-) (V3BrokerChat, error) {
+) (BrokerChat, error) {
 	if err != nil {
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
-	return V3BrokerChat{
+	return BrokerChat{
 		r: r.records, id: r.id, reading: new(atomic.Bool),
 	}, nil
 }
 
-type V3Incoming struct{ waiting <-chan relayResult }
+type Incoming struct{ waiting <-chan relayResult }
 
-func (i V3Incoming) Wait() (V3BrokerChat, error) {
+func (i Incoming) Wait() (BrokerChat, error) {
 	if i.waiting != nil {
 		if result, ok := <-i.waiting; ok {
 			return result.chat, result.err
 		}
 	}
-	return V3BrokerChat{}, ErrState
+	return BrokerChat{}, ErrState
 }
 
-func (a *V3Application) OfferRelay(
-	ctx context.Context, target engine.V3RelayTarget,
+func (a *Application) OfferRelay(
+	ctx context.Context, target engine.RelayTarget,
 	deployment attest.PublicIdentity, expiry uint64,
 	ready func(uint64, func() (string, error)),
-) (V3BrokerChat, error) {
+) (BrokerChat, error) {
 	ch, err := a.relay.offer(ctx, target, deployment,
 		attest.PublicIdentity{}, expiry, a.verify, nil,
 		func(end uint64, share func() (string, error)) error {
@@ -230,15 +230,15 @@ func (a *V3Application) OfferRelay(
 			return nil
 		})
 	if err != nil {
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
-	return V3Incoming{ch}.Wait()
+	return Incoming{ch}.Wait()
 }
 
-func (a *V3Application) Redeem(
-	ctx context.Context, target engine.V3RelayTarget,
+func (a *Application) Redeem(
+	ctx context.Context, target engine.RelayTarget,
 	deployment attest.PublicIdentity, link string,
-) (V3BrokerChat, error) {
+) (BrokerChat, error) {
 	return a.relay.redeem(ctx, target, deployment, attest.PublicIdentity{},
 		link, a.verify)
 }

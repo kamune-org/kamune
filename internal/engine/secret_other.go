@@ -4,6 +4,6 @@ package engine
 
 import "os"
 
-func V3OpenSecret(string) (*os.File, error) {
-	return nil, ErrV3Reopen
+func OpenSecret(string) (*os.File, error) {
+	return nil, ErrSameFileReopen
 }

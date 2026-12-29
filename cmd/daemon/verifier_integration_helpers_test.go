@@ -9,7 +9,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
 
-func (v *v3Daemon) prompt(ctx context.Context) error {
+func (v *dispatcher) prompt(ctx context.Context) error {
 	if !testing.Testing() {
 		return peerprompt.ErrStale
 	}

@@ -13,10 +13,10 @@ import (
 // One protected reusable registration for one explicit paired New.
 // Keep only the authenticated origin and local policy for a later loss.
 func (c Client) Paired(
-	ctx context.Context, app *peer.V3Application,
-	r engine.V3Rendezvous, deny bool,
-) (peer.V3BrokerChat, Route, error) {
-	var zero peer.V3BrokerChat
+	ctx context.Context, app *peer.Application,
+	r engine.Rendezvous, deny bool,
+) (peer.BrokerChat, Route, error) {
+	var zero peer.BrokerChat
 	listen, err := app.PairedListener(r)
 	if err != nil || c.AllowPrivatePeers != r.Endpoint.AllowPrivatePeers {
 		return zero, Route{}, errAssociation
@@ -33,14 +33,14 @@ func (c Client) Paired(
 }
 
 func (c Client) newDial(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume,
 ) (result error) {
 	f, err := c.fresh(setup)
 	if err != nil {
 		return errors.Join(ErrSetup, err)
 	}
-	d, err := f.driver(ctx, engine.V3Dial)
+	d, err := f.driver(ctx, engine.Dial)
 	if err != nil {
 		return errors.Join(ErrSetup, err)
 	}
@@ -73,8 +73,8 @@ func (c Client) newDial(
 }
 
 func (c Client) newListener(
-	ctx context.Context, setup engine.V3BrokerSetup,
-	bind peer.V3BrokerBind, consume peer.V3BrokerConsume,
+	ctx context.Context, setup engine.BrokerSetup,
+	bind peer.BrokerBind, consume peer.BrokerConsume,
 ) error {
 	return c.listenOnce(ctx, setup, bind, consume, false)
 }

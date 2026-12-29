@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-type V3DirectUDPRequest struct {
+type DirectUDPRequest struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
 	Local     string `json:"local_address"`
@@ -19,21 +19,21 @@ type V3DirectUDPRequest struct {
 
 // The caller explicitly arranges both endpoints on every connection.
 // Never infer a relay, contact, fallback or unkeyed first-contact path.
-func (c *V3Client) OpenDirectUDP(
-	r V3DirectUDPRequest,
-) (V3ChatHandle, error) {
-	var zero V3ChatHandle
+func (c *Client) OpenDirectUDP(
+	r DirectUDPRequest,
+) (ChatHandle, error) {
+	var zero ChatHandle
 	local, err := netip.ParseAddrPort(r.Local)
 	if err != nil || c.application == Terminal {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	target, err := netip.ParseAddrPort(r.Peer)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x, prev, err := c.prepareChat(V3ChatRequest{
+	x, prev, err := c.prepareChat(ChatRequest{
 		ProfileID: r.ProfileID, ContactID: r.ContactID, Listen: r.Listen,
 		Previous: r.Previous,
 	}, directUDP)

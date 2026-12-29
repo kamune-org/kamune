@@ -20,18 +20,18 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/broker"
 )
 
-func TestV3InvitationApprovalScope(t *testing.T) {
+func TestInvitationApprovalScope(t *testing.T) {
 	a := require.New(t)
 	d, err := peercred.DeploymentFromSeeds(bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{5}, 32))
 	a.NoError(err)
 	defer d.Close()
 	raw, err := d.Identity().MarshalBinary()
 	a.NoError(err)
-	c, err := NewV3(t.Context(), Daemon, relayconn.PublicRelay(), V3Keychain{})
+	c, err := New(t.Context(), Daemon, relayconn.PublicRelay(), Keychain{})
 	a.NoError(err)
 	defer func() { a.NoError(c.Close()) }()
-	open := func() *V3Profile {
-		s, err := c.Select(V3StorageRequest{Mode: V3Incognito})
+	open := func() *Profile {
+		s, err := c.Select(StorageRequest{Mode: Incognito})
 		a.NoError(err)
 		p, err := s.Unlock(nil)
 		a.NoError(err)
@@ -39,27 +39,27 @@ func TestV3InvitationApprovalScope(t *testing.T) {
 	}
 	p := open()
 	var sockets atomic.Int32
-	c.V3TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
+	c.TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
 		sockets.Add(1)
 		return nil, net.ErrClosed
 	})
-	r := V3InvitationRequest{ProfileID: p.id, ContactID: "01000000000000000000000000000000",
+	r := InvitationRequest{ProfileID: p.id, ContactID: "01000000000000000000000000000000",
 		Installation: "02000000000000000000000000000000",
 		Issue:        true, Expires: time.Now().Unix() + 60, Address: "udp://192.0.2.10:1234",
 		Deployment: base64.StdEncoding.EncodeToString(raw)}
-	for _, change := range []func(*V3InvitationRequest){
-		func(r *V3InvitationRequest) { r.Issue = false },
-		func(r *V3InvitationRequest) { r.Address = "udp://[::1]:1234" },
-		func(r *V3InvitationRequest) { r.Address = "udp://192.0.2.10:0" },
-		func(r *V3InvitationRequest) {
+	for _, change := range []func(*InvitationRequest){
+		func(r *InvitationRequest) { r.Issue = false },
+		func(r *InvitationRequest) { r.Address = "udp://[::1]:1234" },
+		func(r *InvitationRequest) { r.Address = "udp://192.0.2.10:0" },
+		func(r *InvitationRequest) {
 			r.Address += "?dp=d1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		},
-		func(r *V3InvitationRequest) { r.Deployment = "" },
-		func(r *V3InvitationRequest) { r.Deployment += "=" },
-		func(r *V3InvitationRequest) { r.Expires = time.Now().Unix() },
-		func(r *V3InvitationRequest) { r.Expires += 86400 },
-		func(r *V3InvitationRequest) { r.Installation = "" },
-		func(r *V3InvitationRequest) { r.Address = "tcp://192.0.2.10:1234"; r.AllowPrivatePeers = true },
+		func(r *InvitationRequest) { r.Deployment = "" },
+		func(r *InvitationRequest) { r.Deployment += "=" },
+		func(r *InvitationRequest) { r.Expires = time.Now().Unix() },
+		func(r *InvitationRequest) { r.Expires += 86400 },
+		func(r *InvitationRequest) { r.Installation = "" },
+		func(r *InvitationRequest) { r.Address = "tcp://192.0.2.10:1234"; r.AllowPrivatePeers = true },
 	} {
 		bad := r
 		change(&bad)
@@ -74,18 +74,18 @@ func TestV3InvitationApprovalScope(t *testing.T) {
 	a.NoError(err)
 	a.True(second.AllowPrivatePeers)
 	_, err = c.ConfirmInvitation(p.id, first.ID, true)
-	a.ErrorIs(err, ErrV3Selection)
+	a.ErrorIs(err, ErrSelection)
 	_, err = c.ConfirmInvitation("other", second.ID, true)
-	a.ErrorIs(err, ErrV3Selection)
+	a.ErrorIs(err, ErrSelection)
 	fresh := open()
 	for _, id := range []string{p.id, fresh.id} {
 		_, err = c.ConfirmInvitation(id, second.ID, true)
-		a.ErrorIs(err, ErrV3Selection)
+		a.ErrorIs(err, ErrSelection)
 	}
 	a.Zero(sockets.Load())
 }
 
-func TestV3BrokerEventPrecedence(t *testing.T) {
+func TestBrokerEventPrecedence(t *testing.T) {
 	a := require.New(t)
 	for _, tc := range []struct {
 		err  error
@@ -101,6 +101,6 @@ func TestV3BrokerEventPrecedence(t *testing.T) {
 		{errors.Join(broker.ErrPath, peer.ErrOutcome), "handshake_rejected"},
 	} {
 		a.Equal(tc.kind, failureKind(tc.err))
-		a.True((V3ChatEvent{Kind: tc.kind}).Terminal())
+		a.True((ChatEvent{Kind: tc.kind}).Terminal())
 	}
 }

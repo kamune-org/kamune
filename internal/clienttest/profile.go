@@ -123,9 +123,9 @@ func (p *ProfileProcess) Select(mode, path string) string {
 	return selection.ID
 }
 
-func (p *ProfileProcess) Submit(id, pass string) client.V3Ready {
+func (p *ProfileProcess) Submit(id, pass string) client.Ready {
 	p.t.Helper()
-	var ready client.V3Ready
+	var ready client.Ready
 	p.Command("submit_passphrase", Params{"selection_id": id, "passphrase": pass,
 		"use_keychain": false, "save_to_keychain": false}, "ready", &ready)
 	a := require.New(p.t)

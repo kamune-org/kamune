@@ -25,73 +25,73 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-func terminalV3(t *testing.T) *client.V3Client {
+func terminalClient(t *testing.T) *client.Client {
 	t.Helper()
 	a := require.New(t)
-	c, err := client.NewV3(t.Context(), client.Terminal, relayconn.PublicRelay(), client.V3Keychain{})
+	c, err := client.New(t.Context(), client.Terminal, relayconn.PublicRelay(), client.Keychain{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c
 }
 
-func TestV3TerminalStorage(t *testing.T) {
+func TestTerminalStorage(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "legacy")
 	path := filepath.Join(dir, "db")
 	t.Setenv("KAMUNE_DB_PATH", legacy)
 	a.NoError(os.WriteFile(legacy, []byte("old"), 0600))
-	c := terminalV3(t)
+	c := terminalClient(t)
 	var out bytes.Buffer
 	p := scripted(&out, []string{"", "one", "two", "three", "three", "wrong", "three"}, nil)
 	for _, name := range []string{"", legacy} {
-		_, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen, Path: name}, nil)
+		_, err := p.open(c, client.StorageRequest{Mode: client.Reopen, Path: name}, nil)
 		a.Error(err)
 	}
 	a.Empty(out.String())
 	b, err := os.ReadFile(legacy)
 	a.NoError(err)
 	a.Equal("old", string(b))
-	first, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Create, Path: path}, nil)
+	first, err := p.open(c, client.StorageRequest{Mode: client.Create, Path: path}, nil)
 	a.NoError(err)
 	a.NoError(c.Close())
-	c = terminalV3(t)
+	c = terminalClient(t)
 	t.Setenv("KAMUNE_DB_PATH", path)
-	next, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, nil)
+	next, err := p.open(c, client.StorageRequest{Mode: client.Reopen}, nil)
 	a.NoError(err)
 	a.Equal(first.Identity(), next.Identity())
 	a.Contains(out.String(), "do not match")
 	a.Contains(out.String(), "did not unlock")
 	a.NotContains(out.String(), "three")
-	_, err = p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, []byte{})
-	a.ErrorIs(err, client.ErrV3Passphrase)
+	_, err = p.open(c, client.StorageRequest{Mode: client.Reopen}, []byte{})
+	a.ErrorIs(err, client.ErrPassphrase)
 	a.Same(next, c.Active())
 	ready, err := next.Ready()
 	a.NoError(err)
 	change := scripted(&out, []string{"three", "four", "typo", "three", "four", "four"}, nil)
-	a.ErrorIs(change.changePassphraseV3(c, ready.ProfileID), errNoPassphrase)
-	err = change.changePassphraseV3(c, ready.ProfileID)
-	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+	a.ErrorIs(change.changePassphrase(c, ready.ProfileID), errNoPassphrase)
+	err = change.changePassphrase(c, ready.ProfileID)
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrSameFileReopen) {
 		return
 	}
 	a.NoError(err)
 	a.NotContains(out.String(), "four")
 	a.Contains(out.String(), "Passphrase changed")
-	fresh, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, []byte("four"))
+	fresh, err := p.open(c, client.StorageRequest{Mode: client.Reopen}, []byte("four"))
 	a.NoError(err)
 	a.Equal(next.Identity(), fresh.Identity())
 }
 
-func TestV3TerminalChat(t *testing.T) {
+func TestTerminalChat(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	var left, right bytes.Buffer
 	p, q := scripted(&left, nil, []string{"yes"}), scripted(&right, nil, []string{"yes"})
-	terminal := terminalV3(t)
-	local, err := p.openV3(terminal, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+	terminal := terminalClient(t)
+	local, err := p.open(terminal, client.StorageRequest{Mode: client.Incognito}, nil)
 	a.NoError(err)
-	other, err := q.openV3(terminalV3(t), client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+	other, err := q.open(terminalClient(t), client.StorageRequest{Mode: client.Incognito}, nil)
 	a.NoError(err)
 	dial, err := local.ForContact([16]byte{4})
 	a.NoError(err)
@@ -120,8 +120,8 @@ func TestV3TerminalChat(t *testing.T) {
 		}
 		accepted <- err
 	}()
-	a.NoError(p.compareV3(ctx, local))
-	a.NoError(q.compareV3(ctx, other))
+	a.NoError(p.compare(ctx, local))
+	a.NoError(q.compare(ctx, other))
 	a.NoError(<-sent)
 	a.NoError(<-accepted)
 	a.Equal("terminal chat", string(received))
@@ -129,10 +129,10 @@ func TestV3TerminalChat(t *testing.T) {
 	a.NoError(err)
 	remote, err := other.Ready()
 	a.NoError(err)
-	a.NoError(p.historyV3(terminal, own.ProfileID))
+	a.NoError(p.history(terminal, own.ProfileID))
 	a.Contains(left.String(), "terminal chat")
 	prefs := scripted(&left, nil, []string{"local", "no"})
-	a.NoError(prefs.settingsV3(terminal, own.ProfileID))
+	a.NoError(prefs.settings(terminal, own.ProfileID))
 	settings, err := terminal.Settings(own.ProfileID, nil)
 	a.NoError(err)
 	a.True(settings.DisableHistory)
@@ -144,12 +144,12 @@ func TestV3TerminalChat(t *testing.T) {
 	defer candidate.Close()
 	wire, err := candidate.Identity().MarshalBinary()
 	a.NoError(err)
-	r := client.V3ReplacementRequest{ProfileID: own.ProfileID, ContactID: "04000000000000000000000000000000", Identity: base64.StdEncoding.EncodeToString(wire)}
+	r := client.ReplacementRequest{ProfileID: own.ProfileID, ContactID: "04000000000000000000000000000000", Identity: base64.StdEncoding.EncodeToString(wire)}
 	ui := scripted(&left, nil, []string{"yes", "replace"})
-	ok, err := ui.replaceV3(ctx, terminal, r)
+	ok, err := ui.replace(ctx, terminal, r)
 	a.NoError(err)
 	a.False(ok)
-	ok, err = ui.replaceV3(ctx, terminal, r)
+	ok, err = ui.replace(ctx, terminal, r)
 	a.NoError(err)
 	a.True(ok)
 	pin, err := local.Pinned(ctx, [16]byte{4})
@@ -157,12 +157,12 @@ func TestV3TerminalChat(t *testing.T) {
 	a.Equal(candidate.Identity(), pin)
 }
 
-func TestV3TerminalDisplayFailureRejects(t *testing.T) {
+func TestTerminalDisplayFailureRejects(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	c := terminalV3(t)
-	s, err := c.Select(client.V3StorageRequest{Mode: client.V3Incognito})
+	c := terminalClient(t)
+	s, err := c.Select(client.StorageRequest{Mode: client.Incognito})
 	a.NoError(err)
 	p, err := s.Unlock(nil)
 	a.NoError(err)
@@ -180,11 +180,11 @@ func TestV3TerminalDisplayFailureRejects(t *testing.T) {
 		t.Fatal("requested approval with no visible fingerprints")
 		return "yes", nil
 	}}
-	a.Error(ui.compareV3(ctx, p))
+	a.Error(ui.compare(ctx, p))
 	a.ErrorIs(<-done, peerprompt.ErrRefused)
 }
 
-func TestV3TerminalPairAndReconnect(t *testing.T) {
+func TestTerminalPairAndReconnect(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -193,7 +193,7 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		c, err := client.NewV3(ctx, client.Terminal, relay.Client, client.V3Keychain{})
+		c, err := client.New(ctx, client.Terminal, relay.Client, client.Keychain{})
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(c.Close()) })
 		answers := []string{"yes", "pair", "yes", "yes", "revoke"}
@@ -201,7 +201,7 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 			answers = []string{"yes", "pair", "yes", "yes", "recover", "replace"}
 		}
 		ui := scripted(&out, nil, answers)
-		profile, err := ui.openV3(c, client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+		profile, err := ui.open(c, client.StorageRequest{Mode: client.Incognito}, nil)
 		a.NoError(err)
 		ready, err := profile.Ready()
 		a.NoError(err)
@@ -209,43 +209,43 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 			relay.Enroll(t, ctx, c)
 		}
 		deferRevoke = append(deferRevoke, func() {
-			a.NoError(ui.revokeV3(ctx, c, ready.ProfileID, contact))
+			a.NoError(ui.revoke(ctx, c, ready.ProfileID, contact))
 		})
 		return clienttest.Adapter{Ready: ready, Contact: contact, Client: c,
-			Invite: func(r client.V3InvitationRequest, link string) client.V3ChatHandle {
+			Invite: func(r client.InvitationRequest, link string) client.ChatHandle {
 				bad := r
 				bad.Issue, bad.Address, bad.Expires = true, "udp://192.0.2.1:7777", time.Now().Unix()+60
 				_, err := c.BeginInvitation(bad, "")
-				a.ErrorIs(err, client.ErrV3Request)
+				a.ErrorIs(err, client.ErrRequest)
 				prompt := scripted(&out, nil, []string{"approve"})
-				h, err := prompt.invitationV3(ctx, c, r, link)
+				h, err := prompt.invitation(ctx, c, r, link)
 				a.NoError(err)
 				return h
 			},
-			Share: func(h client.V3ChatHandle) string {
+			Share: func(h client.ChatHandle) string {
 				var explicit bytes.Buffer
 				prompt := scripted(&explicit, nil, []string{"share"})
-				a.NoError(prompt.shareInvitationV3(c, h))
+				a.NoError(prompt.shareInvitation(c, h))
 				lines := strings.Split(strings.TrimSpace(explicit.String()), "\n")
 				return lines[len(lines)-1]
 			},
-			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
-				h, err := ui.openChatV3(c, r)
+			Open: func(r client.ChatRequest) client.ChatHandle {
+				h, err := ui.openChat(c, r)
 				a.NoError(err)
 				return h
 			},
 			Verify: func() {
-				a.NoError(ui.compareV3(ctx, profile))
+				a.NoError(ui.compare(ctx, profile))
 			},
-			Command: func(cmd client.V3ChatCommand) {
-				a.NoError(ui.chatCommandV3(ctx, c, cmd))
+			Command: func(cmd client.ChatCommand) {
+				a.NoError(ui.chatCommand(ctx, c, cmd))
 			},
-			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
-				e, err := ui.nextChatV3(ctx, c, h)
+			Next: func(h client.ChatHandle) client.ChatEvent {
+				e, err := ui.nextChat(ctx, c, h)
 				a.NoError(err)
 				return e
 			},
-			History: func() client.V3History {
+			History: func() client.History {
 				h, err := c.History(ready.ProfileID)
 				a.NoError(err)
 				return h
@@ -282,15 +282,15 @@ func recoverTerminal(t *testing.T, x, y clienttest.Adapter) {
 	q, err := x.Client.BeginRevoke(x.Ready.ProfileID, x.Contact)
 	a.NoError(err)
 	a.NoError(x.Client.ConfirmRevoke(x.Ready.ProfileID, q.ID, true))
-	l := x.Open(client.V3ChatRequest{ProfileID: x.Ready.ProfileID, ContactID: x.Contact,
+	l := x.Open(client.ChatRequest{ProfileID: x.Ready.ProfileID, ContactID: x.Contact,
 		Address: "127.0.0.1:0", Listen: true, Pairing: "recovery"})
-	r := y.Open(client.V3ChatRequest{ProfileID: y.Ready.ProfileID, ContactID: y.Contact,
+	r := y.Open(client.ChatRequest{ProfileID: y.Ready.ProfileID, ContactID: y.Contact,
 		Address: l.Address, Pairing: "recovery"})
-	decide := func(ui clienttest.Adapter, h client.V3ChatHandle, kind string) {
+	decide := func(ui clienttest.Adapter, h client.ChatHandle, kind string) {
 		t.Helper()
 		e := ui.Next(h)
 		a.Equal(kind+"_request", e.Kind)
-		ui.Command(client.V3ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID,
+		ui.Command(client.ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID,
 			Action: "approve_" + kind, RequestID: e.RequestID})
 	}
 	y.Verify()
@@ -299,18 +299,18 @@ func recoverTerminal(t *testing.T, x, y clienttest.Adapter) {
 	decide(x, l, "recovery")
 	a.Equal("recovery", x.Next(l).Kind)
 	a.Equal("recovery", y.Next(r).Kind)
-	x.Command(client.V3ChatCommand{ProfileID: l.ProfileID, ChatID: l.ChatID, Action: "replace_pair"})
+	x.Command(client.ChatCommand{ProfileID: l.ProfileID, ChatID: l.ChatID, Action: "replace_pair"})
 	decide(x, l, "replace")
 	decide(y, r, "replace")
 	a.True(x.Next(l).Paired)
 	a.True(y.Next(r).Paired)
 }
 
-func TestV3EnglishFingerprints(t *testing.T) {
+func TestEnglishFingerprints(t *testing.T) {
 	a := require.New(t)
 	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
 		var out bytes.Buffer
-		a.NoError(prompter{out: &out}.displayV3(q))
+		a.NoError(prompter{out: &out}.display(q))
 		a.Contains(out.String(), "Peer on the other device")
 		a.Contains(out.String(), "Your fingerprint on the other device")
 		a.Contains(out.String(), "Your fingerprint\n"+q.Own+

@@ -14,33 +14,33 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type v3BrokerSecret struct{}
+type brokerSecret struct{}
 
-func (v3BrokerSecret) Format(s fmt.State, _ rune) {
+func (brokerSecret) Format(s fmt.State, _ rune) {
 	_, _ = s.Write([]byte("[redacted]"))
 }
 
-func (v3BrokerSecret) LogValue() slog.Value {
+func (brokerSecret) LogValue() slog.Value {
 	return slog.StringValue("[redacted]")
 }
 
-func (v3BrokerSecret) MarshalText() ([]byte, error) {
+func (brokerSecret) MarshalText() ([]byte, error) {
 	return []byte("[redacted]"), nil
 }
 
 // Copies share one transfer. The setup ticket identifies exactly one
 // store, target and attempt. A listener uses its existing authority.
-type V3BrokerOrder struct {
-	v3BrokerSecret
-	order *v3BrokerOrder
+type BrokerOrder struct {
+	brokerSecret
+	order *brokerOrder
 }
 
-type v3BrokerOrder struct {
-	v3BrokerSecret
-	issuer   *v3BrokerAuthority
+type brokerOrder struct {
+	brokerSecret
+	issuer   *brokerAuthority
 	stop     context.CancelFunc
-	setup    V3BrokerSetup
-	link     invitation.V3BrokerLink
+	setup    BrokerSetup
+	link     invitation.BrokerLink
 	expected attest.PublicIdentity
 	endpoint serviceaddr.Endpoint
 	inviter  [32]byte
@@ -50,7 +50,7 @@ type v3BrokerOrder struct {
 // Attempt identifies the exact registration before the broker sees it.
 // The digest is an independent constraint on dial orders only. These
 // immutable fields neither retain the bearer nor permit another use.
-func (o V3BrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
+func (o BrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
 	if o.order == nil {
 		return invitation.Attempt{}, [32]byte{}
 	}
@@ -59,7 +59,7 @@ func (o V3BrokerOrder) Attempt() (invitation.Attempt, [32]byte) {
 
 // Close outside the protocol locks, including on failed setup. Once
 // consumed, disposal belongs exclusively to the receiving owner.
-func (o V3BrokerOrder) Close() {
+func (o BrokerOrder) Close() {
 	q := o.order
 	if q == nil {
 		return
@@ -76,19 +76,19 @@ func (o V3BrokerOrder) Close() {
 // The caller explicitly selects the installation and may supply an
 // independently verified full deployment and an expected complete peer.
 // Neither identity is approved by the invitation.
-func (b V3Brokers) Redeem(
-	ctx context.Context, selected V3BrokerTarget,
+func (b Brokers) Redeem(
+	ctx context.Context, selected BrokerTarget,
 	provisioned, expected attest.PublicIdentity, text string,
-) (V3BrokerSetup, V3BrokerOrder, error) {
-	var noSetup V3BrokerSetup
-	var zero V3BrokerOrder
+) (BrokerSetup, BrokerOrder, error) {
+	var noSetup BrokerSetup
+	var zero BrokerOrder
 	if b.store == nil {
-		return noSetup, zero, ErrV3Owner
+		return noSetup, zero, ErrOwner
 	}
-	if selected.Automatic || selected.Role != V3Dial {
-		return noSetup, zero, ErrV3ServiceTrust
+	if selected.Automatic || selected.Role != Dial {
+		return noSetup, zero, ErrServiceTrust
 	}
-	link, err := invitation.V3ImportBroker(ctx, text, time.Now())
+	link, err := invitation.ImportBroker(ctx, text, time.Now())
 	if err != nil {
 		return noSetup, zero, err
 	}
@@ -104,12 +104,12 @@ func (b V3Brokers) Redeem(
 	}
 	route, err := selected.Address.Shared(goal.Endpoint.Digest())
 	if err != nil || route != goal.Endpoint {
-		return noSetup, zero, ErrV3ServiceTrust
+		return noSetup, zero, ErrServiceTrust
 	}
 	if expected != (attest.PublicIdentity{}) {
 		digest, err := expected.PeerFingerprint()
 		if err != nil || digest != goal.Inviter {
-			return noSetup, zero, ErrV3ServiceTrust
+			return noSetup, zero, ErrServiceTrust
 		}
 	}
 	// Preserve the imported constraint throughout the real exchange.
@@ -129,7 +129,7 @@ func (b V3Brokers) Redeem(
 		return noSetup, zero, err
 	}
 	owned = false
-	return setup, V3BrokerOrder{order: &v3BrokerOrder{
+	return setup, BrokerOrder{order: &brokerOrder{
 		stop: stop, setup: setup, link: link, expected: expected,
 		endpoint: route, inviter: goal.Inviter,
 	}}, nil
@@ -137,16 +137,18 @@ func (b V3Brokers) Redeem(
 
 // Discovery requires its own flow. A link may constrain the selected
 // deployment but cannot start discovery, enroll it or replace a pin.
-func (s *v3Store) checkImport(ticket *v3Ticket, inviter [32]byte) error {
+func (s *profileStore) checkImport(
+	ticket *serviceTicket, inviter [32]byte,
+) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := s.trust.pending[ticket]
 	if p == nil || p.action == 0 || p.want.pin == (attest.PublicIdentity{}) {
-		return ErrV3ServiceTrust
+		return ErrServiceTrust
 	}
 	self, err := s.key.Identity().PeerFingerprint()
 	if err != nil || self == inviter {
-		return ErrV3ServiceTrust
+		return ErrServiceTrust
 	}
 	return s.serviceCheck(p.ctx)
 }
@@ -154,25 +156,25 @@ func (s *v3Store) checkImport(ticket *v3Ticket, inviter [32]byte) error {
 // IssueFor ties a local listener order to the same open owner that
 // will verify the peer. A matching deployment or signer alone cannot
 // transfer authority between stores. Issue repeats the live checks.
-func (b V3Brokers) IssueFor(
-	a V3BrokerAuthority, ch V3BrokerChannel,
+func (b Brokers) IssueFor(
+	a BrokerAuthority, ch BrokerChannel,
 	id [32]byte, expiry uint64,
-) (V3BrokerOrder, error) {
+) (BrokerOrder, error) {
 	if b.store == nil || a.active == nil ||
 		a.active.gate != &b.store.trust.gate {
-		return V3BrokerOrder{}, ErrV3Grant
+		return BrokerOrder{}, ErrGrant
 	}
 	return a.Issue(ch, id, expiry)
 }
 
 // Issue only on explicit request. The channel owner checks idle and
 // usage limits immediately before this call and again before Use.
-func (a V3BrokerAuthority) Issue(
-	ch V3BrokerChannel, id [32]byte, expiry uint64,
-) (V3BrokerOrder, error) {
-	var zero V3BrokerOrder
-	if ch.Role != V3Listen {
-		return zero, ErrV3Grant
+func (a BrokerAuthority) Issue(
+	ch BrokerChannel, id [32]byte, expiry uint64,
+) (BrokerOrder, error) {
+	var zero BrokerOrder
+	if ch.Role != Listen {
+		return zero, ErrGrant
 	}
 	if _, err := a.Decide(ch, id); err != nil {
 		return zero, err
@@ -195,7 +197,7 @@ func (a V3BrokerAuthority) Issue(
 		return zero, err
 	}
 	hard := ch.First.Add(time.Duration(ch.Age) * time.Second)
-	link, err := invitation.V3IssueBroker(at, hard, expiry, endpoint, inviter)
+	link, err := invitation.IssueBroker(at, hard, expiry, endpoint, inviter)
 	if err != nil {
 		return zero, err
 	}
@@ -203,18 +205,18 @@ func (a V3BrokerAuthority) Issue(
 		link.Discard()
 		return zero, err
 	}
-	return V3BrokerOrder{order: &v3BrokerOrder{
+	return BrokerOrder{order: &brokerOrder{
 		issuer: b, endpoint: endpoint, link: link,
 	}}, nil
 }
 
 // Only the issuer receives a share capability. Only the dialer has
 // an inviter constraint. Keep any complete identity separately.
-type V3BrokerUse struct {
-	v3BrokerSecret
-	Share    invitation.V3BrokerLink
+type BrokerUse struct {
+	brokerSecret
+	Share    invitation.BrokerLink
 	Expected attest.PublicIdentity
-	Request  invitation.V3BrokerRegistration
+	Request  invitation.BrokerRegistration
 	Inviter  [32]byte
 	Dial     bool
 }
@@ -222,13 +224,13 @@ type V3BrokerUse struct {
 // Use after the final channel transfer. No store calls from this
 // point through the locked record handoff. Even a failed attempt
 // consumes the order. Only retries of its existing handle can repeat.
-func (a V3BrokerAuthority) Use(
-	ch V3BrokerChannel, id [32]byte, order V3BrokerOrder,
-) (V3BrokerUse, error) {
-	var zero V3BrokerUse
+func (a BrokerAuthority) Use(
+	ch BrokerChannel, id [32]byte, order BrokerOrder,
+) (BrokerUse, error) {
+	var zero BrokerUse
 	q, b := order.order, a.active
 	if q == nil || !q.used.CompareAndSwap(false, true) {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	keep := false
 	defer func() {
@@ -237,16 +239,16 @@ func (a V3BrokerAuthority) Use(
 		}
 	}()
 	if b == nil || b.setup == nil {
-		return zero, ErrV3Grant
+		return zero, ErrGrant
 	}
-	listen := ch.Role == V3Listen
+	listen := ch.Role == Listen
 	if listen {
 		if q.issuer != b {
-			return zero, ErrV3Grant
+			return zero, ErrGrant
 		}
-	} else if ch.Role != V3Dial || q.setup.ticket != b.setup ||
+	} else if ch.Role != Dial || q.setup.ticket != b.setup ||
 		b.target.address != q.endpoint.Address() {
-		return zero, ErrV3Grant
+		return zero, ErrGrant
 	}
 	now, err := a.Decide(ch, id)
 	if err != nil {
@@ -260,7 +262,7 @@ func (a V3BrokerAuthority) Use(
 	if _, err = a.Decide(ch, id); err != nil {
 		return zero, err
 	}
-	out := V3BrokerUse{Request: req}
+	out := BrokerUse{Request: req}
 	if listen {
 		out.Share = q.link
 		keep = true

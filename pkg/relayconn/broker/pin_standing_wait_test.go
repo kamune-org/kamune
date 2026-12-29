@@ -30,8 +30,8 @@ func TestPinnedStandingEligibility(t *testing.T) {
 		for _, tc := range []struct {
 			s      *newSide
 			ctx    context.Context
-			owner  peer.V3BrokerPeers
-			verify peer.V3BrokerVerifier
+			owner  peer.BrokerPeers
+			verify peer.BrokerVerifier
 			want   error
 		}{
 			{l, t.Context(), l.local.peers, l.check.verify, peer.ErrState},
@@ -45,10 +45,10 @@ func TestPinnedStandingEligibility(t *testing.T) {
 			a.ErrorIs(err, tc.want)
 			tc.s.noRouteTraffic(t)
 		}
-		other := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.95:7461")
+		other := f.l.openRoute(t, f.listen, engine.Listen, "192.0.2.95:7461")
 		foreign := other.routeFor(t, f.listen, f.dial)
 		_, mismatch := l.startStanding(ctx, foreign, l.local.peers, l.check.verify)
-		a.ErrorIs(mismatch, engine.ErrV3Grant)
+		a.ErrorIs(mismatch, engine.ErrGrant)
 		l.noRouteTraffic(t)
 		a.Nil(other.driver.paths)
 		a.Nil(l.driver.paths)
@@ -68,7 +68,7 @@ func TestPinnedStandingClaim(t *testing.T) {
 		ctx := registrationCtx(t)
 		alias := l.routeFor(t, f.listen, f.dial)
 		busy := func() {
-			for _, q := range []peer.V3BrokerRoute{alias, l.route} {
+			for _, q := range []peer.BrokerRoute{alias, l.route} {
 				n := l.sentCount()
 				s, err := l.startStanding(ctx, q, l.local.peers, l.check.verify)
 				a.ErrorIs(err, errFlight)
@@ -88,7 +88,7 @@ func TestPinnedStandingClaim(t *testing.T) {
 		s := standingStart(t, ctx, l, l.check.verify)
 		synctest.Wait()
 		busy()
-		for _, q := range []peer.V3BrokerRoute{alias, l.route} {
+		for _, q := range []peer.BrokerRoute{alias, l.route} {
 			h, err := l.registerRoute(ctx, routeOrder(t, q))
 			a.ErrorIs(err, errFlight)
 			a.Nil(h)
@@ -242,7 +242,7 @@ func TestPinnedStandingUnpublished(t *testing.T) {
 				local := netip.MustParseAddrPort("192.0.2.96:7462")
 				pc := &standingWrite{PacketConn: testSocket(t, f.l.n, local), release: make(chan error, 1)}
 				defer close(pc.release)
-				goal := pinTarget(t, serverAddr, engine.V3Listen)
+				goal := pinTarget(t, serverAddr, engine.Listen)
 				goal.Automatic = true
 				driver := pinEndpoint(t, pc, serverAddr, goal.Role)
 				p := pinOpen(t, driver, pinBegin(t, f.listen.store.Brokers, goal, attest.PublicIdentity{}))

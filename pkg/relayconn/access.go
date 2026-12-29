@@ -38,7 +38,7 @@ func LoadRelay(mode, endpoint, path string) (Client, error) {
 	if err != nil || scope.Transport() == serviceaddr.UDP {
 		return zero, ErrAccessConfig
 	}
-	f, err := engine.V3OpenSecret(path)
+	f, err := engine.OpenSecret(path)
 	if err != nil {
 		return zero, ErrAccessConfig
 	}

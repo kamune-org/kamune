@@ -16,39 +16,39 @@ import (
 // Called only by the relay client, after verifying the exact
 // deployment, both signatures and Finished. The reusable credential
 // provider is a local route selection, never an approval callback.
-type V3RelayToken func(context.Context, [32]byte) (relaywire.Token, error)
+type RelayToken func(context.Context, [32]byte) (relaywire.Token, error)
 
-type V3RelayRegistration struct {
-	v3BrokerSecret
-	permit v3Permit
-	offer  v3RelayOffer
-	x      V3RelayExchange
+type RelayRegistration struct {
+	brokerSecret
+	permit servicePermit
+	offer  relayOffer
+	x      RelayExchange
 	order  relaywire.Register
 	sent   bool
 }
 
-type v3RelayOffer struct {
-	link     invitation.V3RelayLink
+type relayOffer struct {
+	link     invitation.RelayLink
 	window   invitation.Window
 	end      time.Time
 	expiry   uint64
 	instance [16]byte
 }
 
-func (x V3RelayExchange) Proof(
-	id attest.PublicIdentity, token V3RelayToken,
-) (*V3RelayRegistration, V3RelayQuestion, error) {
-	var none V3RelayQuestion
+func (x RelayExchange) Proof(
+	id attest.PublicIdentity, token RelayToken,
+) (*RelayRegistration, RelayQuestion, error) {
+	var none RelayQuestion
 	s := x.setup
 	if s == nil {
-		return nil, none, ErrV3Request
+		return nil, none, ErrRequest
 	}
 	t := s.ticket
-	q, err := s.store.proveService(t, v3Proof{
+	q, err := s.store.proveService(t, serviceProof{
 		setup: t, role: serviceaddr.Relay, identity: id,
 	})
 	if q.ticket != nil {
-		return nil, V3RelayQuestion{s.store, q, s.expiry}, err
+		return nil, RelayQuestion{s.store, q, s.expiry}, err
 	}
 	if err != nil {
 		return nil, none, err
@@ -57,9 +57,9 @@ func (x V3RelayExchange) Proof(
 	once := fresh || s.stop != nil
 	if once != (token == nil) {
 		s.store.cancelRequest(t)
-		return nil, none, ErrV3ServiceTrust
+		return nil, none, ErrServiceTrust
 	}
-	var order v3RelayOrder
+	var order relayOrder
 	if fresh {
 		order.freshFor = t
 	}
@@ -67,7 +67,7 @@ func (x V3RelayExchange) Proof(
 	if err != nil {
 		return nil, none, err
 	}
-	p := &V3RelayRegistration{x: x, permit: permit}
+	p := &RelayRegistration{x: x, permit: permit}
 	if err = p.check(); err == nil {
 		if once {
 			err = p.invitation(id, service)
@@ -89,7 +89,7 @@ func (x V3RelayExchange) Proof(
 	return p, none, nil
 }
 
-func (p *V3RelayRegistration) invitation(
+func (p *RelayRegistration) invitation(
 	id attest.PublicIdentity, service [32]byte,
 ) error {
 	fp, err := id.DeploymentFingerprint()
@@ -117,7 +117,7 @@ func (p *V3RelayRegistration) invitation(
 		if err != nil {
 			return err
 		}
-		link, err = invitation.V3IssueRelay(time.Now(), s.expiry, ep, self)
+		link, err = invitation.IssueRelay(time.Now(), s.expiry, ep, self)
 		if err != nil {
 			return err
 		}
@@ -127,14 +127,14 @@ func (p *V3RelayRegistration) invitation(
 	return err
 }
 
-func (p *V3RelayRegistration) check() error {
+func (p *RelayRegistration) check() error {
 	x := p.x
 	s := x.setup.store
 	if err := s.checkRelease(x.wire, p.permit, serviceaddr.Relay); err != nil {
 		return err
 	}
 	if servicePathLost(x.setup.epoch) {
-		return ErrV3Grant
+		return ErrGrant
 	}
 	if p.order.Use == relaywire.Once {
 		_, err := p.offer.window.Until(time.Now())
@@ -145,9 +145,9 @@ func (p *V3RelayRegistration) check() error {
 
 // One serialized record-zero owner. Recheck after any callback and
 // immediately before supplying the request to the record writer.
-func (p *V3RelayRegistration) Request() (relaywire.Register, error) {
+func (p *RelayRegistration) Request() (relaywire.Register, error) {
 	if p == nil || p.sent || !p.order.Valid() {
-		return relaywire.Register{}, ErrV3Request
+		return relaywire.Register{}, ErrRequest
 	}
 	if err := p.check(); err != nil {
 		return relaywire.Register{}, err
@@ -156,7 +156,7 @@ func (p *V3RelayRegistration) Request() (relaywire.Register, error) {
 	return p.order, nil
 }
 
-func (p *V3RelayRegistration) Discard() {
+func (p *RelayRegistration) Discard() {
 	if p != nil && p.x.setup != nil {
 		p.x.setup.store.cancelRequest(p.x.setup.ticket)
 		p.offer.link.Discard()
@@ -166,20 +166,20 @@ func (p *V3RelayRegistration) Discard() {
 
 // Registered is the receipt time on the wire, before any pin write.
 // The same setup budget and invitation clocks run through adoption.
-func (p *V3RelayRegistration) Adopt(
+func (p *RelayRegistration) Adopt(
 	ack relaywire.Registered, at time.Time,
-) (*V3RelayGrant, error) {
+) (*RelayGrant, error) {
 	if p == nil || p.x.setup == nil {
-		return nil, ErrV3Request
+		return nil, ErrRequest
 	}
 	defer p.Discard()
 	if !p.sent {
-		return nil, ErrV3Request
+		return nil, ErrRequest
 	}
 	if err := p.order.Check(ack); err != nil {
 		return nil, err
 	}
-	r := v3Registered{at: at}
+	r := serviceRegistered{at: at}
 	if ack.Use == relaywire.Once {
 		o := &p.offer
 		if err := o.window.Bind(at, ack.Instance, ack.Expiry); err != nil {
@@ -203,71 +203,71 @@ func (p *V3RelayRegistration) Adopt(
 	auth := s.store.trust.live[g]
 	s.store.mu.Unlock()
 	if auth == nil {
-		return nil, ErrV3Grant
+		return nil, ErrGrant
 	}
 	rev := auth.current
 	s.mu.Lock()
-	s.origin = V3RelayOrigin{&rev}
+	s.origin = RelayOrigin{&rev}
 	s.mu.Unlock()
-	active := &V3RelayGrant{
+	active := &RelayGrant{
 		store: s.store, grant: g, lost: p.permit.pathDone, registered: at,
 		inviter: s.inviter, mode: p.order.Mode, use: p.order.Use,
 	}
 	if p.order.Mode == relaywire.Create && p.order.Use == relaywire.Once {
 		active.offer = p.offer
-		p.offer = v3RelayOffer{}
+		p.offer = relayOffer{}
 	}
 	return active, nil
 }
 
 // The live grant has its own cancellation signal. The setup context
 // terminates on successful adoption and is never used for traffic.
-type V3RelayGrant struct {
-	v3BrokerSecret
-	store      *v3Store
-	grant      *v3Grant
+type RelayGrant struct {
+	brokerSecret
+	store      *profileStore
+	grant      *serviceGrant
 	lost       <-chan struct{}
 	registered time.Time
-	offer      v3RelayOffer
+	offer      relayOffer
 	inviter    [32]byte
 	mu         sync.Mutex
 	mode       relaywire.Mode
 	use        relaywire.Use
 }
 
-func (g *V3RelayGrant) Done() <-chan struct{} { return g.grant.done }
-func (g *V3RelayGrant) Registered() time.Time { return g.registered }
-func (g *V3RelayGrant) Mode() relaywire.Mode  { return g.mode }
-func (g *V3RelayGrant) Use() relaywire.Use    { return g.use }
-func (g *V3RelayGrant) Inviter() ([32]byte, bool) {
+func (g *RelayGrant) Done() <-chan struct{} { return g.grant.done }
+func (g *RelayGrant) Registered() time.Time { return g.registered }
+func (g *RelayGrant) Mode() relaywire.Mode  { return g.mode }
+func (g *RelayGrant) Use() relaywire.Use    { return g.use }
+func (g *RelayGrant) Inviter() ([32]byte, bool) {
 	return g.inviter, g.mode == relaywire.Join && g.use == relaywire.Once
 }
 
-func (g *V3RelayGrant) Check() (time.Time, error) {
+func (g *RelayGrant) Check() (time.Time, error) {
 	g.store.trust.gate.RLock()
 	defer g.store.trust.gate.RUnlock()
 	now := time.Now()
 	if servicePathLost(g.lost) || servicePathLost(g.grant.done) {
-		return time.Time{}, ErrV3Grant
+		return time.Time{}, ErrGrant
 	}
 	return now, nil
 }
 
-func (g *V3RelayGrant) Close() {
+func (g *RelayGrant) Close() {
 	g.store.dropGrant(g.grant)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.offer.link.Discard()
-	g.offer = v3RelayOffer{}
+	g.offer = relayOffer{}
 }
 
-func (g *V3RelayGrant) OfferEnd() time.Time {
+func (g *RelayGrant) OfferEnd() time.Time {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.offer.end
 }
 
-func (g *V3RelayGrant) Share() (string, error) {
+func (g *RelayGrant) Share() (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now, err := g.Check()
@@ -280,7 +280,7 @@ func (g *V3RelayGrant) Share() (string, error) {
 
 // Accept exactly one authenticated Matched on the waiting listener.
 // Its receipt immediately starts peer admission, even with no Message.
-func (g *V3RelayGrant) Matched(
+func (g *RelayGrant) Matched(
 	m relaywire.Matched,
 ) (time.Time, error) {
 	g.mu.Lock()
@@ -290,7 +290,7 @@ func (g *V3RelayGrant) Matched(
 		return time.Time{}, err
 	}
 	o := g.offer
-	g.offer = v3RelayOffer{}
+	g.offer = relayOffer{}
 	defer o.link.Discard()
 	if m.MatchID == [16]byte{} || m.Instance != o.instance ||
 		m.Expiry != o.expiry || o.end.IsZero() {

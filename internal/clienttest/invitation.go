@@ -29,7 +29,7 @@ func onboard(
 	a := require.New(t)
 	dep, err := id.MarshalBinary()
 	a.NoError(err)
-	req := client.V3InvitationRequest{ProfileID: l.Ready.ProfileID,
+	req := client.InvitationRequest{ProfileID: l.Ready.ProfileID,
 		ContactID: l.Contact, Address: addr, Issue: true,
 		Installation: "44000000000000000000000000000000",
 		Deployment:   base64.StdEncoding.EncodeToString(dep),
@@ -59,7 +59,7 @@ func onboard(
 	bad.Deployment = ""
 	_, err = r.Client.BeginInvitation(bad, link)
 	a.Error(err)
-	_, err = l.Client.BeginInvitation(client.V3InvitationRequest{
+	_, err = l.Client.BeginInvitation(client.InvitationRequest{
 		ProfileID: l.Ready.ProfileID, ContactID: l.Contact,
 		Installation: req.Installation}, link)
 	a.Error(err)
@@ -133,7 +133,7 @@ func BrokerInvitations(t *testing.T, one, two Adapter) {
 	for n, v := range []Adapter{one, two} {
 		active[n] = make(chan net.PacketConn, 8)
 		next := n + 1
-		v.Client.V3TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
+		v.Client.TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
 			if next >= len(addrs) {
 				return nil, errors.New("socket budget")
 			}
@@ -158,21 +158,21 @@ func BrokerInvitations(t *testing.T, one, two Adapter) {
 	for range 2 {
 		for n, h := range []endpoint{left, right} {
 			_, err := h.Client.ResumeBroker(h.Ready.ProfileID, h.handle.ChatID, true)
-			a.ErrorIs(err, client.ErrV3Chat)
+			a.ErrorIs(err, client.ErrChat)
 			a.Len(active[n], 1)
 			a.NoError((<-active[n]).Close())
 		}
 		left.next(t, "interrupted")
 		right.next(t, "interrupted")
-		_, err = left.Client.StartChat(client.V3ChatRequest{
+		_, err = left.Client.StartChat(client.ChatRequest{
 			ProfileID: left.Ready.ProfileID, ContactID: left.Contact,
 			Previous: left.handle.ChatID, Address: "127.0.0.1:1"})
-		a.ErrorIs(err, client.ErrV3Chat)
+		a.ErrorIs(err, client.ErrChat)
 		previous := right.handle
 		right.handle = right.Resume(previous)
 		left.handle = left.Resume(left.handle)
 		_, err = right.Client.ResumeBroker(previous.ProfileID, previous.ChatID, true)
-		a.ErrorIs(err, client.ErrV3Chat)
+		a.ErrorIs(err, client.ErrChat)
 		for _, h := range []endpoint{left, right} {
 			e := h.next(t, "continued")
 			a.Equal(id, e.SessionID)
@@ -195,5 +195,5 @@ func BrokerInvitations(t *testing.T, one, two Adapter) {
 	_, err = right.Client.ResumeBroker(
 		right.Ready.ProfileID, right.handle.ChatID, true,
 	)
-	a.ErrorIs(err, client.ErrV3Chat)
+	a.ErrorIs(err, client.ErrChat)
 }

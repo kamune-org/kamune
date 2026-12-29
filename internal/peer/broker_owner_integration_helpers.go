@@ -8,8 +8,8 @@ import (
 	"github.com/kamune-org/kamune/internal/engine"
 )
 
-func V3TestOpenBrokerPeers(
-	ctx context.Context, store engine.V3Owner,
-) (V3BrokerPeers, error) {
+func TestOpenBrokerPeers(
+	ctx context.Context, store engine.Owner,
+) (BrokerPeers, error) {
 	return openBrokerPeers(ctx, store, false)
 }

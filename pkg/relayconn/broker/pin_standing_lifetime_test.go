@@ -103,7 +103,7 @@ func TestPinnedStandingRefusedPeer(t *testing.T) {
 	l, d := newContact(ls, f.listen, f.dial), newContact(ds, f.dial, f.listen)
 	ctx := timedPairCtx(t)
 	var calls atomic.Int32
-	s := standingStart(t, ctx, l, func(ctx context.Context, c peer.V3BrokerComparison) error {
+	s := standingStart(t, ctx, l, func(ctx context.Context, c peer.BrokerComparison) error {
 		if calls.Add(1) == 1 {
 			return peer.ErrVerification
 		}

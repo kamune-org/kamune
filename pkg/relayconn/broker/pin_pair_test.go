@@ -27,9 +27,9 @@ type pairFixture struct {
 	lowListens   bool
 }
 
-func pairingOwner(t testing.TB, store engine.V3Owner) chatLocal {
+func pairingOwner(t testing.TB, store engine.Owner) chatLocal {
 	t.Helper()
-	p, err := peer.V3OpenPairingBrokerPeers(t.Context(), store)
+	p, err := peer.OpenPairingBrokerPeers(t.Context(), store)
 	require.New(t).NoError(err)
 	return chatWith(t, store, p)
 }
@@ -58,9 +58,9 @@ func pairOwners(t testing.TB, lowListens bool, left, right chatLocal) pairFixtur
 
 type pairingSide struct {
 	redacted
-	peer.V3BrokerChat
+	peer.BrokerChat
 	local chatLocal
-	step  peer.V3PairAction
+	step  peer.PairAction
 }
 
 type pairingChat struct {
@@ -97,8 +97,8 @@ func (f pairFixture) connect(t testing.TB, addr netip.AddrPort) *pairingChat {
 		}
 	})
 	p := &pairingChat{chatPair: c,
-		lo: &pairingSide{V3BrokerChat: left.chat, local: f.listen},
-		hi: &pairingSide{V3BrokerChat: right.chat, local: f.dial},
+		lo: &pairingSide{BrokerChat: left.chat, local: f.listen},
+		hi: &pairingSide{BrokerChat: right.chat, local: f.dial},
 	}
 	if !f.lowListens {
 		p.lo, p.hi = p.hi, p.lo
@@ -106,7 +106,7 @@ func (f pairFixture) connect(t testing.TB, addr netip.AddrPort) *pairingChat {
 	return p
 }
 
-func (s *pairingSide) ask(t testing.TB) peer.V3PairAction {
+func (s *pairingSide) ask(t testing.TB) peer.PairAction {
 	t.Helper()
 	w, err := s.AskToPair()
 	a := require.New(t)
@@ -116,7 +116,7 @@ func (s *pairingSide) ask(t testing.TB) peer.V3PairAction {
 	return w
 }
 
-func (s *pairingSide) read(t testing.TB) peer.V3PairAction {
+func (s *pairingSide) read(t testing.TB) peer.PairAction {
 	t.Helper()
 	got, err := s.Next()
 	a := require.New(t)
@@ -126,7 +126,7 @@ func (s *pairingSide) read(t testing.TB) peer.V3PairAction {
 	return got.Pair
 }
 
-func (s *pairingSide) transfer(t testing.TB, w peer.V3PairAction, to *pairingSide) peer.V3PairAction {
+func (s *pairingSide) transfer(t testing.TB, w peer.PairAction, to *pairingSide) peer.PairAction {
 	t.Helper()
 	require.New(t).NoError(s.SendPair(w))
 	return to.read(t)
@@ -143,7 +143,7 @@ func (s *pairingSide) message(t testing.TB, to *pairingSide) {
 	a.Equal(text, ev.Data)
 }
 
-func (s *pairingSide) decide(t testing.TB, approve bool) peer.V3PairAction {
+func (s *pairingSide) decide(t testing.TB, approve bool) peer.PairAction {
 	t.Helper()
 	a := require.New(t)
 	q, err := s.PairPrompt(s.step)
@@ -160,7 +160,7 @@ func (c *pairingChat) selectPair(t testing.TB, highAsks bool) {
 	t.Helper()
 	a := require.New(t)
 	lo, hi := c.lo, c.hi
-	var request peer.V3PairAction
+	var request peer.PairAction
 	if highAsks {
 		request = hi.ask(t)
 		_, err := hi.PairPrompt(request)

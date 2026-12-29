@@ -6,24 +6,24 @@ import (
 	"testing"
 )
 
-func V3TestCreate(path string, pass []byte) error {
+func TestCreate(path string, pass []byte) error {
 	if !testing.Testing() {
-		return ErrV3Owner
+		return ErrOwner
 	}
-	_, err := createV3Store(path, pass)
+	_, err := createStore(path, pass)
 	return err
 }
 
-func V3TestReopen(path string, pass []byte) (V3Owner, error) {
+func TestReopen(path string, pass []byte) (Owner, error) {
 	if !testing.Testing() {
-		return V3Owner{}, ErrV3Owner
+		return Owner{}, ErrOwner
 	}
-	return newV3Owner(reopenV3(path, pass))
+	return newOwner(reopen(path, pass))
 }
 
-func V3TestMemory() (V3Owner, error) {
+func TestMemory() (Owner, error) {
 	if !testing.Testing() {
-		return V3Owner{}, ErrV3Owner
+		return Owner{}, ErrOwner
 	}
-	return newV3Owner(newV3Memory())
+	return newOwner(newMemory())
 }

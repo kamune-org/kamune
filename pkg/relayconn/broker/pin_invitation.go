@@ -13,12 +13,12 @@ import (
 // This capability never enters a registry, receipt or wire operation.
 type pinOffer struct {
 	redacted
-	link invitation.V3BrokerLink
+	link invitation.BrokerLink
 }
 
 func (s *pinOffer) discard() {
 	s.link.Discard()
-	s.link = invitation.V3BrokerLink{}
+	s.link = invitation.BrokerLink{}
 }
 
 func (p *pinned) authorityLocked() (*pinAuthority, error) {
@@ -37,7 +37,7 @@ func (p *pinned) authorityLocked() (*pinAuthority, error) {
 }
 
 func (p *pinned) prepare(
-	ctx context.Context, order engine.V3BrokerOrder, ticket invitation.Attempt,
+	ctx context.Context, order engine.BrokerOrder, ticket invitation.Attempt,
 ) (intent, error) {
 	o := p.owner
 	c := o.c
@@ -90,7 +90,7 @@ func (p *pinned) prepare(
 }
 
 func (p *pinned) startOrder(
-	ctx context.Context, imported *engine.V3BrokerOrder, expiry uint64,
+	ctx context.Context, imported *engine.BrokerOrder, expiry uint64,
 	ticket invitation.Attempt,
 ) (*registrationHandle, error) {
 	c := p.owner.c
@@ -119,7 +119,7 @@ func (p *pinned) startOrder(
 		c.mu.Unlock()
 		p.jobs.Done()
 	}()
-	var order engine.V3BrokerOrder
+	var order engine.BrokerOrder
 	if imported == nil {
 		order, err = a.auth.Issue(a.channel, id, expiry)
 		if err != nil {

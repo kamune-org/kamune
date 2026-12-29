@@ -56,7 +56,7 @@ func newTestRelay(t *testing.T, private bool) testRelay {
 	return testRelay{s, d.Identity(), access}
 }
 
-func (r testRelay) endpoint(t *testing.T, scheme string) (Client, engine.V3RelayTarget) {
+func (r testRelay) endpoint(t *testing.T, scheme string) (Client, engine.RelayTarget) {
 	t.Helper()
 	a := require.New(t)
 	c := Client{Access: r.access}
@@ -104,12 +104,12 @@ func (r testRelay) endpoint(t *testing.T, scheme string) (Client, engine.V3Relay
 		c.AccessEndpoint, err = addr.Shared(digest)
 		a.NoError(err)
 	}
-	return c, engine.V3RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
+	return c, engine.RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 }
 
-func testUser(t *testing.T) engine.V3Owner {
+func testUser(t *testing.T) engine.Owner {
 	t.Helper()
-	o, err := engine.V3TestMemory()
+	o, err := engine.TestMemory()
 	a := require.New(t)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
@@ -150,18 +150,18 @@ func TestRelayTwoStreams(t *testing.T) {
 			first, err := one.Relays().Begin(ctx, listen, none)
 			a.NoError(err)
 			_, q, err := left.Connect(first, token)
-			var initial engine.V3RelaySetup
+			var initial engine.RelaySetup
 			if pair[0] == "wss" {
-				a.ErrorIs(err, engine.ErrV3ServiceTrust)
+				a.ErrorIs(err, engine.ErrServiceTrust)
 				initial, err = one.Relays().Begin(ctx, listen, r.id)
 			} else {
-				a.ErrorIs(err, engine.ErrV3ApprovalRequired)
+				a.ErrorIs(err, engine.ErrApprovalRequired)
 				a.Equal(r.id, q.Candidate())
 				initial, err = one.Relays().Approve(q, r.id)
 			}
 			a.NoError(err)
 			a.Zero(calls)
-			open := func(c Client, x engine.V3RelaySetup) *Conn {
+			open := func(c Client, x engine.RelaySetup) *Conn {
 				t.Helper()
 				leg, _, err := c.Connect(x, token)
 				a.NoError(err)
@@ -297,7 +297,7 @@ func TestRelayNoRelease(t *testing.T) {
 			}
 			target.Automatic = true
 			_, err := o.Relays().Begin(t.Context(), target, attest.PublicIdentity{})
-			a.ErrorIs(err, engine.ErrV3ServiceTrust)
+			a.ErrorIs(err, engine.ErrServiceTrust)
 		})
 	}
 }

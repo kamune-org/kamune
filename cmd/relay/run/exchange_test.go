@@ -38,13 +38,13 @@ func TestRelayApplication(t *testing.T) {
 	a.NoError(err)
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	a.NoError(err)
-	user := func() engine.V3Owner {
-		o, err := engine.V3TestMemory()
+	user := func() engine.Owner {
+		o, err := engine.TestMemory()
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(o.Close()) })
 		return o
 	}
-	endpoint := func(scheme string, mode relaywire.Mode) (relayconn.Client, engine.V3RelayTarget) {
+	endpoint := func(scheme string, mode relaywire.Mode) (relayconn.Client, engine.RelayTarget) {
 		addr, err := serviceaddr.Parse(scheme+"://"+s.listeners[scheme].Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 		a.NoError(err)
 		digest, err := id.DeploymentFingerprint()
@@ -55,7 +55,7 @@ func TestRelayApplication(t *testing.T) {
 		if scheme == "wss" || scheme == "tls" {
 			client.Certificate = leaf
 		}
-		return client, engine.V3RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: mode}
+		return client, engine.RelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: mode}
 	}
 	exchange := func(from, to *relayconn.Conn, body string) {
 		t.Helper()

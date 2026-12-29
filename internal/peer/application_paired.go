@@ -13,8 +13,8 @@ import (
 
 // One stable direction, determined by both complete identities. A
 // saved endpoint never authorizes an alternative direction or peer.
-func (a *V3Application) PairedListener(
-	r engine.V3Rendezvous,
+func (a *Application) PairedListener(
+	r engine.Rendezvous,
 ) (bool, error) {
 	o := a.relay.peers.owner
 	if r.Pin.Scope != o.book.scope || r.Pin.Number == 0 {
@@ -24,15 +24,15 @@ func (a *V3Application) PairedListener(
 	return side == pairLo, err
 }
 
-func (a *V3Application) pinnedVerifier(
+func (a *Application) pinnedVerifier(
 	pin peerpin.Revision, listen bool,
-) V3BrokerVerifier {
+) BrokerVerifier {
 	local := a.relay.peers.owner.book.key.Identity()
-	side := V3BrokerDial
+	side := BrokerDial
 	if listen {
-		side = V3BrokerListen
+		side = BrokerListen
 	}
-	return func(ctx context.Context, c V3BrokerComparison) error {
+	return func(ctx context.Context, c BrokerComparison) error {
 		if !c.Pinned || c.Local != local || c.Candidate != pin.Identity ||
 			c.Contact != pin.Contact || c.Role != side {
 			return ErrVerification
@@ -41,15 +41,15 @@ func (a *V3Application) pinnedVerifier(
 	}
 }
 
-func (a *V3Application) PairedRelay(
-	ctx context.Context, r engine.V3Rendezvous,
-	previous *V3BrokerChat, deny bool, registered func(),
-) (V3BrokerChat, error) {
+func (a *Application) PairedRelay(
+	ctx context.Context, r engine.Rendezvous,
+	previous *BrokerChat, deny bool, registered func(),
+) (BrokerChat, error) {
 	listen, err := a.PairedListener(r)
 	if err != nil {
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
-	t := engine.V3RelayTarget{Address: r.Endpoint.Address,
+	t := engine.RelayTarget{Address: r.Endpoint.Address,
 		Installation: r.Endpoint.Installation, Mode: relaywire.Join}
 	if listen {
 		t.Mode = relaywire.Create
@@ -60,22 +60,22 @@ func (a *V3Application) PairedRelay(
 // Fresh paired New owns no prior session, pool or discovery budget.
 // Bind a fresh authenticated channel to this exact selection and give
 // its single registration an unforgeable, attempt-local path binding.
-func (a *V3Application) PairedBroker(
-	parent context.Context, r engine.V3Rendezvous,
-	deny bool, connect V3BrokerConnect,
-) (V3BrokerChat, engine.V3BrokerOrigin, error) {
-	var zero V3BrokerChat
-	var origin engine.V3BrokerOrigin
+func (a *Application) PairedBroker(
+	parent context.Context, r engine.Rendezvous,
+	deny bool, connect BrokerConnect,
+) (BrokerChat, engine.BrokerOrigin, error) {
+	var zero BrokerChat
+	var origin engine.BrokerOrigin
 	listen, err := a.PairedListener(r)
 	if err != nil || connect == nil {
 		return zero, origin, ErrRouting
 	}
-	target := engine.V3BrokerTarget{Address: r.Endpoint.Address,
+	target := engine.BrokerTarget{Address: r.Endpoint.Address,
 		Installation: r.Endpoint.Installation, Automatic: true,
-		Role: engine.V3Dial}
+		Role: engine.Dial}
 	side := dialer
 	if listen {
-		target.Role, side = engine.V3Listen, listener
+		target.Role, side = engine.Listen, listener
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -108,11 +108,11 @@ func (a *V3Application) PairedBroker(
 	}
 	defer setup.Cancel()
 	s := brokerTrialScope{cancel: cancel}
-	bind := func(auth engine.V3BrokerAuthority, ch engine.V3BrokerChannel,
+	bind := func(auth engine.BrokerAuthority, ch engine.BrokerChannel,
 		id [32]byte,
-	) (V3BrokerRouteOrder, error) {
+	) (BrokerRouteOrder, error) {
 		if !s.begin(true) {
-			return V3BrokerRouteOrder{}, ErrAssociation
+			return BrokerRouteOrder{}, ErrAssociation
 		}
 		defer s.mu.Unlock()
 		pair, err := b.ledger.BindBrokerTrial(ctx, r.Pin, c.pref, q, auth, ch, id)
@@ -126,9 +126,9 @@ func (a *V3Application) PairedBroker(
 		}
 		return s.order, s.failure
 	}
-	var chat V3BrokerChat
+	var chat BrokerChat
 	verify := a.pinnedVerifier(r.Pin, listen)
-	consume := func(v V3BrokerPairPath, open V3BrokerOpen) error {
+	consume := func(v BrokerPairPath, open BrokerOpen) error {
 		if !s.begin(false) {
 			return ErrAssociation
 		}
@@ -145,7 +145,7 @@ func (a *V3Application) PairedBroker(
 	}
 	if err != nil || s.failure != nil {
 		chat.Interrupt()
-		return zero, engine.V3BrokerOrigin{}, errors.Join(err, s.failure)
+		return zero, engine.BrokerOrigin{}, errors.Join(err, s.failure)
 	}
 	return chat, origin, nil
 }

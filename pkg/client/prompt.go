@@ -9,7 +9,7 @@ import (
 )
 
 // A long-running dispatcher cannot consume the next profile's question.
-func (c *V3Client) NextFor(
+func (c *Client) NextFor(
 	ctx context.Context, profile string,
 ) (peerprompt.Question, error) {
 	p := c.Active()
@@ -19,8 +19,8 @@ func (c *V3Client) NextFor(
 	return c.next(ctx, p)
 }
 
-func (c *V3Client) next(
-	ctx context.Context, p *V3Profile,
+func (c *Client) next(
+	ctx context.Context, p *Profile,
 ) (peerprompt.Question, error) {
 	if p == nil {
 		return peerprompt.Question{}, peerprompt.ErrStale
@@ -39,7 +39,7 @@ func (c *V3Client) next(
 	return q, nil
 }
 
-func (c *V3Client) Answer(id string, accept bool) error {
+func (c *Client) Answer(id string, accept bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.answer == nil {

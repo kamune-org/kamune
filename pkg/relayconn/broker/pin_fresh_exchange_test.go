@@ -25,9 +25,9 @@ func (f pairFixture) dialSource(t testing.TB) pinFreshDial {
 	}}
 }
 
-func (f pairFixture) dialChoice(t testing.TB) peer.V3BrokerDialChoice {
+func (f pairFixture) dialChoice(t testing.TB) peer.BrokerDialChoice {
 	t.Helper()
-	target := pinTarget(t, f.l.service.local, engine.V3Dial)
+	target := pinTarget(t, f.l.service.local, engine.Dial)
 	target.Automatic = true
 	c, err := f.dial.peers.SelectBrokerDial(t.Context(), f.listen.id, target)
 	require.New(t).NoError(err)
@@ -48,12 +48,12 @@ func TestPinnedFreshDialBusy(t *testing.T) {
 	a.NoError(occupied.await(ctx, occupied.h, true))
 	c, d := f.dialChoice(t), f.dialSource(t)
 	var s *pinStanding
-	var wait peer.V3BrokerWait
+	var wait peer.BrokerWait
 	var ended time.Time
 	var limit time.Time
 	attempts := 0
-	x, report, err := c.Dial(ctx, prior.hi.V3BrokerChat, false, occupied.check.verify,
-		func(service context.Context, setup engine.V3BrokerSetup, bind peer.V3BrokerBind, consume peer.V3BrokerConsume) error {
+	x, report, err := c.Dial(ctx, prior.hi.BrokerChat, false, occupied.check.verify,
+		func(service context.Context, setup engine.BrokerSetup, bind peer.BrokerBind, consume peer.BrokerConsume) error {
 			attempts++
 			end, ok := service.Deadline()
 			a.True(ok)
@@ -75,18 +75,18 @@ func TestPinnedFreshDialBusy(t *testing.T) {
 			s = standingStart(t, ctx, l, l.check.verify)
 			standingLease(t, ctx, l, 1)
 			var startErr error
-			wait, startErr = s.wait(ctx, prior.lo.V3BrokerChat, false)
+			wait, startErr = s.wait(ctx, prior.lo.BrokerChat, false)
 			a.NoError(startErr)
 			return err
 		})
 	a.NoError(err)
 	t.Cleanup(x.Interrupt)
-	a.Equal(peer.V3BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
+	a.Equal(peer.BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
 	y := standingResult(t, ctx, s)
 	a.NoError(y.err)
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
-	a.True(ok && x.SameSession(prior.hi.V3BrokerChat))
+	a.True(ok && x.SameSession(prior.hi.BrokerChat))
 	newTraffic(t, ctx, x, y.chat)
 }
 
@@ -108,14 +108,14 @@ func TestPinnedFreshDialUncertain(t *testing.T) {
 		}
 		return 1
 	})
-	x, report, err := c.Dial(ctx, prior.hi.V3BrokerChat, false, func(context.Context, peer.V3BrokerComparison) error {
+	x, report, err := c.Dial(ctx, prior.hi.BrokerChat, false, func(context.Context, peer.BrokerComparison) error {
 		t.Error("uncertain registration reached verifier")
 		return peer.ErrVerification
 	}, d.connect)
 	a.ErrorIs(err, errUncertain)
 	a.ErrorIs(err, context.Canceled)
 	a.Zero(x)
-	a.Equal(peer.V3BrokerDialReport{Attempts: 1}, report)
+	a.Equal(peer.BrokerDialReport{Attempts: 1}, report)
 	again, err := f.l.n.Listen(addr.String())
 	a.NoError(err)
 	a.NoError(again.Close())
@@ -137,7 +137,7 @@ func TestPinnedFreshDialSilence(t *testing.T) {
 				o := f.dial.store
 				pin, err := o.Pins.Snapshot(ctx)
 				a.NoError(err)
-				target := pinTarget(t, f.l.service.local, engine.V3Dial)
+				target := pinTarget(t, f.l.service.local, engine.Dial)
 				target.Automatic = true
 				pref, err := o.Ledger.SelectBrokerDial(ctx, o.Brokers, pin, target)
 				a.NoError(err)
@@ -154,9 +154,9 @@ func TestPinnedFreshDialSilence(t *testing.T) {
 				if what == "revoked" {
 					time.AfterFunc(time.Second, setup.Cancel)
 				}
-				err = d.connect(ctx, setup, func(engine.V3BrokerAuthority, engine.V3BrokerChannel, [32]byte) (peer.V3BrokerRouteOrder, error) {
-					return peer.V3BrokerRouteOrder{}, errAssociation
-				}, func(peer.V3BrokerPairPath, peer.V3BrokerOpen) error { return errAssociation })
+				err = d.connect(ctx, setup, func(engine.BrokerAuthority, engine.BrokerChannel, [32]byte) (peer.BrokerRouteOrder, error) {
+					return peer.BrokerRouteOrder{}, errAssociation
+				}, func(peer.BrokerPairPath, peer.BrokerOpen) error { return errAssociation })
 				if what == "setup" {
 					a.Equal(peer.ErrBrokerTransient, err)
 				} else {

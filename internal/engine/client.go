@@ -14,23 +14,23 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-type V3Thread struct {
+type Thread struct {
 	ID       string
 	Identity attest.PublicIdentity
-	Messages []V3Message
+	Messages []Message
 	Contact  peerpin.Contact
 	Archived bool
 }
 
-func (p V3Ledger) EnableClient(app uint8) error {
-	if p.ledgerOwnerV3 == nil || app < 1 || app > 3 {
-		return ErrV3Client
+func (p Ledger) EnableClient(app uint8) error {
+	if p.ledgerOwner == nil || app < 1 || app > 3 {
+		return ErrClient
 	}
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.app != 0 || p.claimed {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	s.notice = make(chan struct{})
 	s.app = app
@@ -39,7 +39,7 @@ func (p V3Ledger) EnableClient(app uint8) error {
 
 // Called under the record's retirement gate and send/receive queue.
 // Never change a successful network result into a retryable failure.
-func (p V3Ledger) RecordChat(
+func (p Ledger) RecordChat(
 	pin peerpin.Revision, handle peerstate.Handle, id peerstate.ID,
 	local bool, sent time.Time, data []byte,
 ) error {
@@ -47,7 +47,7 @@ func (p V3Ledger) RecordChat(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed || s.closed {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	if s.app == 0 || s.client.Settings[s.app-1].DisableHistory {
 		return nil
@@ -64,7 +64,7 @@ func (p V3Ledger) RecordChat(
 		return peerpin.ErrChanged
 	}
 	next := s.client
-	err = next.appendChat(pin, current, V3Message{
+	err = next.appendChat(pin, current, Message{
 		Local: local, Stored: time.Now().UTC(), Sent: sent.UTC(), Data: data,
 	})
 	if err == nil {
@@ -76,7 +76,7 @@ func (p V3Ledger) RecordChat(
 		}
 		if s.warning == "" {
 			s.warning = "history_save_failed"
-			if errors.Is(err, ErrV3HistoryFull) {
+			if errors.Is(err, ErrHistoryFull) {
 				s.warning = "history_full"
 			}
 			close(s.notice)
@@ -85,24 +85,24 @@ func (p V3Ledger) RecordChat(
 	return nil
 }
 
-func (p V3Ledger) Settings(next *V3Settings) (V3Settings, error) {
+func (p Ledger) Settings(next *Settings) (Settings, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.app == 0 || !p.claimed {
-		return V3Settings{}, ErrV3Closed
+		return Settings{}, ErrClosed
 	}
 	if _, err := s.pinTableLocked(); err != nil {
-		return V3Settings{}, err
+		return Settings{}, err
 	}
 	if next != nil {
 		if !next.Valid() {
-			return V3Settings{}, ErrV3Client
+			return Settings{}, ErrClient
 		}
 		d := s.client
 		d.Settings[s.app-1] = *next
 		if err := s.saveClient(d); err != nil {
-			return V3Settings{}, err
+			return Settings{}, err
 		}
 	}
 	return s.client.Settings[s.app-1], nil
@@ -110,22 +110,22 @@ func (p V3Ledger) Settings(next *V3Settings) (V3Settings, error) {
 
 // The archive is derived from the current pin. Even changing back to
 // the original identity cannot convert the old revision into a live one.
-func (p V3Ledger) History() ([]V3Thread, string, error) {
+func (p Ledger) History() ([]Thread, string, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.app == 0 || !p.claimed {
-		return nil, "", ErrV3Closed
+		return nil, "", ErrClosed
 	}
 	table, err := s.pinTableLocked()
 	if err != nil {
 		return nil, "", err
 	}
-	result := make([]V3Thread, 0, len(s.client.History))
+	result := make([]Thread, 0, len(s.client.History))
 	for _, t := range s.client.History {
 		id, err := attest.ParsePublicIdentity(t.Identity)
 		if err != nil {
-			return nil, "", ErrV3Client
+			return nil, "", ErrClient
 		}
 		i, found := table.find(t.Contact)
 		archive := !found || table[i].number != t.Revision || table[i].identity != id
@@ -133,7 +133,7 @@ func (p V3Ledger) History() ([]V3Thread, string, error) {
 		for j := range msgs {
 			msgs[j].Data = bytes.Clone(msgs[j].Data)
 		}
-		result = append(result, V3Thread{
+		result = append(result, Thread{
 			ID: string(t.ID), Identity: id, Contact: t.Contact, Messages: msgs,
 			Archived: archive,
 		})
@@ -143,13 +143,13 @@ func (p V3Ledger) History() ([]V3Thread, string, error) {
 
 // A single sticky notice per open profile. No consumer can block a
 // network queue, consume another reader's warning or outlive shutdown.
-func (p V3Ledger) WaitHistoryWarning(ctx context.Context) (string, error) {
+func (p Ledger) WaitHistoryWarning(ctx context.Context) (string, error) {
 	s := p.store
 	s.mu.Lock()
 	notice := s.notice
 	s.mu.Unlock()
 	if notice == nil {
-		return "", ErrV3Closed
+		return "", ErrClosed
 	}
 	select {
 	case <-ctx.Done():
@@ -159,12 +159,12 @@ func (p V3Ledger) WaitHistoryWarning(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return "", ErrV3Closed
+		return "", ErrClosed
 	}
 	return s.warning, nil
 }
 
-type V3Contact struct {
+type Contact struct {
 	Identity attest.PublicIdentity
 	Ref      peerpin.Contact
 	Paired   bool
@@ -173,12 +173,12 @@ type V3Contact struct {
 
 // Contact discovery is independent of message retention. These facts
 // describe one snapshot and cannot authorize any network operation.
-func (p V3Ledger) Contacts() ([]V3Contact, error) {
+func (p Ledger) Contacts() ([]Contact, error) {
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.app == 0 || !p.claimed {
-		return nil, ErrV3Closed
+		return nil, ErrClosed
 	}
 	table, err := s.pinTableLocked()
 	if err != nil {
@@ -187,9 +187,9 @@ func (p V3Ledger) Contacts() ([]V3Contact, error) {
 	if err := s.checkLedger(table, s.ledger); err != nil {
 		return nil, err
 	}
-	out := make([]V3Contact, len(table))
+	out := make([]Contact, len(table))
 	for i, pin := range table {
-		c := V3Contact{Ref: pin.contact, Identity: pin.identity}
+		c := Contact{Ref: pin.contact, Identity: pin.identity}
 		if pair := s.ledger.Peers[pin.identity]; pair != nil {
 			c.Paired = pair.Generation != (peerstate.Generation{})
 			c.Eligible = pair.Automatic(pair.PairRevision)

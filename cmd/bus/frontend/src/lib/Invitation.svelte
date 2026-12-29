@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import Purpose from './PairingPurpose.svelte';
   import jsQR from 'jsqr';
-  import type { Chat, InvitationQuestion, PairingPurpose, V3Service } from './storage';
+  import type { Chat, InvitationQuestion, PairingPurpose, Service } from './storage';
 
   let {
     service,
@@ -12,7 +12,7 @@
     onStart,
     onCancel,
   }: {
-    service: V3Service;
+    service: Service;
     profile: string;
     contact: string;
     onStart: (chat: Chat, installation: string, issue: boolean, replacing: boolean) => void;

@@ -9,7 +9,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
 
-type v3PeerQuestion struct {
+type peerQuestion struct {
 	ChatID    string `json:"chat_id"`
 	ContactID string `json:"contact_id"`
 	RequestID string `json:"request_id"`
@@ -19,26 +19,26 @@ type v3PeerQuestion struct {
 	Pinned    bool   `json:"pinned"`
 }
 
-type v3PeerAnswer struct {
+type peerAnswer struct {
 	RequestID string `json:"request_id"`
 	Accepted  bool   `json:"accepted"`
 }
 
-func (v *v3Daemon) emitQuestion(q peerprompt.Question) {
+func (v *dispatcher) emitQuestion(q peerprompt.Question) {
 	role := "responder"
 	if q.Initiator {
 		role = "initiator"
 	}
-	v.d.emit(EvtVerifyPeer, "", v3PeerQuestion{
+	v.d.emit(EvtVerifyPeer, "", peerQuestion{
 		ChatID: q.ChatID, ContactID: hex.EncodeToString(q.Contact[:]),
 		RequestID: q.ID, Role: role, Own: q.Own, Peer: q.Peer, Pinned: q.Pinned,
 	})
 }
 
-func (v *v3Daemon) reply(cmd Command) {
-	var p v3PeerAnswer
+func (v *dispatcher) reply(cmd Command) {
+	var p peerAnswer
 	params := map[string]any{"request_id": &p.RequestID, "accepted": &p.Accepted}
-	if !v3Fields(cmd.Params, params) || len(params) != 0 ||
+	if !decodeFields(cmd.Params, params) || len(params) != 0 ||
 		len(p.RequestID) != 32 || strings.ToLower(p.RequestID) != p.RequestID {
 		v.d.emitError(cmd.ID, "invalid_params", "invalid verification answer")
 		return

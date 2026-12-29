@@ -11,9 +11,9 @@ import (
 
 // Both builds own the streams and shut down the profile before
 // acknowledging shutdown. A failed profile open never selects v2.
-func runV3Stream(
+func runStream(
 	ctx context.Context, in io.ReadCloser, out io.WriteCloser,
-	open func(*Daemon) (*v3Daemon, error),
+	open func(*Daemon) (*dispatcher, error),
 ) error {
 	closeIO := sync.OnceFunc(func() {
 		_ = in.Close()
@@ -24,14 +24,14 @@ func runV3Stream(
 	defer fail(nil)
 	stop := context.AfterFunc(life, closeIO)
 	defer stop()
-	sink := &v3Output{out: out, fail: fail}
+	sink := &output{out: out, fail: fail}
 	d := newDaemon(life, sink)
 	defer d.cancel()
 	v, err := open(d)
 	if err != nil {
 		return err
 	}
-	err = readV3Commands(d.ctx, in, v.dispatch)
+	err = readCommands(d.ctx, in, v.dispatch)
 	if v.shutdownID == "" {
 		// EOF or interrupted input cannot leave a blocked event writer.
 		sink.ending.Store(true)
@@ -49,13 +49,13 @@ func runV3Stream(
 	return errors.Join(context.Cause(life), err, closed)
 }
 
-type v3Output struct {
+type output struct {
 	out    io.Writer
 	fail   context.CancelCauseFunc
 	ending atomic.Bool
 }
 
-func (w *v3Output) Write(data []byte) (int, error) {
+func (w *output) Write(data []byte) (int, error) {
 	n, err := w.out.Write(data)
 	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
@@ -70,7 +70,7 @@ func (w *v3Output) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func (v *v3Daemon) dispatch(line []byte, large bool) bool {
+func (v *dispatcher) dispatch(line []byte, large bool) bool {
 	if large {
 		v.d.emitError("", "line_too_long", "v3 command too long")
 	} else if len(line) > 0 {
@@ -79,7 +79,7 @@ func (v *v3Daemon) dispatch(line []byte, large bool) bool {
 	return v.shutdownID == ""
 }
 
-func readV3Commands(
+func readCommands(
 	ctx context.Context, in io.Reader, dispatch func([]byte, bool) bool,
 ) error {
 	reader := bufio.NewReaderSize(in, maxScanTokenSize)
@@ -102,7 +102,7 @@ func readV3Commands(
 	return nil
 }
 
-func (v *v3Daemon) close() error {
+func (v *dispatcher) close() error {
 	v.d.cancel()
 	err := v.storage.Close()
 	v.wait()

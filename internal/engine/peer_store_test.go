@@ -23,31 +23,31 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-var v3TestStart = time.Unix(1_800_000_000, 1234).UTC()
+var testStart = time.Unix(1_800_000_000, 1234).UTC()
 
-func v3TestID(n int) peerstate.ID {
+func testID(n int) peerstate.ID {
 	var raw [15]byte
 	binary.BigEndian.PutUint64(raw[7:], uint64(n))
 	return peerstate.ID(base32.StdEncoding.EncodeToString(raw[:]))
 }
 
-func enrollV3Test(t testing.TB, s *v3Store, n byte) peerpin.Revision {
+func enrollTest(t testing.TB, s *profileStore, n byte) peerpin.Revision {
 	t.Helper()
 	p := s.pinsFor(peerpin.Contact{n})
 	snapshot, err := p.Snapshot(t.Context())
 	require.New(t).NoError(err)
-	current, err := p.Commit(t.Context(), snapshot, syntheticV3Peer(t, n))
+	current, err := p.Commit(t.Context(), snapshot, syntheticPeer(t, n))
 	require.New(t).NoError(err)
 	return current
 }
 
-func editV3Test(ctx context.Context, s *v3Store, pin peerpin.Revision, fn func(*peerstate.Ledger) error) error {
+func editTest(ctx context.Context, s *profileStore, pin peerpin.Revision, fn func(*peerstate.Ledger) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.updateLocked(ctx, v3Change{pin: &pin, apply: fn})
+	return s.updateLocked(ctx, storeChange{pin: &pin, apply: fn})
 }
 
-func v3TestPair(l *peerstate.Ledger, pin peerpin.Revision) (*peerstate.Relationship, error) {
+func testPair(l *peerstate.Ledger, pin peerpin.Revision) (*peerstate.Relationship, error) {
 	pair := &peerstate.Relationship{PairRevision: peerstate.PairRevision{
 		PairID: peerstate.PairID{Local: l.Local, Remote: pin.Identity, Version: 3},
 	}}
@@ -61,9 +61,9 @@ func v3TestPair(l *peerstate.Ledger, pin peerpin.Revision) (*peerstate.Relations
 	return pair, nil
 }
 
-func v3TestSession(l *peerstate.Ledger, r *peerstate.Relationship, n int, at peerstate.Stamp) (peerstate.Handle, error) {
+func testSession(l *peerstate.Ledger, r *peerstate.Relationship, n int, at peerstate.Stamp) (peerstate.Handle, error) {
 	b := peerstate.Binding{
-		Local: l.Local, Remote: r.Remote, Version: 3, ID: v3TestID(n), Generation: r.Generation,
+		Local: l.Local, Remote: r.Remote, Version: 3, ID: testID(n), Generation: r.Generation,
 	}
 	s, h, err := peerstate.New(b, peerstate.Listener, false, at)
 	if err != nil {
@@ -76,37 +76,37 @@ func v3TestSession(l *peerstate.Ledger, r *peerstate.Relationship, n int, at pee
 	return h, nil
 }
 
-func TestV3PeerBounds(t *testing.T) {
+func TestPeerBounds(t *testing.T) {
 	for _, page := range []int{4096, 16384, 65536} {
 		t.Run(fmt.Sprint(page), func(t *testing.T) {
-			testV3PeerBounds(t, page)
+			testPeerBounds(t, page)
 		})
 	}
 }
 
-func testV3PeerBounds(t *testing.T, page int) {
+func testPeerBounds(t *testing.T, page int) {
 	a := require.New(t)
 	path, pass := filepath.Join(t.TempDir(), "bounded"), []byte("test")
-	db, err := bolt.Open(newV3Fixture(t, path), 0600, &bolt.Options{PageSize: page, MaxSize: v3BootstrapLimit})
+	db, err := bolt.Open(newFixture(t, path), 0600, &bolt.Options{PageSize: page, MaxSize: bootstrapLimit})
 	a.NoError(err)
 	a.NoError(db.Update(func(tx *bolt.Tx) error {
-		_, err := initializeV3(tx, pass)
+		_, err := initialize(tx, pass)
 		return err
 	}))
 	a.NoError(db.Close())
-	s, err := reopenV3(path, pass)
+	s, err := reopen(path, pass)
 	a.NoError(err)
 	defer func() { a.NoError(s.Close()) }()
 	a.Equal(page, s.db.(*bolt.DB).Info().PageSize)
-	clock, err := peerstate.NewClock(v3TestStart, 0)
+	clock, err := peerstate.NewClock(testStart, 0)
 	a.NoError(err)
-	at, err := clock.Observe(v3TestStart)
+	at, err := clock.Observe(testStart)
 	a.NoError(err)
 	var pin peerpin.Revision
 	for i := range peerstate.PeerLimit {
-		pin = enrollV3Test(t, s, byte(i+1))
-		a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
-			r, err := v3TestPair(l, pin)
+		pin = enrollTest(t, s, byte(i+1))
+		a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			r, err := testPair(l, pin)
 			if err != nil {
 				return err
 			}
@@ -123,9 +123,9 @@ func testV3PeerBounds(t *testing.T, page int) {
 		}
 		for j := 0; j < 8; j += batch {
 			n := 8*i + j
-			a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				for offset := range batch {
-					if _, err := v3TestSession(l, l.Peers[pin.Identity], n+offset, at); err != nil {
+					if _, err := testSession(l, l.Peers[pin.Identity], n+offset, at); err != nil {
 						return err
 					}
 				}
@@ -135,18 +135,18 @@ func testV3PeerBounds(t *testing.T, page int) {
 	}
 	a.Len(s.ledger.Peers, 32)
 	a.Len(s.ledger.Sessions, 256)
-	a.ErrorIs(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
-		_, err := v3TestSession(l, l.Peers[pin.Identity], 256, at)
+	a.ErrorIs(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+		_, err := testSession(l, l.Peers[pin.Identity], 256, at)
 		return err
 	}), peerstate.ErrCapacity)
-	service := fillServicesV3(t, s)
-	a.Len(readV3Leaf(t, s, "services"), 163853)
+	service := fillServices(t, s)
+	a.Len(readLeaf(t, s, "services"), 163853)
 	data := s.client
-	msg := V3Message{Stored: v3TestStart, Sent: v3TestStart, Data: make([]byte, 189<<10)}
-	a.NoError(data.appendChat(pin, s.ledger.Sessions[v3TestID(255)], msg))
+	msg := Message{Stored: testStart, Sent: testStart, Data: make([]byte, 189<<10)}
+	a.NoError(data.appendChat(pin, s.ledger.Sessions[testID(255)], msg))
 	a.NoError(s.saveClient(data))
-	a.Greater(len(readV3Leaf(t, s, "client")), 250<<10)
-	identities := [2]attest.PublicIdentity{syntheticV3Peer(t, 181), service.Identity()}
+	a.Greater(len(readLeaf(t, s, "client")), 250<<10)
+	identities := [2]attest.PublicIdentity{syntheticPeer(t, 181), service.Identity()}
 	rewrites := 8
 	if os.Getpagesize() == page {
 		rewrites = 64
@@ -158,24 +158,24 @@ func testV3PeerBounds(t *testing.T, page int) {
 		}
 		service, err = s.commitService(t.Context(), service, servicepin.Replace, identities[i%2])
 		a.NoError(err, "replacement %d", i)
-		a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+		a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 			l.Floor++
 			return nil
 		}), "rewrite %d", i)
 	}
 	size := func() int64 {
-		info, err := os.Stat(testV3File(path))
+		info, err := os.Stat(testFile(path))
 		a.NoError(err)
-		a.LessOrEqual(info.Size(), int64(v3BootstrapLimit))
+		a.LessOrEqual(info.Size(), int64(bootstrapLimit))
 		return info.Size()
 	}
 	t.Logf("full database after 256 attachments and %d rewrites: %d bytes", rewrites, size())
 	a.NoError(s.Close())
-	next, err := reopenV3(path, pass)
+	next, err := reopen(path, pass)
 	a.NoError(err)
 	defer func() { a.NoError(next.Close()) }()
 	rev := pinSnapshot(t, next.pinsFor(pin.Contact))
-	a.Equal(service.Snapshot, serviceReadV3(t, next, service.Installation(), service.Key()).Snapshot)
+	a.Equal(service.Snapshot, serviceRead(t, next, service.Installation(), service.Key()).Snapshot)
 	a.Len(next.ledger.Sessions, 256)
 	a.Len(next.client.History, 1)
 	a.Len(next.ledger.Peers, 32)
@@ -188,7 +188,7 @@ func testV3PeerBounds(t *testing.T, page int) {
 		a.Zero(entry.Ended)
 	}
 	// Full, orphaned and offline. Revocation must still commit.
-	a.NoError(editV3Test(t.Context(), next, rev, func(l *peerstate.Ledger) error {
+	a.NoError(editTest(t.Context(), next, rev, func(l *peerstate.Ledger) error {
 		for _, s := range l.Sessions {
 			if s.Remote == rev.Identity {
 				s.Invalidated = true
@@ -200,11 +200,11 @@ func testV3PeerBounds(t *testing.T, page int) {
 	}))
 	a.Zero(next.ledger.Peers[rev.Identity].Generation)
 	a.Len(next.ledger.Sessions, 256)
-	a.Equal(service.Snapshot, serviceReadV3(t, next, service.Installation(), service.Key()).Snapshot)
+	a.Equal(service.Snapshot, serviceRead(t, next, service.Installation(), service.Key()).Snapshot)
 	t.Logf("database after terminal update: %d bytes", size())
 }
 
-func TestV3LedgerTransactions(t *testing.T) {
+func TestLedgerTransactions(t *testing.T) {
 	for _, memory := range []bool{true, false} {
 		name := "sealed"
 		if memory {
@@ -212,27 +212,27 @@ func TestV3LedgerTransactions(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
-			var s *v3Store
+			var s *profileStore
 			var err error
 			if memory {
-				s, err = newV3Memory()
+				s, err = newMemory()
 				a.NoError(err)
 				a.Nil(s.db)
 			} else {
-				s, _, _ = testV3Writer(t)
+				s, _, _ = testWriter(t)
 			}
 			defer func() { a.NoError(s.Close()) }()
-			pin := enrollV3Test(t, s, 2)
-			c, err := peerstate.NewClock(v3TestStart, 0)
+			pin := enrollTest(t, s, 2)
+			c, err := peerstate.NewClock(testStart, 0)
 			a.NoError(err)
-			at, err := c.Observe(v3TestStart)
+			at, err := c.Observe(testStart)
 			a.NoError(err)
 			var check peerstate.Check
 			var h peerstate.Handle
 			var borrowed *peerstate.Ledger
 			setup := func(l *peerstate.Ledger) error {
 				borrowed = l
-				r, err := v3TestPair(l, pin)
+				r, err := testPair(l, pin)
 				if err != nil {
 					return err
 				}
@@ -240,11 +240,11 @@ func TestV3LedgerTransactions(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				h, err = v3TestSession(l, r, 2, at)
+				h, err = testSession(l, r, 2, at)
 				return err
 			}
 			bail := errors.New("aborted staging")
-			a.ErrorIs(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.ErrorIs(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				if err := setup(l); err != nil {
 					return err
 				}
@@ -254,76 +254,76 @@ func TestV3LedgerTransactions(t *testing.T) {
 			a.Empty(s.ledger.Sessions)
 			a.Nil(borrowed.Sessions)
 			stale := check
-			a.NoError(editV3Test(t.Context(), s, pin, setup))
+			a.NoError(editTest(t.Context(), s, pin, setup))
 			a.Nil(borrowed.Peers)
 			a.NoError(s.ledger.Validate())
 			old := s.ledger
-			enrollV3Test(t, s, 3)
+			enrollTest(t, s, 3)
 			a.Nil(old.Peers)
-			a.True(s.ledger.Sessions[v3TestID(2)].Owns(h))
+			a.True(s.ledger.Sessions[testID(2)].Owns(h))
 			a.False(s.ledger.Peers[pin.Identity].Blocked())
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			a.ErrorIs(editV3Test(ctx, s, pin, func(l *peerstate.Ledger) error {
+			a.ErrorIs(editTest(ctx, s, pin, func(l *peerstate.Ledger) error {
 				cancel()
 				return l.Peers[pin.Identity].Cancel(check)
 			}), context.Canceled)
 			wrong := pin
 			wrong.Number++
-			a.ErrorIs(editV3Test(t.Context(), s, wrong, func(*peerstate.Ledger) error {
+			a.ErrorIs(editTest(t.Context(), s, wrong, func(*peerstate.Ledger) error {
 				t.Fatal("edit reached with stale pin")
 				return nil
 			}), peerpin.ErrChanged)
-			a.ErrorIs(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.ErrorIs(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				return l.Peers[pin.Identity].Cancel(stale)
 			}), peerstate.ErrStale)
-			later, err := c.Observe(v3TestStart.Add(time.Hour))
+			later, err := c.Observe(testStart.Add(time.Hour))
 			a.NoError(err)
-			a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				l.Floor = later.UTC()
 				if err := l.Peers[pin.Identity].Cancel(check); err != nil {
 					return err
 				}
-				return l.Sessions[v3TestID(2)].Refresh(h, later)
+				return l.Sessions[testID(2)].Refresh(h, later)
 			}))
 			a.Zero(s.ledger.Peers[pin.Identity].Markers)
-			a.Equal(later, s.ledger.Sessions[v3TestID(2)].Checkpoint)
-			a.ErrorIs(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.Equal(later, s.ledger.Sessions[testID(2)].Checkpoint)
+			a.ErrorIs(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				l.Floor--
 				return nil
 			}), peerstate.ErrTime)
-			a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				l.Uncertain = true
 				return nil
 			}))
-			a.ErrorIs(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+			a.ErrorIs(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
 				l.Uncertain = false
 				return nil
 			}), peerstate.ErrTime)
 			a.True(s.ledger.Uncertain)
 			save := s.ledger
 			pair := save.Peers[pin.Identity]
-			entry := save.Sessions[v3TestID(2)]
+			entry := save.Sessions[testID(2)]
 			a.NoError(s.Close())
 			a.Nil(save.Peers)
 			a.True(*pair == (peerstate.Relationship{}))
 			a.True(*entry == (peerstate.Entry{}))
-			a.ErrorIs(editV3Test(t.Context(), s, pin, setup), ErrV3Closed)
+			a.ErrorIs(editTest(t.Context(), s, pin, setup), ErrClosed)
 		})
 	}
 }
 
-func readV3Leaf(t *testing.T, s *v3Store, name string) []byte {
+func readLeaf(t *testing.T, s *profileStore, name string) []byte {
 	t.Helper()
 	var raw []byte
 	require.New(t).NoError(s.db.View(func(tx *bolt.Tx) error {
-		raw = bytes.Clone(tx.Bucket([]byte(v3Bucket)).Get([]byte(name)))
+		raw = bytes.Clone(tx.Bucket([]byte(storeBucket)).Get([]byte(name)))
 		return nil
 	}))
 	return raw
 }
 
-func BenchmarkV3PeerUpdate(b *testing.B) {
+func BenchmarkPeerUpdate(b *testing.B) {
 	for _, n := range []int{1, 32} {
 		for _, memory := range []bool{true, false} {
 			name := "sealed"
@@ -332,29 +332,29 @@ func BenchmarkV3PeerUpdate(b *testing.B) {
 			}
 			b.Run(fmt.Sprintf("%s/%d", name, n), func(b *testing.B) {
 				a := require.New(b)
-				var s *v3Store
+				var s *profileStore
 				if memory {
 					var err error
-					s, err = newV3Memory()
+					s, err = newMemory()
 					a.NoError(err)
 					b.Cleanup(func() { a.NoError(s.Close()) })
 				} else {
-					s, _, _ = testV3Writer(b)
+					s, _, _ = testWriter(b)
 				}
-				clock, err := peerstate.NewClock(v3TestStart, 0)
+				clock, err := peerstate.NewClock(testStart, 0)
 				a.NoError(err)
-				at, err := clock.Observe(v3TestStart)
+				at, err := clock.Observe(testStart)
 				a.NoError(err)
 				var pin peerpin.Revision
 				for i := range n {
-					pin = enrollV3Test(b, s, byte(i+1))
-					a.NoError(editV3Test(b.Context(), s, pin, func(l *peerstate.Ledger) error {
-						pair, err := v3TestPair(l, pin)
+					pin = enrollTest(b, s, byte(i+1))
+					a.NoError(editTest(b.Context(), s, pin, func(l *peerstate.Ledger) error {
+						pair, err := testPair(l, pin)
 						if err != nil {
 							return err
 						}
 						for j := range 8 {
-							if _, err := v3TestSession(l, pair, 8*i+j, at); err != nil {
+							if _, err := testSession(l, pair, 8*i+j, at); err != nil {
 								return err
 							}
 						}
@@ -374,7 +374,7 @@ func BenchmarkV3PeerUpdate(b *testing.B) {
 				}
 				b.ReportAllocs()
 				for b.Loop() {
-					if err := editV3Test(b.Context(), s, pin, edit); err != nil {
+					if err := editTest(b.Context(), s, pin, edit); err != nil {
 						b.Fatal(err)
 					}
 					arm = !arm

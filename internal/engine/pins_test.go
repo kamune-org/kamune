@@ -21,11 +21,11 @@ func pinSnapshot(t testing.TB, p peerpin.Owner) peerpin.Revision {
 	return r
 }
 
-func testV3PinTransactions(t *testing.T, s *v3Store) {
+func testPinTransactions(t *testing.T, s *profileStore) {
 	t.Helper()
 	a := require.New(t)
 	ref := peerpin.Contact{1}
-	candidate, other := syntheticV3Peer(t, 1), syntheticV3Peer(t, 2)
+	candidate, other := syntheticPeer(t, 1), syntheticPeer(t, 2)
 	p := s.pinsFor(ref)
 	before := pinSnapshot(t, p)
 	a.True(before.ValidFor(s.key))
@@ -84,8 +84,8 @@ func testV3PinTransactions(t *testing.T, s *v3Store) {
 		ref[0]++
 		p := s.pinsFor(ref)
 		rev := pinSnapshot(t, p)
-		left := syntheticV3Peer(t, ref[0]+10)
-		right := syntheticV3Peer(t, ref[0]+20)
+		left := syntheticPeer(t, ref[0]+10)
+		right := syntheticPeer(t, ref[0]+20)
 		if same {
 			right = left
 		}
@@ -115,23 +115,23 @@ func testV3PinTransactions(t *testing.T, s *v3Store) {
 	}
 }
 
-func TestV3IncognitoOwner(t *testing.T) {
+func TestIncognitoOwner(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy")
 	a.NoError(os.WriteFile(path, []byte("do not consult"), 0600))
 	t.Setenv("KAMUNE_DB_PATH", path)
 	t.Chdir(dir)
-	first, err := newV3Memory()
+	first, err := newMemory()
 	a.NoError(err)
 	alias := *first
-	second, err := newV3Memory()
+	second, err := newMemory()
 	a.NoError(err)
 	defer func() { a.NoError(second.Close()) }()
 	a.Nil(first.db)
 	a.Nil(first.pins.cipher)
 	a.NotEqual(first.key.Identity(), second.key.Identity())
-	testV3PinTransactions(t, first)
+	testPinTransactions(t, first)
 	ref := peerpin.Contact{1}
 	p := alias.pinsFor(ref)
 	present := pinSnapshot(t, p)
@@ -152,10 +152,10 @@ func TestV3IncognitoOwner(t *testing.T) {
 	}
 	a.False(present.ValidFor(key))
 	got, err := p.Snapshot(t.Context())
-	a.ErrorIs(err, ErrV3Closed)
+	a.ErrorIs(err, ErrClosed)
 	a.Zero(got)
 	got, err = p.Commit(t.Context(), present, present.Identity)
-	a.ErrorIs(err, ErrV3Closed)
+	a.ErrorIs(err, ErrClosed)
 	a.Zero(got)
 	_, err = key.SignInitiator([64]byte{})
 	a.ErrorIs(err, peercred.ErrClosed)
@@ -168,18 +168,18 @@ func TestV3IncognitoOwner(t *testing.T) {
 	a.Len(entries, 1)
 }
 
-func TestV3IncognitoPinLimit(t *testing.T) {
+func TestIncognitoPinLimit(t *testing.T) {
 	a := require.New(t)
-	s, err := newV3Memory()
+	s, err := newMemory()
 	a.NoError(err)
 	defer func() { a.NoError(s.Close()) }()
 	for i := range 33 {
-		id := syntheticV3Peer(t, byte(i+1))
+		id := syntheticPeer(t, byte(i+1))
 		p := s.pinsFor(peerpin.Contact{byte(i + 1)})
 		before := pinSnapshot(t, p)
 		after, err := p.Commit(t.Context(), before, id)
 		if i == 32 {
-			a.ErrorIs(err, ErrV3PinLimit)
+			a.ErrorIs(err, ErrPinLimit)
 			a.Zero(after)
 			a.Equal(before, pinSnapshot(t, p))
 		} else {
@@ -189,10 +189,10 @@ func TestV3IncognitoPinLimit(t *testing.T) {
 	}
 }
 
-func testV3IdentityRace(t *testing.T, s *v3Store) {
+func testIdentityRace(t *testing.T, s *profileStore) {
 	t.Helper()
 	a := require.New(t)
-	id := syntheticV3Peer(t, 71)
+	id := syntheticPeer(t, 71)
 	one, two := s.pinsFor(peerpin.Contact{1}), s.pinsFor(peerpin.Contact{2})
 	first, second := pinSnapshot(t, one), pinSnapshot(t, two)
 	start, done := make(chan struct{}), make(chan error, 2)
@@ -217,10 +217,10 @@ func testV3IdentityRace(t *testing.T, s *v3Store) {
 	a.Equal(second, pinSnapshot(t, two))
 }
 
-func TestV3IncognitoIdentityRace(t *testing.T) {
+func TestIncognitoIdentityRace(t *testing.T) {
 	a := require.New(t)
-	s, err := newV3Memory()
+	s, err := newMemory()
 	a.NoError(err)
 	defer func() { a.NoError(s.Close()) }()
-	testV3IdentityRace(t, s)
+	testIdentityRace(t, s)
 }

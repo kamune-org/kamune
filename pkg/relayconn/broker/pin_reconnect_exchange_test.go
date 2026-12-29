@@ -44,7 +44,7 @@ func observeDrop(t testing.TB, ctx context.Context, s *pairingSide) {
 	}
 }
 
-func (d *newSide) startReconnect(ctx context.Context, previous peer.V3BrokerChat) <-chan pinReconnect {
+func (d *newSide) startReconnect(ctx context.Context, previous peer.BrokerChat) <-chan pinReconnect {
 	done := make(chan pinReconnect, 1)
 	go func() {
 		done <- d.reconnectDial(ctx, d.route, d.local.peers, previous, false, d.check.verify)
@@ -74,26 +74,26 @@ func TestPinnedReconnectExchange(t *testing.T) {
 			defer cancel()
 			s := standingStart(t, ctx, l, l.check.verify)
 			standingLease(t, ctx, l, 1)
-			_, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+			_, err := s.wait(ctx, prior.lo.BrokerChat, false)
 			a.ErrorIs(err, peerstate.ErrBusy)
-			x := d.reconnectDial(ctx, d.route, d.local.peers, prior.hi.V3BrokerChat, false, d.check.verify)
+			x := d.reconnectDial(ctx, d.route, d.local.peers, prior.hi.BrokerChat, false, d.check.verify)
 			a.ErrorIs(x.err, peerstate.ErrBusy)
 			a.Nil(x.handle)
 			a.Zero(standingCreates(d.pinned))
-			newTraffic(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+			newTraffic(t, ctx, prior.lo.BrokerChat, prior.hi.BrokerChat)
 			loseChat(t, ctx, prior)
 			before := d.local.state(t)
 			a.Len(before.Sessions, 1)
-			wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+			wait, err := s.wait(ctx, prior.lo.BrokerChat, false)
 			a.NoError(err)
-			client := d.startReconnect(ctx, prior.hi.V3BrokerChat)
+			client := d.startReconnect(ctx, prior.hi.BrokerChat)
 			x = reconnectResult(t, ctx, client)
 			a.NoError(x.err)
 			y := standingResult(t, ctx, s)
 			a.NoError(y.err)
 			a.True(y.transport)
-			a.Equal(peer.V3BrokerRetry{Attached: true}, x.retry)
-			a.True(x.chat.SameSession(prior.hi.V3BrokerChat))
+			a.Equal(peer.BrokerRetry{Attached: true}, x.retry)
+			a.True(x.chat.SameSession(prior.hi.BrokerChat))
 			ok, err := wait.Attached(ctx)
 			a.NoError(err)
 			a.True(ok)
@@ -142,9 +142,9 @@ func BenchmarkPinnedReconnect(b *testing.B) {
 		standingLease(t, ctx, l, 1)
 		loseChat(t, ctx, prior)
 		b.StartTimer()
-		wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+		wait, err := s.wait(ctx, prior.lo.BrokerChat, false)
 		a.NoError(err)
-		x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
+		x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.BrokerChat))
 		y := standingResult(t, ctx, s)
 		ok, err := wait.Attached(ctx)
 		standingLease(t, ctx, l, 2)
@@ -153,7 +153,7 @@ func BenchmarkPinnedReconnect(b *testing.B) {
 		a.NoError(x.err)
 		a.NoError(y.err)
 		a.True(ok && x.retry.Attached && y.chat.SameSession(x.chat))
-		a.True(x.chat.SameSession(prior.hi.V3BrokerChat))
+		a.True(x.chat.SameSession(prior.hi.BrokerChat))
 		t.finish()
 		b.StartTimer()
 	}
@@ -182,7 +182,7 @@ func TestPinnedReconnectRefusal(t *testing.T) {
 			} else {
 				loseChat(t, ctx, prior)
 			}
-			x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
+			x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.BrokerChat))
 			reported := time.Now()
 			y := standingResult(t, ctx, s)
 			a.True(y.transport)

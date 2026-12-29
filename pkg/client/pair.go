@@ -11,15 +11,15 @@ import (
 // pairMu orders presentation, decisions and the one pending write.
 // It never guards retirement. Closing a chat, revoking and changing
 // profiles can all interrupt a blocked write without acquiring it.
-func (x *v3Chat) pairCommand(
-	chat peer.V3BrokerChat, r V3ChatCommand,
+func (x *chatState) pairCommand(
+	chat peer.BrokerChat, r ChatCommand,
 ) error {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
 	if x.ctx.Err() != nil {
-		return ErrV3Chat
+		return ErrChat
 	}
-	var a peer.V3PairAction
+	var a peer.PairAction
 	var err error
 	switch r.Action {
 	case "pair":
@@ -29,19 +29,19 @@ func (x *v3Chat) pairCommand(
 	case "approve_pair", "decline_pair", "approve_replace", "decline_replace":
 		replace := r.Action == "approve_replace" || r.Action == "decline_replace"
 		if replace != x.attempt.ReplacesPair() {
-			return ErrV3Selection
+			return ErrSelection
 		}
 		if x.request == "" || r.RequestID != x.request {
-			return ErrV3Selection
+			return ErrSelection
 		}
 		q := x.prompt
-		x.prompt, x.request = peer.V3PairPrompt{}, ""
+		x.prompt, x.request = peer.PairPrompt{}, ""
 		a, err = chat.DecidePair(q, r.Action == "approve_pair" ||
 			r.Action == "approve_replace")
 	case "cancel_pair":
 		a, err = chat.CancelPair(x.attempt)
 	default:
-		return ErrV3Request
+		return ErrRequest
 	}
 	if err != nil {
 		return err
@@ -68,8 +68,8 @@ func (x *v3Chat) pairCommand(
 	return err
 }
 
-func (x *v3Chat) incoming(
-	chat peer.V3BrokerChat, a peer.V3PairAction,
+func (x *chatState) incoming(
+	chat peer.BrokerChat, a peer.PairAction,
 ) {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
@@ -87,13 +87,13 @@ func (x *v3Chat) incoming(
 	_ = x.drive(chat, a)
 }
 
-func (x *v3Chat) endPair(kind string) {
-	x.attempt = peer.V3PairAction{}
-	x.prompt, x.request = peer.V3PairPrompt{}, ""
-	x.emit(V3ChatEvent{Kind: kind, Paired: kind == "paired"})
+func (x *chatState) endPair(kind string) {
+	x.attempt = peer.PairAction{}
+	x.prompt, x.request = peer.PairPrompt{}, ""
+	x.emit(ChatEvent{Kind: kind, Paired: kind == "paired"})
 }
 
-func (x *v3Chat) watchPair(a peer.V3PairAction) {
+func (x *chatState) watchPair(a peer.PairAction) {
 	select {
 	case <-a.Done():
 	case <-x.ctx.Done():
@@ -110,18 +110,18 @@ func (x *v3Chat) watchPair(a peer.V3PairAction) {
 
 // A valid peer proof can arrive before or after our write completes.
 // Drive only the next step the core reports ready, on both paths.
-func (x *v3Chat) drive(
-	chat peer.V3BrokerChat, a peer.V3PairAction,
+func (x *chatState) drive(
+	chat peer.BrokerChat, a peer.PairAction,
 ) error {
 	if !a.HasAttempt() {
 		return peer.ErrPairState
 	}
 	if !a.SameAttempt(x.attempt) {
-		if a.Stage() == peer.V3PairEnded {
+		if a.Stage() == peer.PairEnded {
 			return peer.ErrPairStale
 		}
 		x.attempt = a
-		x.prompt, x.request = peer.V3PairPrompt{}, ""
+		x.prompt, x.request = peer.PairPrompt{}, ""
 		go x.watchPair(a)
 	}
 	for {
@@ -131,7 +131,7 @@ func (x *v3Chat) drive(
 			}
 		}
 		switch a.Stage() {
-		case peer.V3PairAsk:
+		case peer.PairAsk:
 			q, err := chat.PairPrompt(a)
 			if err != nil {
 				return err
@@ -141,16 +141,16 @@ func (x *v3Chat) drive(
 			if a.ReplacesPair() {
 				kind = "replace_request"
 			}
-			x.emit(V3ChatEvent{Kind: kind, RequestID: x.request,
+			x.emit(ChatEvent{Kind: kind, RequestID: x.request,
 				Own: x.own, Peer: x.peer})
 			return nil
-		case peer.V3PairConfirm:
+		case peer.PairConfirm:
 			next, err := chat.ConfirmPair(a)
 			if err != nil {
 				return err
 			}
 			a = next
-		case peer.V3PairCommit:
+		case peer.PairCommit:
 			return x.commitPair(chat)
 		default:
 			return nil
@@ -158,7 +158,7 @@ func (x *v3Chat) drive(
 	}
 }
 
-func (x *v3Chat) commitPair(chat peer.V3BrokerChat) error {
+func (x *chatState) commitPair(chat peer.BrokerChat) error {
 	if err := chat.CommitPair(x.attempt); err != nil {
 		x.endPair("pair_failed")
 		return err
@@ -167,42 +167,42 @@ func (x *v3Chat) commitPair(chat peer.V3BrokerChat) error {
 	return nil
 }
 
-func (x *v3Chat) finishPair(chat peer.V3BrokerChat) {
+func (x *chatState) finishPair(chat peer.BrokerChat) {
 	x.pairMu.Lock()
 	defer x.pairMu.Unlock()
 	if !x.attempt.HasAttempt() {
 		return
 	}
-	if x.attempt.Stage() == peer.V3PairCommit {
+	if x.attempt.Stage() == peer.PairCommit {
 		_ = x.commitPair(chat)
 	} else {
 		x.endPair("pair_failed")
 	}
 }
 
-type V3RevokeQuestion struct {
+type RevokeQuestion struct {
 	ID        string `json:"request_id"`
 	ContactID string `json:"contact_id"`
 	Peer      string `json:"peer_fingerprint"`
 }
 
-type v3Revoke struct {
+type revoke struct {
 	until   time.Time
 	id      string
 	contact string
-	action  peer.V3Revocation
+	action  peer.Revocation
 }
 
 // Select the exact pin and pairing revision, including while offline.
-func (c *V3Client) BeginRevoke(
+func (c *Client) BeginRevoke(
 	profile, contact string,
-) (V3RevokeQuestion, error) {
+) (RevokeQuestion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3RevokeQuestion
+	var zero RevokeQuestion
 	p := c.active
 	if p == nil || p.id != profile {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	p.revoke = nil
 	ref, err := contactRef(contact)
@@ -222,25 +222,25 @@ func (c *V3Client) BeginRevoke(
 		return zero, err
 	}
 	if !action.Paired() {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
-	q := V3RevokeQuestion{ID: localID(), ContactID: contact, Peer: display(id)}
-	p.revoke = &v3Revoke{id: q.ID, contact: contact, action: action,
+	q := RevokeQuestion{ID: localID(), ContactID: contact, Peer: display(id)}
+	p.revoke = &revoke{id: q.ID, contact: contact, action: action,
 		until: time.Now().Add(2 * time.Minute)}
 	return q, nil
 }
 
-func (c *V3Client) ConfirmRevoke(profile, id string, accept bool) error {
+func (c *Client) ConfirmRevoke(profile, id string, accept bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.active
 	if p == nil || p.id != profile || p.revoke == nil || p.revoke.id != id {
-		return ErrV3Selection
+		return ErrSelection
 	}
 	q := p.revoke
 	p.revoke = nil
 	if !time.Now().Before(q.until) || c.ctx.Err() != nil {
-		return ErrV3Selection
+		return ErrSelection
 	}
 	if !accept {
 		return nil

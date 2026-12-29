@@ -17,19 +17,19 @@ import (
 // Explicit, single-chat selection. No enrollment, application token
 // or standing registration. The store checks both the association and
 // the pair epoch before any network operation.
-func (a *V3Application) OpenRelay(
-	ctx context.Context, target engine.V3RelayTarget,
-	previous *V3BrokerChat, deny bool, registered func(),
-) (V3BrokerChat, error) {
+func (a *Application) OpenRelay(
+	ctx context.Context, target engine.RelayTarget,
+	previous *BrokerChat, deny bool, registered func(),
+) (BrokerChat, error) {
 	return a.openRelay(ctx, target, previous, deny, registered, nil)
 }
 
-func (a *V3Application) openRelay(
-	ctx context.Context, target engine.V3RelayTarget,
-	previous *V3BrokerChat, deny bool, registered func(),
-	saved *engine.V3Rendezvous,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+func (a *Application) openRelay(
+	ctx context.Context, target engine.RelayTarget,
+	previous *BrokerChat, deny bool, registered func(),
+	saved *engine.Rendezvous,
+) (BrokerChat, error) {
+	var zero BrokerChat
 	listen := target.Mode == relaywire.Create
 	if !listen && target.Mode != relaywire.Join {
 		return zero, ErrRouting
@@ -90,8 +90,8 @@ func (a *V3Application) openRelay(
 // the original pending slot and the original stable window.
 func (r *relayRoute) resumeListener(
 	q *ownedSearch,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+) (BrokerChat, error) {
+	var zero BrokerChat
 	done := make(chan waitResult, 1)
 	go func() {
 		outcome := q.awaitShared()
@@ -126,8 +126,8 @@ func (r *relayRoute) resumeListener(
 
 func (r *relayRoute) candidate(
 	q *ownedSearch,
-) (V3BrokerChat, bool, error) {
-	var zero V3BrokerChat
+) (BrokerChat, bool, error) {
+	var zero BrokerChat
 	prior := q.loss.prior
 	x, w, at, err := r.forward(prior.DenyFallback, q.wait.end)
 	if err != nil {
@@ -140,9 +140,9 @@ func (r *relayRoute) candidate(
 }
 
 func (q *ownedSearch) acceptCandidate(
-	x *setup, chat V3BrokerChat, err error,
-) (V3BrokerChat, bool, error) {
-	var zero V3BrokerChat
+	x *setup, chat BrokerChat, err error,
+) (BrokerChat, bool, error) {
+	var zero BrokerChat
 	p := x.paired.reconnect
 	if err != nil {
 		// An authenticated unrelated New cannot spend the wait.

@@ -15,7 +15,7 @@ import (
 )
 
 // Read-only presentation facts. A session ID is never a selector.
-type V3Attachment struct {
+type Attachment struct {
 	Peer      attest.PublicIdentity
 	ID        string
 	Contact   peerpin.Contact
@@ -24,31 +24,31 @@ type V3Attachment struct {
 	Recovery  bool
 }
 
-func (c V3BrokerChat) Attachment() (V3Attachment, error) {
+func (c BrokerChat) Attachment() (Attachment, error) {
 	if c.r.recordState == nil {
-		return V3Attachment{}, ErrRetired
+		return Attachment{}, ErrRetired
 	}
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	a := c.r.attached
 	if c.r.out == nil || c.id != a.id {
-		return V3Attachment{}, ErrRetired
+		return Attachment{}, ErrRetired
 	}
-	return V3Attachment{ID: string(a.id), Contact: a.pin.Contact,
+	return Attachment{ID: string(a.id), Contact: a.pin.Contact,
 		Peer: a.pin.Identity, Recovery: a.result.outcome == recovery,
 		Continued: a.result.outcome == continued,
 		Paired: a.result.generation != (generation{}) &&
 			a.result.generation == a.req.generation}, nil
 }
 
-func (c V3BrokerChat) Done() <-chan struct{} {
+func (c BrokerChat) Done() <-chan struct{} {
 	if c.r.recordState == nil {
 		return nil
 	}
 	return c.r.done
 }
 
-func (c V3BrokerChat) Disconnect() error {
+func (c BrokerChat) Disconnect() error {
 	if c.r.recordState == nil {
 		return ErrRetired
 	}
@@ -58,8 +58,8 @@ func (c V3BrokerChat) Disconnect() error {
 // Only the actual loss of this attachment can spend its single
 // reconnect opportunity. No callback can supply a prior ID or refresh
 // an owner from a later attachment. No discovery budget after reopen.
-func (a *V3Application) loss(
-	ctx context.Context, c V3BrokerChat, take bool,
+func (a *Application) loss(
+	ctx context.Context, c BrokerChat, take bool,
 ) (*droppedChat, error) {
 	cause, err := c.r.dropCause()
 	if err != nil || cause != searchTransport {
@@ -86,8 +86,8 @@ func (a *V3Application) loss(
 	return o.takeDrop(c.id, c.r)
 }
 
-func (a *V3Application) Retryable(
-	ctx context.Context, c V3BrokerChat,
+func (a *Application) Retryable(
+	ctx context.Context, c BrokerChat,
 ) bool {
 	_, err := a.loss(ctx, c, false)
 	return err == nil
@@ -124,7 +124,7 @@ func (x *setup) selectDirect(loss *droppedChat) error {
 	return err
 }
 
-func (a *V3Application) tcpAttempt(
+func (a *Application) tcpAttempt(
 	ctx context.Context, ln *net.TCPListener, addr string,
 	loss *droppedChat, deny bool,
 ) (directResult, error) {
@@ -178,11 +178,11 @@ func retryTCP(err error) bool {
 
 // TCP is explicitly arranged. Never open a service, infer a new
 // address, change roles or turn a failed continuation into New.
-func (a *V3Application) OpenTCP(
+func (a *Application) OpenTCP(
 	ctx context.Context, ln *net.TCPListener, addr string,
-	previous *V3BrokerChat, deny bool,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+	previous *BrokerChat, deny bool,
+) (BrokerChat, error) {
+	var zero BrokerChat
 	if ln != nil {
 		defer func() { _ = ln.Close() }()
 	}

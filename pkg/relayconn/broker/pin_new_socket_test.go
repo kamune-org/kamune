@@ -33,8 +33,8 @@ func saveNewPair(t *testing.T) (savedNewPeer, savedNewPeer) {
 	folder := t.TempDir()
 	pass := []byte("test")
 	first, second := filepath.Join(folder, "left"), filepath.Join(folder, "right")
-	a.NoError(engine.V3TestCreate(first, pass))
-	a.NoError(engine.V3TestCreate(second, pass))
+	a.NoError(engine.TestCreate(first, pass))
+	a.NoError(engine.TestCreate(second, pass))
 	x, y := diskPairOwner(t, first, pass), diskPairOwner(t, second, pass)
 	f := pairOwners(t, true, x, y)
 	chat := f.connect(t, otherAddr)
@@ -75,7 +75,7 @@ func (saved savedNewPeer) reopen(t *testing.T) chatLocal {
 }
 
 // Open a fresh protected channel using only the saved deployment pin.
-func newChannel(t *testing.T, pc net.PacketConn, local chatLocal, role engine.V3BrokerRole) *pinned {
+func newChannel(t *testing.T, pc net.PacketConn, local chatLocal, role engine.BrokerRole) *pinned {
 	t.Helper()
 	target := pinTarget(t, serverAddr, role)
 	target.Automatic = true
@@ -93,8 +93,8 @@ func TestPinnedNewNativeReopen(t *testing.T) {
 	_, err := pcs[clientAddr].WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.3:4000")))
 	a.ErrorIs(err, errDestination)
 	service := serve(t, pcs[serverAddr])
-	lp := newChannel(t, pcs[clientAddr], left, engine.V3Listen)
-	dp := newChannel(t, pcs[otherAddr], right, engine.V3Dial)
+	lp := newChannel(t, pcs[clientAddr], left, engine.Listen)
+	dp := newChannel(t, pcs[otherAddr], right, engine.Dial)
 	l, d := lp.pairedContact(t, left, right), dp.pairedContact(t, right, left)
 	beforeL, beforeD := left.state(t), right.state(t)
 	ctx := timedPairCtx(t)

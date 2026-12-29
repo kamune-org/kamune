@@ -13,18 +13,18 @@ import (
 
 // An activated owner needs no store transaction to recheck its grant.
 // No mutable table, signing API or callback crosses this boundary.
-type V3BrokerAuthority struct{ active *v3BrokerAuthority }
+type BrokerAuthority struct{ active *brokerAuthority }
 
-type v3BrokerAuthority struct {
+type brokerAuthority struct {
 	gate          *sync.RWMutex
-	setup         *v3Ticket
-	previous      *v3Ticket
-	current       v3ServiceRevision
+	setup         *serviceTicket
+	previous      *serviceTicket
+	current       serviceRevision
 	restarting    atomic.Bool
-	target        v3ServiceTarget
+	target        serviceTarget
 	lost, revoked <-chan struct{}
 	signer        peercred.Key
-	channel       V3BrokerChannel
+	channel       BrokerChannel
 	id            [32]byte
 	trial         bool // use only with the issuing reconnect attempt
 }
@@ -32,13 +32,13 @@ type v3BrokerAuthority struct {
 // Transfer once. Afterwards the protocol owner alone tracks activity
 // and record budgets. A stale initial lookup cannot reset or terminate
 // a channel which has since refreshed its idle clock.
-func (g V3BrokerGrant) Activate(
-	ctx context.Context, ch V3BrokerChannel,
-) (V3BrokerAuthority, [32]byte, error) {
-	var zero V3BrokerAuthority
+func (g BrokerGrant) Activate(
+	ctx context.Context, ch BrokerChannel,
+) (BrokerAuthority, [32]byte, error) {
+	var zero BrokerAuthority
 	b := g.binding
 	if b == nil || b.channel != ch {
-		return zero, [32]byte{}, ErrV3Grant
+		return zero, [32]byte{}, ErrGrant
 	}
 	s := b.store
 	s.mu.Lock()
@@ -49,7 +49,7 @@ func (g V3BrokerGrant) Activate(
 	}
 	live := s.trust.live[b.grant]
 	b.activated = true
-	return V3BrokerAuthority{&v3BrokerAuthority{
+	return BrokerAuthority{&brokerAuthority{
 		gate: &s.trust.gate, lost: live.permit.pathDone,
 		setup: live.permit.setup, target: b.target,
 		current: live.current, previous: b.previous, trial: b.trial != nil,
@@ -61,13 +61,13 @@ func (g V3BrokerGrant) Activate(
 // authorization decision. Enforce channel idle, traffic limits and
 // all applicable operation cutoffs there as well. Never acquire an
 // owner lock or touch the store from inside the read section.
-func (a V3BrokerAuthority) Decide(
-	ch V3BrokerChannel, id [32]byte,
+func (a BrokerAuthority) Decide(
+	ch BrokerChannel, id [32]byte,
 ) (time.Time, error) {
 	b := a.active
 	if b == nil || b.id != id || b.channel != ch ||
 		!b.signer.SameActive(b.signer) {
-		return time.Time{}, ErrV3Grant
+		return time.Time{}, ErrGrant
 	}
 	b.gate.RLock()
 	defer b.gate.RUnlock()
@@ -76,7 +76,7 @@ func (a V3BrokerAuthority) Decide(
 		servicePathLost(b.lost) || servicePathLost(b.revoked) ||
 		now.Before(ch.First) ||
 		!now.Before(ch.First.Add(time.Duration(ch.Age)*time.Second)) {
-		return time.Time{}, ErrV3Grant
+		return time.Time{}, ErrGrant
 	}
 	return now, nil
 }

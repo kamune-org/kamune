@@ -46,8 +46,8 @@ func TestBrokerNewCapturedStream(t *testing.T) {
 			installPairs(t, left, right, true)
 			d, l := newPairedWire(t, left, right)
 			a.NoError(l.wire.Close())
-			var returned V3BrokerStream
-			_, err := d.path.New(d.ctx, left.V3BrokerPeers, d.verify, func(ctx context.Context) (V3BrokerStream, error) {
+			var returned BrokerStream
+			_, err := d.path.New(d.ctx, left.BrokerPeers, d.verify, func(ctx context.Context) (BrokerStream, error) {
 				s, err := d.open(ctx)
 				if err == nil {
 					tc.edit(s.stream)
@@ -97,16 +97,16 @@ func TestBrokerNewAdmission(t *testing.T) {
 				p.match.origin = p.ticket.origin
 			case "duplicate":
 				orig := d.open
-				d.open = func(ctx context.Context) (V3BrokerStream, error) {
-					_, err := d.path.New(ctx, left.V3BrokerPeers, d.verify, orig)
+				d.open = func(ctx context.Context) (BrokerStream, error) {
+					_, err := d.path.New(ctx, left.BrokerPeers, d.verify, orig)
 					if !errors.Is(err, ErrAssociation) {
-						return V3BrokerStream{}, ErrState
+						return BrokerStream{}, ErrState
 					}
 					return orig(ctx)
 				}
 			case "different source port", "zero listener port":
 				orig := l.open
-				l.open = func(ctx context.Context) (V3BrokerStream, error) {
+				l.open = func(ctx context.Context) (BrokerStream, error) {
 					s, err := orig(ctx)
 					if err == nil {
 						port := uint16(47590)
@@ -155,7 +155,7 @@ func TestBrokerNewOriginalDeadline(t *testing.T) {
 		defer cancel()
 		d.ctx, l.ctx = ctx, ctx
 		orig := l.verify
-		l.verify = func(ctx context.Context, c V3BrokerComparison) error {
+		l.verify = func(ctx context.Context, c BrokerComparison) error {
 			if err := orig(ctx, c); err != nil {
 				return err
 			}

@@ -14,7 +14,7 @@ import (
 // Hold only public evidence and a reference to the original setup
 // state across the decision. Leave all keys with the setup owner.
 type pinReady struct {
-	channel engine.V3BrokerChannel
+	channel engine.BrokerChannel
 	pending *setupPending
 	until   time.Time
 }
@@ -28,8 +28,8 @@ func (p *pinFlight) readyLocked(s *channelSetup) (pinReady, error) {
 		return pinReady{}, errReady
 	}
 	return pinReady{
-		channel: engine.V3BrokerChannel{
-			V3BrokerAttempt: p.attempt, Channel: s.channel,
+		channel: engine.BrokerChannel{
+			BrokerAttempt: p.attempt, Channel: s.channel,
 			Observed: readAddress(s.pending.observed[:]),
 			Identity: s.peer, First: s.timeZero,
 			Age: s.limits.age, Idle: s.limits.idle, Records: s.limits.records, Bytes: s.limits.bytes,
@@ -132,16 +132,16 @@ func (p *pinFlight) adopt(caller context.Context) (*pinned, error) {
 
 type pinAuthority struct {
 	redacted
-	auth    engine.V3BrokerAuthority
-	channel engine.V3BrokerChannel
+	auth    engine.BrokerAuthority
+	channel engine.BrokerChannel
 	policy  addressPolicy
 }
 
 func (p *pinAuthority) role() byte {
 	switch p.channel.Role {
-	case engine.V3Listen:
+	case engine.Listen:
 		return roleListen
-	case engine.V3Dial:
+	case engine.Dial:
 		return roleDial
 	default:
 		return 0
@@ -169,8 +169,8 @@ type pinned struct {
 	redacted
 	driver  *pinDriver
 	records recordState
-	grant   engine.V3BrokerGrant
-	channel engine.V3BrokerChannel
+	grant   engine.BrokerGrant
+	channel engine.BrokerChannel
 	owner   *clientOwner
 	life    context.Context
 	stop    context.CancelFunc

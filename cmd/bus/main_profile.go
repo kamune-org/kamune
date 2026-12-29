@@ -27,7 +27,7 @@ func profileWindow(ctx context.Context) (application.Options, error) {
 	if err != nil {
 		return application.Options{}, err
 	}
-	c, err := client.NewV3Offline(ctx, client.Bus, v3Keys())
+	c, err := client.NewOffline(ctx, client.Bus, keys())
 	if err != nil {
 		return application.Options{}, err
 	}

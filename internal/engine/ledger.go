@@ -12,41 +12,41 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// V3Ledger starts one coordinator. Cloning a handle never permits two live
+// Ledger starts one coordinator. Cloning a handle never permits two live
 // session coordinators in the same open context. The adapter
 // supplies only private state transitions, never client callbacks.
-type V3Ledger struct {
-	*ledgerOwnerV3
+type Ledger struct {
+	*ledgerOwner
 	contact peerpin.Contact
 }
 
 // ForContact narrows contact inspection and route selection without
 // allocating another coordinator or granting another ledger claim.
-func (p V3Ledger) ForContact(
+func (p Ledger) ForContact(
 	ref peerpin.Contact,
-) (V3Ledger, peerpin.Owner, error) {
-	if p.ledgerOwnerV3 == nil ||
+) (Ledger, peerpin.Owner, error) {
+	if p.ledgerOwner == nil ||
 		ref == (peerpin.Contact{}) {
-		return V3Ledger{}, nil, peerpin.ErrChanged
+		return Ledger{}, nil, peerpin.ErrChanged
 	}
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed || s.closed || !s.key.SameActive(s.key) {
-		return V3Ledger{}, nil, ErrV3Closed
+		return Ledger{}, nil, ErrClosed
 	}
 	p.contact = ref
-	return p, v3Contact{store: s, ref: ref}, nil
+	return p, contact{store: s, ref: ref}, nil
 }
 
-type ledgerOwnerV3 struct {
-	store   *v3Context
+type ledgerOwner struct {
+	store   *storeContext
 	claimed bool
 }
 
-func (p V3Ledger) Claim(k peercred.Key, scope *peerpin.Scope) error {
-	if p.ledgerOwnerV3 == nil {
-		return ErrV3Owner
+func (p Ledger) Claim(k peercred.Key, scope *peerpin.Scope) error {
+	if p.ledgerOwner == nil {
+		return ErrOwner
 	}
 	s := p.store
 	s.mu.Lock()
@@ -60,7 +60,7 @@ func (p V3Ledger) Claim(k peercred.Key, scope *peerpin.Scope) error {
 
 // Read checks the complete stored image before exposing a short-lived
 // clone of the live ledger. Unpinned reads are for owner setup only.
-func (p V3Ledger) Read(
+func (p Ledger) Read(
 	pin *peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
 	return p.read(pin, false, inspect)
@@ -69,7 +69,7 @@ func (p V3Ledger) Read(
 // InspectContact checks the original snapshot including absence before
 // first enrollment. An empty slot is never authorization for a session,
 // a mutation or an ordinary pinned Read.
-func (p V3Ledger) InspectContact(
+func (p Ledger) InspectContact(
 	pin peerpin.Revision, inspect func(*peerstate.Ledger) error,
 ) error {
 	if pin.Contact != p.contact {
@@ -78,17 +78,17 @@ func (p V3Ledger) InspectContact(
 	return p.read(&pin, true, inspect)
 }
 
-func (p V3Ledger) read(
+func (p Ledger) read(
 	pin *peerpin.Revision, allowEmpty bool, inspect func(*peerstate.Ledger) error,
 ) error {
-	if p.ledgerOwnerV3 == nil {
-		return ErrV3Owner
+	if p.ledgerOwner == nil {
+		return ErrOwner
 	}
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed || s.closed || !s.key.SameActive(s.key) {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	table, err := s.pinTableLocked()
 	if err != nil {
@@ -112,23 +112,23 @@ func (p V3Ledger) read(
 
 // Required maintenance outlives handshake cancellation. The owner
 // checks the original context inside the serialized business decision.
-func (p V3Ledger) Apply(
+func (p Ledger) Apply(
 	pin *peerpin.Revision, edit func(*peerstate.Ledger) error,
 ) error {
-	if p.ledgerOwnerV3 == nil {
-		return ErrV3Owner
+	if p.ledgerOwner == nil {
+		return ErrOwner
 	}
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	// A failed maintenance transaction cannot leave route decisions
 	// running between release of the store and fencing the peer owner.
 	// The owner returns protocol refusals separately from store faults.
 	var editErr error
-	change := v3Change{pin: pin}
+	change := storeChange{pin: pin}
 	if edit != nil {
 		change.apply = func(l *peerstate.Ledger) error {
 			editErr = edit(l)
@@ -144,11 +144,11 @@ func (p V3Ledger) Apply(
 
 // Replace consumes a separately approved selection. Removing the
 // relationship also removes the authority to retry any of its IDs.
-func (p V3Ledger) Replace(
+func (p Ledger) Replace(
 	ctx context.Context, pin peerpin.Revision, before peerstate.PairRevision,
 	next attest.PublicIdentity,
 ) error {
-	if p.ledgerOwnerV3 == nil ||
+	if p.ledgerOwner == nil ||
 		p.contact != pin.Contact ||
 		pin.Number == 0 || pin.Identity != before.Remote {
 		return peerpin.ErrChanged
@@ -157,11 +157,11 @@ func (p V3Ledger) Replace(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed {
-		return ErrV3Closed
+		return ErrClosed
 	}
-	return s.updateLocked(ctx, v3Change{
+	return s.updateLocked(ctx, storeChange{
 		pin:     &pin,
-		replace: &v3Pin{contact: p.contact, identity: next, number: pin.Number + 1},
+		replace: &peerPin{contact: p.contact, identity: next, number: pin.Number + 1},
 		apply:   func(l *peerstate.Ledger) error { return l.Forget(before) },
 	})
 }

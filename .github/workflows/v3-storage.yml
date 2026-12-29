@@ -44,10 +44,10 @@ jobs:
       - name: Check production APIs and untagged client executables
         shell: bash
         run: |
-          go test -run '^TestV3ProductionBoundary$' ./pkg/client
+          go test -run '^TestProductionBoundary$' ./pkg/client
           (cd cmd/daemon && go test -run \
-            '^TestV3(IntegrationEndToEnd|Envelopes|PayloadSchemas|SignalEndsProcessWithStdinOpen|DaemonRequiresLocalRelayPolicy)$' .)
-          (cd cmd/tui && go test -run '^TestV3TerminalExecutable$' .)
+            '^Test(IntegrationEndToEnd|Envelopes|PayloadSchemas|SignalEndsProcessWithStdinOpen|DaemonRequiresLocalRelayPolicy)$' .)
+          (cd cmd/tui && go test -run '^TestTerminalExecutable$' .)
       - name: Check relay and broker deployments
         working-directory: cmd/relay
         run: go test -race -count=1 -tags kamune_v3_integration ./...
@@ -65,12 +65,12 @@ jobs:
           storage='SelectionReplacement|RejectForeignStores'
           storage="$storage|NoPromotionBeforeValidation|DarwinForeignMetadata"
           go test -race -tags kamune_v3_profile -count=1 \
-            -run "^TestV3($storage|Client|Keychain)" \
+            -run "^Test($storage|Client|Keychain)" \
             ./internal/engine ./pkg/client
           for module in cmd/daemon cmd/tui; do
             (cd "$module" && go vet -tags kamune_v3_profile ./... &&
               go test -race -tags kamune_v3_profile -count=1 \
-                -run '^TestV3Profile' .)
+                -run '^TestProfile' .)
           done
       - name: Prepare embedded assets for Bus Go tests
         working-directory: cmd/bus
@@ -100,7 +100,7 @@ jobs:
         if: runner.os == 'macOS'
         run: >-
           go test -tags kamune_v3_integration -run '^$'
-          -bench '^BenchmarkV3(Clients|ChatCapacity)$'
+          -bench '^Benchmark(Clients|ChatCapacity)$'
           -benchmem -benchtime=3x ./pkg/client
 
   window:
@@ -138,7 +138,7 @@ jobs:
           npm run check:profile --prefix frontend
           go build -tags kamune_v3_profile -o "$RUNNER_TEMP/bus-profile" .
           go vet -tags kamune_v3_profile ./...
-          go test -race -tags kamune_v3_profile -count=1 -run '^TestV3Profile' .
+          go test -race -tags kamune_v3_profile -count=1 -run '^TestProfile' .
       - name: Build the offline study and test the invitation QR code
         working-directory: cmd/bus/frontend
         run: |
@@ -148,4 +148,4 @@ jobs:
         run: |
           go vet -tags kamune_v3_integration,kamune_v3_window ./...
           go test -race -tags kamune_v3_integration,kamune_v3_window \
-            -run '^TestV3Window$' -count=1 .
+            -run '^TestWindow$' -count=1 .

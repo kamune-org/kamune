@@ -1,5 +1,5 @@
 // The desktop entry point checks these dialog types against the
-// generated V3Service bindings. The offline window uses a subset.
+// generated Service bindings. The offline window uses a subset.
 export type Mode = 'create' | 'reopen' | 'incognito';
 export type Choice = { selection_id: string; path: string };
 export type Ready = { profile_id: string; own_fingerprint: string; saved: boolean };
@@ -134,7 +134,7 @@ export type InvitationQuestion = {
   allow_private_peers: boolean;
 };
 
-export interface V3Service {
+export interface Service {
   Contacts(profile: string): Promise<{ contacts: Contact[] }>;
   Route(profile: string, contact: string, service: RouteService): Promise<RouteInfo>;
   SetRoute(route: Route): Promise<RouteInfo>;

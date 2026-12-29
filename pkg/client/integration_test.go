@@ -18,21 +18,21 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-func newClient(t *testing.T, keys V3Keychain) *V3Client {
+func newClient(t *testing.T, keys Keychain) *Client {
 	t.Helper()
 	a := require.New(t)
-	c, err := NewV3(t.Context(), Terminal, relayconn.PublicRelay(), keys)
+	c, err := New(t.Context(), Terminal, relayconn.PublicRelay(), keys)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
 	return c
 }
 
-func TestV3ClientSwitch(t *testing.T) {
+func TestClientSwitch(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	var account, saved string
-	c := newClient(t, V3Keychain{
+	c := newClient(t, Keychain{
 		Get: func(service, key string) (string, error) {
 			a.Equal("kamune-v3", service)
 			a.Equal(account, key)
@@ -50,7 +50,7 @@ func TestV3ClientSwitch(t *testing.T) {
 	other := filepath.Join(dir, "two")
 	pass := []byte("synthetic")
 	t.Setenv("KAMUNE_DB_PATH", path)
-	s, err := c.Select(V3StorageRequest{Mode: V3Create})
+	s, err := c.Select(StorageRequest{Mode: Create})
 	a.NoError(err)
 	t.Setenv("KAMUNE_DB_PATH", other)
 	first, err := s.Unlock(pass)
@@ -58,21 +58,21 @@ func TestV3ClientSwitch(t *testing.T) {
 	a.NoError(c.Remember(first, pass))
 	a.Equal(string(pass), saved)
 	_, err = c.Selection(s.ID())
-	a.ErrorIs(err, ErrV3Selection)
-	s, err = c.Select(V3StorageRequest{Mode: V3Create})
+	a.ErrorIs(err, ErrSelection)
+	s, err = c.Select(StorageRequest{Mode: Create})
 	a.NoError(err)
 	a.Equal(other, s.Path())
-	_, err = c.Select(V3StorageRequest{Mode: V3Create, Path: path})
+	_, err = c.Select(StorageRequest{Mode: Create, Path: path})
 	a.ErrorIs(err, os.ErrExist)
 	_, err = s.Unlock(pass)
-	a.ErrorIs(err, ErrV3Selection)
+	a.ErrorIs(err, ErrSelection)
 	_, err = os.Lstat(other)
 	a.ErrorIs(err, os.ErrNotExist)
 	a.Same(first, c.Active())
-	s, err = c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	s, err = c.Select(StorageRequest{Mode: Reopen, Path: path})
 	a.NoError(err)
 	_, err = s.Unlock([]byte("wrong"))
-	a.ErrorIs(err, ErrV3Unlock)
+	a.ErrorIs(err, ErrUnlock)
 	a.Same(first, c.Active())
 	remote, err := peercred.Generate()
 	a.NoError(err)
@@ -91,32 +91,32 @@ func TestV3ClientSwitch(t *testing.T) {
 	a.Error(first.Prompts().Answer(q.ID, true))
 	a.Error(reopened.Prompts().Answer(q.ID, true))
 	_, err = first.ForContact([16]byte{4})
-	a.ErrorIs(err, engine.ErrV3Closed)
-	s, err = c.Select(V3StorageRequest{Mode: V3Create, Path: other})
+	a.ErrorIs(err, engine.ErrClosed)
+	s, err = c.Select(StorageRequest{Mode: Create, Path: other})
 	a.NoError(err)
 	second, err := s.Unlock(pass)
 	a.NoError(err)
 	a.NotEqual(reopened.Identity(), second.Identity())
-	s, err = c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	s, err = c.Select(StorageRequest{Mode: Reopen, Path: path})
 	a.NoError(err)
 	_, err = s.Unlock([]byte("wrong"))
-	a.ErrorIs(err, ErrV3Unlock)
+	a.ErrorIs(err, ErrUnlock)
 	a.Same(second, c.Active())
 	current, err := s.UnlockSaved()
 	a.NoError(err)
 	a.Equal(first.Identity(), current.Identity())
 	a.NoError(c.Close())
-	_, err = c.Select(V3StorageRequest{Mode: V3Incognito})
-	a.ErrorIs(err, ErrV3Selection)
+	_, err = c.Select(StorageRequest{Mode: Incognito})
+	a.ErrorIs(err, ErrSelection)
 }
 
-func TestV3ClientRotationKeychain(t *testing.T) {
+func TestClientRotationKeychain(t *testing.T) {
 	a := require.New(t)
 	var saves, deletes int
 	var account string
-	c := newClient(t, V3Keychain{
+	c := newClient(t, Keychain{
 		Set: func(s, key, pass string) error {
-			a.Equal(v3KeychainService, s)
+			a.Equal(keychainService, s)
 			a.NotEmpty(key)
 			a.Equal("first", pass)
 			account = key
@@ -124,54 +124,54 @@ func TestV3ClientRotationKeychain(t *testing.T) {
 			return os.ErrPermission
 		},
 		Delete: func(s, key string) error {
-			a.Equal(v3KeychainService, s)
+			a.Equal(keychainService, s)
 			a.Equal(account, key)
 			deletes++
 			return os.ErrPermission
 		},
 	})
 	path := filepath.Join(t.TempDir(), "db")
-	choice, err := c.Select(V3StorageRequest{Mode: V3Create, Path: path})
+	choice, err := c.Select(StorageRequest{Mode: Create, Path: path})
 	a.NoError(err)
 	info, err := c.Submit(choice.ID(), []byte("old"), false, false)
 	a.NoError(err)
-	pending, err := c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	pending, err := c.Select(StorageRequest{Mode: Reopen, Path: path})
 	a.NoError(err)
 	_, err = c.ChangePassphrase(info.ProfileID, []byte("wrong"), []byte("first"), true)
-	a.ErrorIs(err, ErrV3Unlock)
+	a.ErrorIs(err, ErrUnlock)
 	a.Zero(saves)
 	a.Zero(deletes)
 	p := c.Active()
 	result, err := c.ChangePassphrase(info.ProfileID, []byte("old"), []byte("first"), true)
-	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrSameFileReopen) {
 		a.Zero(saves)
 		a.Zero(deletes)
 		return
 	}
 	a.NoError(err)
-	a.Equal(V3Rotation{Changed: true, Keychain: "failed"}, result)
+	a.Equal(Rotation{Changed: true, Keychain: "failed"}, result)
 	a.Same(p, c.Active())
 	_, err = pending.Unlock([]byte("first"))
-	a.ErrorIs(err, ErrV3Selection)
+	a.ErrorIs(err, ErrSelection)
 	result, err = c.ChangePassphrase(info.ProfileID, []byte("first"), []byte("second"), false)
 	a.NoError(err)
-	a.Equal(V3Rotation{Changed: true, Keychain: "failed"}, result)
+	a.Equal(Rotation{Changed: true, Keychain: "failed"}, result)
 	a.Equal(1, saves)
 	a.Equal(1, deletes)
-	reopen, err := c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	reopen, err := c.Select(StorageRequest{Mode: Reopen, Path: path})
 	a.NoError(err)
 	fresh, err := reopen.Unlock([]byte("second"))
 	a.NoError(err)
 	a.Equal(p.Identity(), fresh.Identity())
-	inc, err := c.Select(V3StorageRequest{Mode: V3Incognito})
+	inc, err := c.Select(StorageRequest{Mode: Incognito})
 	a.NoError(err)
 	active, err := c.Submit(inc.ID(), nil, false, false)
 	a.NoError(err)
 	_, err = c.ChangePassphrase(active.ProfileID, []byte("second"), []byte("third"), true)
-	a.ErrorIs(err, ErrV3Selection)
+	a.ErrorIs(err, ErrSelection)
 }
 
-func TestV3ClientStorageBoundary(t *testing.T) {
+func TestClientStorageBoundary(t *testing.T) {
 	a := require.New(t)
 	fresh := storageBoundary(t)
 	got, err := fresh.Pinned(t.Context(), [16]byte{1})

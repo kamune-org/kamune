@@ -14,7 +14,7 @@ import (
 	"github.com/kamune-org/kamune/internal/clienttest"
 )
 
-func TestV3ProfileTerminal(t *testing.T) {
+func TestProfileTerminal(t *testing.T) {
 	a := require.New(t)
 	binary := clienttest.ProfileBinary(t, "tui")
 	daemon := clienttest.ProfileBinary(t, "daemon")

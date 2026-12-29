@@ -14,7 +14,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func openTestOwner(t testing.TB, store engine.V3Owner) *localOwner {
+func openTestOwner(t testing.TB, store engine.Owner) *localOwner {
 	t.Helper()
 	a := require.New(t)
 	o, err := newLocalOwner(t.Context(), store.Key, store.Pins, store.Ledger, time.Minute)
@@ -29,11 +29,11 @@ func openTestOwner(t testing.TB, store engine.V3Owner) *localOwner {
 // Include both TCP roles, fresh handshakes, pin checks, generation
 // checks, pool rotation, attachment and clean detach. Exclude initial
 // store creation, first contact, mutual pairing and human delays.
-func BenchmarkV3DirectContinue(b *testing.B) {
+func BenchmarkDirectContinue(b *testing.B) {
 	for _, name := range []string{"incognito", "sealed"} {
 		b.Run(name, func(b *testing.B) {
-			dial := openTestOwner(b, v3Owners(b, name == "sealed")())
-			listen := openTestOwner(b, v3Owners(b, name == "sealed")())
+			dial := openTestOwner(b, owners(b, name == "sealed")())
+			listen := openTestOwner(b, owners(b, name == "sealed")())
 			x, y := directChat(b, dial, listen, "")
 			id := x.attached.id
 			pairDirect(b, x, y, establishPair)
@@ -84,10 +84,10 @@ func (p suspensionFault) Apply(pin *peerpin.Revision, edit func(*peerstate.Ledge
 	return err
 }
 
-func TestV3DirectFailedSuspensionOnDisk(t *testing.T) {
+func TestDirectFailedSuspensionOnDisk(t *testing.T) {
 	for _, after := range []bool{false, true} {
 		a := require.New(t)
-		open := v3Owners(t, true)
+		open := owners(t, true)
 		store := open()
 		dial, listen := testLocalOwner(t), openTestOwner(t, store)
 		x, y := directChat(t, dial, listen, "")
@@ -122,7 +122,7 @@ func TestV3DirectFailedSuspensionOnDisk(t *testing.T) {
 			a.Equal(after, rel.Markers[0] == 0)
 			a.Equal(before.Generation, rel.Generation)
 			a.True(before.Root == rel.Root)
-			a.Equal(pin.Identity, v3Current(t, store).Identity)
+			a.Equal(pin.Identity, currentRevision(t, store).Identity)
 			_, err = listen.begin(t.Context(), dialer, id, false)
 			a.ErrorIs(err, peerstate.ErrEligibility)
 			a.NoError(listen.shutdown())
@@ -131,19 +131,19 @@ func TestV3DirectFailedSuspensionOnDisk(t *testing.T) {
 	}
 }
 
-func TestV3DirectPairAndContinue(t *testing.T) {
+func TestOwnerDirectPairAndContinue(t *testing.T) {
 	for _, name := range []string{"incognito", "sealed"} {
 		t.Run(name, func(t *testing.T) {
-			left, right := v3Owners(t, name == "sealed")(), v3Owners(t, name == "sealed")()
+			left, right := owners(t, name == "sealed")(), owners(t, name == "sealed")()
 			dial, listen := openTestOwner(t, left), openTestOwner(t, right)
 			testDirectPairAndContinue(t, dial, listen)
 		})
 	}
 }
 
-func TestV3DirectReopenAndRevoke(t *testing.T) {
+func TestDirectReopenAndRevoke(t *testing.T) {
 	a := require.New(t)
-	openLeft, openRight := v3Owners(t, true), v3Owners(t, true)
+	openLeft, openRight := owners(t, true), owners(t, true)
 	left, right := openLeft(), openRight()
 	dial, listen := openTestOwner(t, left), openTestOwner(t, right)
 	x, y := directChat(t, dial, listen, "")
@@ -166,7 +166,7 @@ func TestV3DirectReopenAndRevoke(t *testing.T) {
 	a.True(first.Sessions[peerstate.ID(id)].Pool == next.Sessions[peerstate.ID(id)].Pool)
 	a.Equal(peerstate.Detached, next.Sessions[peerstate.ID(id)].State)
 	reverse, local := directChat(t, listen, dial, id)
-	current := v3Current(t, left)
+	current := currentRevision(t, left)
 	a.NotSame(pin.Scope, current.Scope)
 	a.Equal(pin.Identity, current.Identity)
 	reverse.interrupt()
@@ -181,7 +181,7 @@ func TestV3DirectReopenAndRevoke(t *testing.T) {
 	final := localState(t, dial)
 	a.Zero(final.Peers[pin.Identity].Generation)
 	a.True(final.Peers[pin.Identity].Root == (peerstate.Root{}))
-	a.Equal(pin.Identity, v3Current(t, left).Identity)
+	a.Equal(pin.Identity, currentRevision(t, left).Identity)
 	s := final.Sessions[peerstate.ID(id)]
 	a.True(s.Invalidated)
 	a.Equal(peerstate.Closed, s.State)
@@ -190,11 +190,11 @@ func TestV3DirectReopenAndRevoke(t *testing.T) {
 	a.ErrorIs(err, peerstate.ErrEligibility)
 }
 
-func TestV3ClientHistoryContinues(t *testing.T) {
+func TestClientHistoryContinues(t *testing.T) {
 	a := require.New(t)
-	store := v3Owners(t, false)()
+	store := owners(t, false)()
 	a.NoError(store.Ledger.EnableClient(1))
-	dial, listen := openTestOwner(t, store), openTestOwner(t, v3Owners(t, false)())
+	dial, listen := openTestOwner(t, store), openTestOwner(t, owners(t, false)())
 	x, y := directChat(t, dial, listen, "")
 	id := x.attached.id
 	a.NoError(x.send(chat, []byte("first")))

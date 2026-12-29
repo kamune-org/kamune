@@ -89,7 +89,7 @@ func TestReadCommandsDropsLongLineWhileReading(t *testing.T) {
 	var before, after runtime.MemStats
 	var seen int
 	runtime.ReadMemStats(&before)
-	err := readV3Commands(t.Context(), input, func(line []byte, large bool) bool {
+	err := readCommands(t.Context(), input, func(line []byte, large bool) bool {
 		seen++
 		if seen == 1 {
 			a.True(large)

@@ -25,7 +25,7 @@ type pinDriver struct {
 	paths         *pinPaths
 	policy        addressPolicy
 	mu            sync.Mutex
-	role          engine.V3BrokerRole
+	role          engine.BrokerRole
 	busy, stopped bool
 	trial         bool // dedicated reconnect attempt
 }
@@ -40,22 +40,22 @@ func (d *pinDriver) release(p *pinned) {
 	defer d.mu.Unlock()
 	if d.active == p {
 		d.active = nil
-		if d.starting == nil && d.role == engine.V3Listen {
+		if d.starting == nil && d.role == engine.Listen {
 			d.busy = false
 		}
 	}
 }
 
 func (d *pinDriver) connect(
-	caller context.Context, setup engine.V3BrokerSetup,
-) (*pinned, engine.V3BrokerQuestion, error) {
+	caller context.Context, setup engine.BrokerSetup,
+) (*pinned, engine.BrokerQuestion, error) {
 	return d.connectAfter(caller, setup, nil)
 }
 
 func (d *pinDriver) connectAfter(
-	caller context.Context, setup engine.V3BrokerSetup, previous <-chan struct{},
-) (*pinned, engine.V3BrokerQuestion, error) {
-	var none engine.V3BrokerQuestion
+	caller context.Context, setup engine.BrokerSetup, previous <-chan struct{},
+) (*pinned, engine.BrokerQuestion, error) {
+	var none engine.BrokerQuestion
 	d.mu.Lock()
 	if d.busy || d.stopped || previous != nil && previous != d.generation {
 		d.mu.Unlock()
@@ -72,7 +72,7 @@ func (d *pinDriver) connectAfter(
 	defer func() {
 		cancel()
 		d.mu.Lock()
-		if d.active == nil && d.role == engine.V3Listen {
+		if d.active == nil && d.role == engine.Listen {
 			d.busy = false
 		}
 		d.starting = nil
@@ -115,8 +115,8 @@ func (d *pinDriver) connectAfter(
 // Adoption ends the ticket context even on success.
 func (p *pinFlight) flights(
 	caller context.Context, probe [][]byte,
-) (engine.V3BrokerQuestion, error) {
-	var none engine.V3BrokerQuestion
+) (engine.BrokerQuestion, error) {
+	var none engine.BrokerQuestion
 	x, e := p.timer, p.driver.endpoint
 	s := x.attempt.state
 	ticket := p.exchange.WireContext()
@@ -156,9 +156,9 @@ func (p *pinFlight) flights(
 }
 
 func pinAttempt(
-	s *channelSetup, role engine.V3BrokerRole,
-) engine.V3BrokerAttempt {
-	return engine.V3BrokerAttempt{
+	s *channelSetup, role engine.BrokerRole,
+) engine.BrokerAttempt {
+	return engine.BrokerAttempt{
 		Local: s.route.local, Remote: s.route.remote, Socket: s.route.socket,
 		Attempt: s.id, Role: role,
 	}
@@ -170,9 +170,9 @@ type pinFlight struct {
 	redacted
 	timer    *setupTimer
 	driver   *pinDriver
-	exchange engine.V3BrokerExchange
-	attempt  engine.V3BrokerAttempt
-	permit   engine.V3BrokerConfirm
+	exchange engine.BrokerExchange
+	attempt  engine.BrokerAttempt
+	permit   engine.BrokerConfirm
 }
 
 type pinProof struct {
@@ -210,8 +210,8 @@ func (p *pinFlight) paused() (pinProof, error) {
 	}, nil
 }
 
-func (p *pinFlight) confirm() ([][]byte, engine.V3BrokerQuestion, error) {
-	var none engine.V3BrokerQuestion
+func (p *pinFlight) confirm() ([][]byte, engine.BrokerQuestion, error) {
+	var none engine.BrokerQuestion
 	proof, err := p.paused()
 	if err != nil {
 		return nil, none, err

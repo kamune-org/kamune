@@ -14,11 +14,11 @@
     RouteInfo,
     RouteService,
     Update,
-    V3Service,
+    Service,
   } from './storage';
 
   // Mount one view per selected profile and contact.
-  let { service, profile, contact }: { service: V3Service; profile: string; contact: string } =
+  let { service, profile, contact }: { service: Service; profile: string; contact: string } =
     $props();
   let address = $state('127.0.0.1:0');
   let listen = $state(true);

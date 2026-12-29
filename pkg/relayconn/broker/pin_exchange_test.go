@@ -20,7 +20,7 @@ type pinMatchSet struct {
 	redacted
 	l, d   *pinned
 	lh, dh *registrationHandle
-	remote engine.V3Owner
+	remote engine.Owner
 	addr   netip.AddrPort
 }
 
@@ -32,10 +32,10 @@ func (l inviting) matchInvitation(t testing.TB, ctx context.Context, addr netip.
 	a.NoError(l.await(ctx, h, true))
 	text, _, err := l.share(h)
 	a.NoError(err)
-	remote, err := engine.V3TestMemory()
+	remote, err := engine.TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(remote.Close()) })
-	goal := pinTarget(t, l.service.local, engine.V3Dial)
+	goal := pinTarget(t, l.service.local, engine.Dial)
 	driver := pinEndpoint(t, testSocket(t, l.n, addr), l.service.local, goal.Role)
 	d, dh, err := driver.redeemOn(ctx, remote.Brokers, goal, l.service.signer.Identity(), l.local.Key.Identity(), text, true)
 	a.NoError(err)
@@ -47,7 +47,7 @@ func (l inviting) matchInvitation(t testing.TB, ctx context.Context, addr netip.
 
 // Observe the authenticated association before transferring it.
 // The assertion compares the actual KCP handoff to the decoded reply.
-func pinWanted(t testing.TB, p *pinned, h *registrationHandle, role peer.V3BrokerRole, expected attest.PublicIdentity) peer.V3BrokerMatch {
+func pinWanted(t testing.TB, p *pinned, h *registrationHandle, role peer.BrokerRole, expected attest.PublicIdentity) peer.BrokerMatch {
 	t.Helper()
 	a := require.New(t)
 	o := p.owner
@@ -57,11 +57,11 @@ func pinWanted(t testing.TB, p *pinned, h *registrationHandle, role peer.V3Broke
 	a.True(ok)
 	a.EqualValues(useOnce, v.use)
 	m := v.response
-	want := peer.V3BrokerMatch{
+	want := peer.BrokerMatch{
 		Create: h.create, Channel: p.channel.Channel, Role: role,
 		Reference: m.ref.value, Match: m.match.value, Instance: m.instance.value,
 	}
-	if role == peer.V3BrokerDial {
+	if role == peer.BrokerDial {
 		digest, err := expected.PeerFingerprint()
 		a.NoError(err)
 		want.HasInviter, want.Inviter, want.Expected = true, digest, expected
@@ -71,7 +71,7 @@ func pinWanted(t testing.TB, p *pinned, h *registrationHandle, role peer.V3Broke
 
 type pinStreams struct {
 	redacted
-	left, right peer.V3BrokerStream
+	left, right peer.BrokerStream
 }
 
 func (s pinStreams) exchange(t testing.TB, ctx context.Context) {
@@ -88,8 +88,8 @@ func (s pinStreams) exchange(t testing.TB, ctx context.Context) {
 func (q pinMatchSet) open(t testing.TB, ctx context.Context, paths *pinPaths, identity attest.PublicIdentity) pinStreams {
 	t.Helper()
 	a := require.New(t)
-	wantL := pinWanted(t, q.l, q.lh, peer.V3BrokerListen, attest.PublicIdentity{})
-	wantD := pinWanted(t, q.d, q.dh, peer.V3BrokerDial, identity)
+	wantL := pinWanted(t, q.l, q.lh, peer.BrokerListen, attest.PublicIdentity{})
+	wantD := pinWanted(t, q.d, q.dh, peer.BrokerDial, identity)
 	a.True(wantL.Match == wantD.Match && wantL.Instance == wantD.Instance)
 	a.True(wantL.Channel != wantD.Channel && wantL.Reference != wantD.Reference)
 	slot, err := paths.admit(ctx, q.l, q.lh)

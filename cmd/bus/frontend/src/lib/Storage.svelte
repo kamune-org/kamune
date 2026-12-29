@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import type { Choice, Mode, Ready, V3Service } from './storage';
+  import type { Choice, Mode, Ready, Service } from './storage';
 
   let {
     service,
     onReady,
   }: {
-    service: Pick<V3Service, 'Select' | 'Cancel' | 'Submit'>;
+    service: Pick<Service, 'Select' | 'Cancel' | 'Submit'>;
     onReady: (result: Ready, saveFailed: boolean, mode: Mode) => void;
   } = $props();
   let mode = $state<Mode>('reopen');

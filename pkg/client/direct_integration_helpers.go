@@ -5,13 +5,13 @@ package client
 import "testing"
 
 // Test harness only. Neither adapter exposes socket failure as a command.
-func (c *V3Client) V3TestDropDirect(profile, id string) error {
+func (c *Client) TestDropDirect(profile, id string) error {
 	if !testing.Testing() {
-		return ErrV3Chat
+		return ErrChat
 	}
 	x, err := c.lookup(profile, id)
 	if err != nil || x.direct == nil || x.wire.Load() == nil {
-		return ErrV3Chat
+		return ErrChat
 	}
 	return x.direct.DropSocket()
 }

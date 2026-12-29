@@ -1,6 +1,6 @@
 <script lang="ts">
   import Fingerprint from './Fingerprint.svelte';
-  import type { Settings, History, V3Service } from './storage';
+  import type { Settings, History, Service } from './storage';
 
   import Passphrase from './Passphrase.svelte';
 
@@ -11,7 +11,7 @@
     revision,
     reopen,
   }: {
-    service: V3Service;
+    service: Service;
     profile: string;
     persistent: boolean;
     revision: number;

@@ -14,35 +14,35 @@ import (
 	"github.com/kamune-org/kamune/internal/peerpin"
 )
 
-var ErrV3SamePassphrase = errors.New("choose a different passphrase")
+var ErrSamePassphrase = errors.New("choose a different passphrase")
 
 // publish reports whether the namespace switch happened, even if
 // syncing or rechecking the directory subsequently fails.
-type v3RotationStage struct {
+type rotationStage struct {
 	file    *os.File
 	info    os.FileInfo
 	publish func() (bool, error)
 	finish  func(bool) error
 }
 
-func (f *V3File) Rotate(
-	ctx context.Context, o *V3Owner, old, next []byte,
-) (*V3File, error) {
-	return f.rotate(ctx, o, old, next, stageV3Rotation)
+func (f *File) Rotate(
+	ctx context.Context, o *Owner, old, next []byte,
+) (*File, error) {
+	return f.rotate(ctx, o, old, next, stageRotation)
 }
 
-func (f *V3File) rotate(
-	ctx context.Context, o *V3Owner, old, next []byte,
-	stage func(*V3File) (*v3RotationStage, error),
-) (*V3File, error) {
+func (f *File) rotate(
+	ctx context.Context, o *Owner, old, next []byte,
+	stage func(*File) (*rotationStage, error),
+) (*File, error) {
 	if f == nil || o == nil || o.file != f {
-		return nil, ErrV3Changed
+		return nil, ErrChanged
 	}
 	if len(old) == 0 || len(next) == 0 {
-		return nil, ErrV3Passphrase
+		return nil, ErrPassphrase
 	}
 	if bytes.Equal(old, next) {
-		return nil, ErrV3SamePassphrase
+		return nil, ErrSamePassphrase
 	}
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func (f *V3File) rotate(
 	defer s.mu.Unlock()
 	db, ok := s.db.(*bolt.DB)
 	if s.closed || !ok {
-		return nil, ErrV3Closed
+		return nil, ErrClosed
 	}
 	if err := f.CheckPath(); err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func (f *V3File) rotate(
 	if _, err := s.pinTableLocked(); err != nil {
 		return nil, err
 	}
-	state, secrets, err := unlockV3(db, old)
+	state, secrets, err := unlock(db, old)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (f *V3File) rotate(
 	secrets.discard()
 	if !same {
 		s.stopPairUse()
-		return nil, ErrV3Changed
+		return nil, ErrChanged
 	}
 
 	staged, err := stage(f)
@@ -83,7 +83,7 @@ func (f *V3File) rotate(
 		return nil, err
 	}
 	fresh, err := bolt.Open(staged.file.Name(), 0600, &bolt.Options{
-		Timeout: 5 * time.Second, MaxSize: v3BootstrapLimit,
+		Timeout: 5 * time.Second, MaxSize: bootstrapLimit,
 		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
 			return staged.file, nil
 		},
@@ -91,7 +91,7 @@ func (f *V3File) rotate(
 	if err != nil {
 		return nil, errors.Join(err, staged.finish(false))
 	}
-	replacement := &V3File{path: f.path, v3FileBinding: v3FileBinding{
+	replacement := &File{path: f.path, fileBinding: fileBinding{
 		info: staged.info, state: state,
 	}}
 	pins, err := s.reencrypt(fresh, replacement, next)
@@ -117,10 +117,10 @@ func (f *V3File) rotate(
 	return replacement, nil
 }
 
-func (s *v3Context) reencrypt(
-	db *bolt.DB, f *V3File, next []byte,
-) (v3PinCipher, error) {
-	var zero v3PinCipher
+func (s *storeContext) reencrypt(
+	db *bolt.DB, f *File, next []byte,
+) (pinCipher, error) {
+	var zero pinCipher
 	wire, err := s.key.Identity().MarshalBinary()
 	if err != nil {
 		return zero, err
@@ -134,7 +134,7 @@ func (s *v3Context) reencrypt(
 		if err := s.checkLedger(table, s.ledger); err != nil {
 			return err
 		}
-		h := v3Header{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
+		h := storeHeader{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
 		open := func(k string) ([]byte, error) {
 			return s.pins.cipher.DecryptWithAD(b.Get([]byte(k)), h.ad(k, wire))
 		}
@@ -148,7 +148,7 @@ func (s *v3Context) reencrypt(
 			return err
 		}
 		defer clear(ml)
-		snapshot := v3Snapshot{
+		snapshot := storeSnapshot{
 			id: h.id, ed: ed, ml: ml, pins: table,
 			ledger: s.ledger, services: s.services, client: &s.client,
 		}
@@ -157,7 +157,7 @@ func (s *v3Context) reencrypt(
 			if err := snapshot.write(dst, next); err != nil {
 				return err
 			}
-			f.image = v3Image(dst.Bucket([]byte(v3Bucket)))
+			f.image = storeImage(dst.Bucket([]byte(storeBucket)))
 			return nil
 		})
 	})
@@ -167,13 +167,13 @@ func (s *v3Context) reencrypt(
 	if err := db.Sync(); err != nil {
 		return zero, err
 	}
-	state, secrets, err := unlockV3(db, next)
+	state, secrets, err := unlock(db, next)
 	if err != nil {
 		return zero, err
 	}
 	defer secrets.discard()
 	if state != f.state || secrets.image != f.image {
-		return zero, ErrV3Changed
+		return zero, ErrChanged
 	}
 	return secrets.pins, nil
 }

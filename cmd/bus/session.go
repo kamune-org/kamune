@@ -11,17 +11,17 @@ import (
 )
 
 // Bind only the service. Keep profile ownership outside Wails.
-type v3Session struct {
-	*window.V3Service
-	profiles *client.V3Client
+type session struct {
+	*window.Service
+	profiles *client.Client
 }
 
-func newV3Service(
+func newService(
 	ctx context.Context, relay relayconn.Client,
-) (*v3Session, error) {
-	c, err := client.NewV3(ctx, client.Bus, relay, v3Keys())
+) (*session, error) {
+	c, err := client.New(ctx, client.Bus, relay, keys())
 	if err != nil {
 		return nil, err
 	}
-	return &v3Session{V3Service: window.New(ctx, c), profiles: c}, nil
+	return &session{Service: window.New(ctx, c), profiles: c}, nil
 }

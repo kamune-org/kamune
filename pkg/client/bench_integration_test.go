@@ -18,7 +18,7 @@ import (
 // unlocking, setup for the selected operation and final teardown. Timing
 // includes both client owners, their durable writes and event delivery.
 // Test approvals are immediate. No user decision time is measured.
-func BenchmarkV3Clients(b *testing.B) {
+func BenchmarkClients(b *testing.B) {
 	for _, operation := range []string{"PairTCP", "ContinueUDP", "RecoverTCP"} {
 		b.Run(operation, func(b *testing.B) {
 			b.ReportAllocs()
@@ -37,10 +37,10 @@ func measureClients(b *testing.B, operation string) {
 	defer cancel()
 	dir := b.TempDir()
 	open := func(app uint8, name string) managedChat {
-		c, err := client.NewV3(ctx, app, relayconn.PublicRelay(), client.V3Keychain{})
+		c, err := client.New(ctx, app, relayconn.PublicRelay(), client.Keychain{})
 		a.NoError(err)
-		ui := selectProfile(b, ctx, c, client.V3StorageRequest{
-			Mode: client.V3Create, Path: filepath.Join(dir, name),
+		ui := selectProfile(b, ctx, c, client.StorageRequest{
+			Mode: client.Create, Path: filepath.Join(dir, name),
 		})
 		return managedChat{c: c, ui: ui}
 	}
@@ -106,7 +106,7 @@ func measureContinuation(b *testing.B, x, y *managedChat) {
 	before := attach(x, y, "new")
 	measuredMessage(b, x, y)
 	for _, m := range []*managedChat{x, y} {
-		a.NoError(m.c.V3TestDropDirect(m.h.ProfileID, m.h.ChatID))
+		a.NoError(m.c.TestDropDirect(m.h.ProfileID, m.h.ChatID))
 	}
 	x.next(b, "interrupted")
 	y.next(b, "interrupted")
@@ -118,7 +118,7 @@ func measureContinuation(b *testing.B, x, y *managedChat) {
 
 func measuredMessage(b *testing.B, from, to *managedChat) {
 	a := require.New(b)
-	err := from.c.ChatCommand(client.V3ChatCommand{
+	err := from.c.ChatCommand(client.ChatCommand{
 		ProfileID: from.h.ProfileID, ChatID: from.h.ChatID,
 		Action: "send", Text: "client benchmark",
 	})

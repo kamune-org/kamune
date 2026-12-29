@@ -76,7 +76,7 @@ func stdioClient(t *testing.T, ctx context.Context, binary string, pool *clientt
 	a := require.New(t)
 	cmd := exec.CommandContext(ctx, binary)
 	if pool != nil {
-		cmd = exec.CommandContext(ctx, binary, "-test.run=^TestV3StdioPeer$")
+		cmd = exec.CommandContext(ctx, binary, "-test.run=^TestStdioPeer$")
 		cmd.Env = append(os.Environ(), "KAMUNE_TEST_STDIO=1")
 	}
 	cmd.Stderr = os.Stderr
@@ -102,7 +102,7 @@ func stdioClient(t *testing.T, ctx context.Context, binary string, pool *clientt
 	return d
 }
 
-func TestV3PersistentBusDaemon(t *testing.T) {
+func TestPersistentBusDaemon(t *testing.T) {
 	a := require.New(t)
 	binary := filepath.Join(t.TempDir(), "peer.test.exe")
 	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, "-tags", "kamune_v3_integration", ".")
@@ -151,7 +151,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 	installation := strings.Repeat("12", 16)
 	bc, dc := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
 	var firstID, recoveryID string
-	var oldBus, oldDaemon client.V3Ready
+	var oldBus, oldDaemon client.Ready
 	phases := []string{"create", "reopen"}
 	if recovery && service == "broker" {
 		phases = []string{"create", "decline", "reopen"}
@@ -179,7 +179,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				go func() { done <- broker.TestServe(life, pool.Sockets[clienttest.BrokerAddress], signer.Broker()) }()
 				t.Cleanup(func() { stop(); a.ErrorIs(<-done, context.Canceled) })
 			}
-			b, err := newV3Service(ctx, relay.Client)
+			b, err := newService(ctx, relay.Client)
 			a.NoError(err)
 			t.Cleanup(func() { a.NoError(b.ServiceShutdown()) })
 			choice, err := b.Select(mode, filepath.Join(dir, "bus"))
@@ -189,18 +189,18 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			if pool != nil {
 				pool.Install(b.profiles)
 			}
-			var sel window.V3Choice
+			var sel window.Choice
 			d.call("open_storage", args{"mode": mode, "path": filepath.Join(dir, "daemon")}, "response", &sel)
-			var dr client.V3Ready
+			var dr client.Ready
 			d.call("submit_passphrase", args{"selection_id": sel.ID, "passphrase": pass,
 				"use_keychain": false, "save_to_keychain": false}, "ready", &dr)
 			bp, dp := br.ProfileID, dr.ProfileID
-			bRoute := client.V3Route{ProfileID: bp, ContactID: bc, Service: service, Installation: installation, Address: address}
+			bRoute := client.Route{ProfileID: bp, ContactID: bc, Service: service, Installation: installation, Address: address}
 			dRoute := bRoute
 			dRoute.ProfileID, dRoute.ContactID = dp, dc
 			key := args{"profile_id": dp, "contact_id": dc, "service": service}
-			var bh, dh client.V3ChatHandle
-			busNext := func(kind string) client.V3ChatEvent {
+			var bh, dh client.ChatHandle
+			busNext := func(kind string) client.ChatEvent {
 				t.Helper()
 				e, err := b.NextChat(bp, bh.ChatID)
 				a.NoError(err)
@@ -209,9 +209,9 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				a.Equal(kind, e.Kind)
 				return e
 			}
-			daemonNext := func(kind string) client.V3ChatEvent {
+			daemonNext := func(kind string) client.ChatEvent {
 				t.Helper()
-				var e client.V3ChatEvent
+				var e client.ChatEvent
 				d.read("chat_update", &e)
 				a.Equal(dh.ChatID, e.ChatID)
 				a.Equal(dc, e.ContactID)
@@ -219,11 +219,11 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				return e
 			}
 			busCmd := func(action, request, text string) error {
-				return b.ChatCommand(client.V3ChatCommand{ProfileID: bp, ChatID: bh.ChatID, Action: action, RequestID: request, Text: text})
+				return b.ChatCommand(client.ChatCommand{ProfileID: bp, ChatID: bh.ChatID, Action: action, RequestID: request, Text: text})
 			}
 			daemonCmd := func(action, request, text string) {
 				t.Helper()
-				d.call("chat_command", client.V3ChatCommand{ProfileID: dp, ChatID: dh.ChatID, Action: action, RequestID: request, Text: text}, "response", nil)
+				d.call("chat_command", client.ChatCommand{ProfileID: dp, ChatID: dh.ChatID, Action: action, RequestID: request, Text: text}, "response", nil)
 			}
 			if mode == "create" || recovery && phase != "restored" {
 				purpose := ""
@@ -244,7 +244,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 					a.True(list.Contacts[0].Paired)
 					a.False(list.Contacts[0].Eligible)
 				}
-				q, err := b.BeginInvitation(client.V3InvitationRequest{Pairing: purpose, ProfileID: bp, ContactID: bc, Installation: installation,
+				q, err := b.BeginInvitation(client.InvitationRequest{Pairing: purpose, ProfileID: bp, ContactID: bc, Installation: installation,
 					Address: address, Deployment: base64.StdEncoding.EncodeToString(raw), Issue: true, Expires: time.Now().Unix() + 3600}, "")
 				a.NoError(err)
 				bh, err = b.ConfirmInvitation(bp, q.ID, true)
@@ -252,12 +252,12 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				busNext("invitation_ready")
 				link, err := b.ShareInvitation(bp, bh.ChatID)
 				a.NoError(err)
-				var question client.V3InvitationQuestion
+				var question client.InvitationQuestion
 				d.call("begin_invitation", args{"pairing": purpose, "profile_id": dp, "contact_id": dc, "installation": installation, "address": "",
 					"deployment": base64.StdEncoding.EncodeToString(raw), "issue": false, "expires": 0, "allow_private_peers": false, "link": link}, "response", &question)
 				a.Equal(br.OwnFingerprint, question.Inviter)
 				d.call("confirm_invitation", args{"profile_id": dp, "request_id": question.ID, "accepted": true}, "response", &dh)
-				var comparison window.V3Comparison
+				var comparison window.Comparison
 				d.read("verify_peer", &comparison)
 				a.Equal(br.OwnFingerprint, comparison.Peer)
 				d.call("verify_response", args{"request_id": comparison.ID, "accepted": true}, "response", nil)
@@ -287,11 +287,11 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 					recoveryID = l.SessionID
 					_, err = b.SetRoute(bRoute)
 					a.Error(err)
-					_, err = b.OpenDirectUDP(client.V3DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: "127.0.0.1:0", Peer: "127.0.0.1:9", Listen: true})
+					_, err = b.OpenDirectUDP(client.DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: "127.0.0.1:0", Peer: "127.0.0.1:9", Listen: true})
 					a.Error(err)
 					daemonCmd("replace_pair", "", "")
 					x, y := busNext("replace_request"), daemonNext("replace_request")
-					a.ErrorIs(busCmd("approve_pair", x.RequestID, ""), client.ErrV3Selection)
+					a.ErrorIs(busCmd("approve_pair", x.RequestID, ""), client.ErrSelection)
 					a.NoError(busCmd("approve_replace", x.RequestID, ""))
 					daemonCmd("approve_replace", y.RequestID, "")
 					busNext("paired")
@@ -321,9 +321,9 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				busNext("paired")
 				daemonNext("paired")
 				_, err = b.StartPaired(bp, bc, service, true)
-				a.ErrorIs(err, client.ErrV3Selection)
+				a.ErrorIs(err, client.ErrSelection)
 				if recovery && service == "broker" {
-					var q client.V3RevokeQuestion
+					var q client.RevokeQuestion
 					d.call("revoke_pair", args{"profile_id": dp, "contact_id": dc}, "response", &q)
 					d.call("confirm_revocation", args{"profile_id": dp, "request_id": q.ID, "accepted": true}, "response", nil)
 					return
@@ -340,13 +340,13 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				}
 				bi, err := b.SetRoute(bRoute)
 				a.NoError(err)
-				var di client.V3RouteInfo
+				var di client.RouteInfo
 				d.call("set_route", dRoute, "response", &di)
 				a.NotEqual(bi.Listen, di.Listen)
 				a.NoError(busCmd("close", "", ""))
 				// RFC009 §9. The relay can lose the last forwarded frame.
 				// Only a received authenticated close ends the remote chat.
-				var end client.V3ChatEvent
+				var end client.ChatEvent
 				d.read("chat_update", &end)
 				a.Equal(dh.ChatID, end.ChatID)
 				if service == "relay" && end.Kind == "interrupted" {
@@ -361,18 +361,18 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a.Equal(oldBus.OwnFingerprint, br.OwnFingerprint)
 			a.Equal(oldDaemon.OwnFingerprint, dr.OwnFingerprint)
 			_, err = b.Contacts(oldBus.ProfileID)
-			a.ErrorIs(err, client.ErrV3Selection)
+			a.ErrorIs(err, client.ErrSelection)
 			contacts, err := b.Contacts(bp)
 			a.NoError(err)
-			a.Equal([]client.V3Contact{{ContactID: bc, Peer: dr.OwnFingerprint, Paired: true, Eligible: true}}, contacts.Contacts)
-			var peers client.V3Contacts
+			a.Equal([]client.Contact{{ContactID: bc, Peer: dr.OwnFingerprint, Paired: true, Eligible: true}}, contacts.Contacts)
+			var peers client.Contacts
 			d.call("get_contacts", args{"profile_id": dp}, "response", &peers)
-			a.Equal([]client.V3Contact{{ContactID: dc, Peer: br.OwnFingerprint, Paired: true, Eligible: true}}, peers.Contacts)
+			a.Equal([]client.Contact{{ContactID: dc, Peer: br.OwnFingerprint, Paired: true, Eligible: true}}, peers.Contacts)
 			bc, dc := contacts.Contacts[0].ContactID, peers.Contacts[0].ContactID
 			if direct || phase == "restored" {
 				const local = "127.0.0.1:0"
-				br := client.V3DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: local, Peer: "127.0.0.1:9", Listen: true}
-				dr := client.V3DirectUDPRequest{ProfileID: dp, ContactID: dc, Local: local}
+				br := client.DirectUDPRequest{ProfileID: bp, ContactID: bc, Local: local, Peer: "127.0.0.1:9", Listen: true}
+				dr := client.DirectUDPRequest{ProfileID: dp, ContactID: dc, Local: local}
 				bh, err = b.OpenDirectUDP(br)
 				a.NoError(err)
 				dr.Peer = bh.Address
@@ -384,13 +384,13 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 				a.NotEqual(recoveryID, x.SessionID)
 				a.NoError(busCmd("send", "", "on direct UDP"))
 				a.Equal("on direct UDP", string(daemonNext("message").Data))
-				a.NoError(b.profiles.V3TestDropDirect(bp, bh.ChatID))
+				a.NoError(b.profiles.TestDropDirect(bp, bh.ChatID))
 				_, err = io.WriteString(d.in, "drop_direct "+dp+" "+dh.ChatID+"\n")
 				a.NoError(err)
 				busNext("interrupted")
 				daemonNext("interrupted")
-				_, err = b.OpenChat(client.V3ChatRequest{ProfileID: bp, ContactID: bc, Address: local, Listen: true, Previous: bh.ChatID})
-				a.ErrorIs(err, client.ErrV3Chat)
+				_, err = b.OpenChat(client.ChatRequest{ProfileID: bp, ContactID: bc, Address: local, Listen: true, Previous: bh.ChatID})
+				a.ErrorIs(err, client.ErrChat)
 				dr.Listen, dr.Previous = true, dh.ChatID
 				d.call("open_direct_udp", dr, "response", &dh)
 				br.Listen, br.Previous, br.Peer = false, bh.ChatID, dh.Address
@@ -418,7 +418,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			bi, err := b.Route(bp, bc, service)
 			a.NoError(err)
 			a.Equal(bRoute, bi.Route)
-			var di client.V3RouteInfo
+			var di client.RouteInfo
 			d.call("get_route", key, "response", &di)
 			a.Equal(dRoute, di.Route)
 			a.NotEqual(bi.Listen, di.Listen)
@@ -466,9 +466,9 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a.Equal(x.SessionID, bNew.SessionID)
 			a.Equal(x.SessionID, dNew.SessionID)
 			a.NotEqual(x.RequestID, bNew.RequestID)
-			a.ErrorIs(busCmd("send_paired", x.RequestID, "late"), client.ErrV3Chat)
-			a.ErrorIs(busCmd("send", "", "unscoped"), client.ErrV3Chat)
-			disable := client.V3Route{ProfileID: bp, ContactID: bc, Service: service}
+			a.ErrorIs(busCmd("send_paired", x.RequestID, "late"), client.ErrChat)
+			a.ErrorIs(busCmd("send", "", "unscoped"), client.ErrChat)
+			disable := client.Route{ProfileID: bp, ContactID: bc, Service: service}
 			_, err = b.SetRoute(disable)
 			a.NoError(err)
 			disable.ProfileID, disable.ContactID = dp, dc
@@ -477,9 +477,9 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a.Equal("after disabling", string(busNext("message").Data))
 			bhisto, err := b.History(bp)
 			a.NoError(err)
-			var dhisto client.V3History
+			var dhisto client.History
 			d.call("get_history", args{"profile_id": dp}, "response", &dhisto)
-			for _, h := range []client.V3History{bhisto, dhisto} {
+			for _, h := range []client.History{bhisto, dhisto} {
 				a.Len(h.Conversations, 2)
 				a.Equal(firstID, h.Conversations[0].SessionID)
 				a.Equal(x.SessionID, h.Conversations[1].SessionID)
@@ -496,14 +496,14 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			busNext("route_disabled")
 			daemonNext("route_disabled")
 			_, err = b.StartPaired(bp, bc, service, true)
-			a.ErrorIs(err, client.ErrV3Selection)
+			a.ErrorIs(err, client.ErrSelection)
 			_, err = b.SetRoute(bRoute)
 			a.NoError(err)
 			// Disable a pending registration, then immediately re-enable
 			// it. The old attempt must remain canceled.
 			if bi.Listen || service == "broker" {
 				startBus()
-				_, err = b.SetRoute(client.V3Route{
+				_, err = b.SetRoute(client.Route{
 					ProfileID: bp, ContactID: bc, Service: service,
 				})
 				a.NoError(err)
@@ -522,7 +522,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a.NoError(b.ConfirmRevocation(bp, q.ID, true))
 			contacts, err = b.Contacts(bp)
 			a.NoError(err)
-			a.Equal([]client.V3Contact{{ContactID: bc, Peer: dr.OwnFingerprint}}, contacts.Contacts)
+			a.Equal([]client.Contact{{ContactID: bc, Peer: dr.OwnFingerprint}}, contacts.Contacts)
 			_, err = b.StartPaired(bp, bc, service, true)
 			a.Error(err)
 		})

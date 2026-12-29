@@ -36,7 +36,7 @@ func pairedFixture(t testing.TB, lowListens, pairOnly bool) (pairFixture, *pairi
 	return f, c
 }
 
-func (l inviting) openRoute(t testing.TB, local chatLocal, role engine.V3BrokerRole, addr string) *pinned {
+func (l inviting) openRoute(t testing.TB, local chatLocal, role engine.BrokerRole, addr string) *pinned {
 	t.Helper()
 	target := pinTarget(t, l.service.local, role)
 	target.Automatic = true
@@ -46,7 +46,7 @@ func (l inviting) openRoute(t testing.TB, local chatLocal, role engine.V3BrokerR
 	return p
 }
 
-func (p *pinned) routeFor(t testing.TB, local, remote chatLocal) peer.V3BrokerRoute {
+func (p *pinned) routeFor(t testing.TB, local, remote chatLocal) peer.BrokerRoute {
 	t.Helper()
 	target := pinTarget(t, p.owner.route.remote, p.driver.role)
 	q, err := p.selectRoute(t.Context(), local.peers, remote.id, target)
@@ -55,7 +55,7 @@ func (p *pinned) routeFor(t testing.TB, local, remote chatLocal) peer.V3BrokerRo
 	return q
 }
 
-func routeOrder(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRouteOrder {
+func routeOrder(t testing.TB, choice peer.BrokerRoute) peer.BrokerRouteOrder {
 	t.Helper()
 	q, err := choice.Order(timedPairCtx(t))
 	require.New(t).NoError(err)
@@ -63,7 +63,7 @@ func routeOrder(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRouteOrder
 	return q
 }
 
-func (p *pinned) deriveRoute(t testing.TB, choice peer.V3BrokerRoute) peer.V3BrokerRID {
+func (p *pinned) deriveRoute(t testing.TB, choice peer.BrokerRoute) peer.BrokerRID {
 	t.Helper()
 	a := require.New(t)
 	prep, err := p.prepareRoute(routeOrder(t, choice))
@@ -109,7 +109,7 @@ func TestPinnedRouteDirections(t *testing.T) {
 			a := require.New(t)
 			f, c := pairedFixture(t, tc.lowListens, tc.pairOnly)
 			l, d := f.listen, f.dial
-			goal := pinTarget(t, f.l.service.local, engine.V3Dial)
+			goal := pinTarget(t, f.l.service.local, engine.Dial)
 			want := errLimit
 			if tc.pairOnly {
 				// A closed peer stream releases its dedicated socket. Join
@@ -119,10 +119,10 @@ func TestPinnedRouteDirections(t *testing.T) {
 			}
 			_, err := c.redeemer.p.selectRoute(t.Context(), d.peers, l.id, goal)
 			a.ErrorIs(err, want)
-			listen := f.l.openRoute(t, l, engine.V3Listen, "192.0.2.80:7410")
-			dial := f.l.openRoute(t, d, engine.V3Dial, "192.0.2.81:7411")
-			back := f.l.openRoute(t, d, engine.V3Listen, "192.0.2.82:7412")
-			returning := f.l.openRoute(t, l, engine.V3Dial, "192.0.2.83:7413")
+			listen := f.l.openRoute(t, l, engine.Listen, "192.0.2.80:7410")
+			dial := f.l.openRoute(t, d, engine.Dial, "192.0.2.81:7411")
+			back := f.l.openRoute(t, d, engine.Listen, "192.0.2.82:7412")
+			returning := f.l.openRoute(t, l, engine.Dial, "192.0.2.83:7413")
 			first := listen.deriveRoute(t, listen.routeFor(t, l, d))
 			defer clear(first.RID[:])
 			second := dial.deriveRoute(t, dial.routeFor(t, d, l))
@@ -159,19 +159,19 @@ func TestPinnedRouteChoice(t *testing.T) {
 	a := require.New(t)
 	f, c := pairedFixture(t, true, false)
 	l, d := f.listen, f.dial
-	p := f.l.openRoute(t, l, engine.V3Listen, "192.0.2.80:7410")
-	goal := pinTarget(t, f.l.service.local, engine.V3Listen)
+	p := f.l.openRoute(t, l, engine.Listen, "192.0.2.80:7410")
+	goal := pinTarget(t, f.l.service.local, engine.Listen)
 	_, err := p.selectRoute(t.Context(), d.peers, l.id, goal)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	_, err = p.selectRoute(t.Context(), l.peers, l.id, goal)
 	a.ErrorIs(err, peer.ErrPeerKeyMismatch)
-	goal.Role = engine.V3Dial
+	goal.Role = engine.Dial
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
 	a.ErrorIs(err, errTrust)
-	goal.Role = engine.V3Listen
+	goal.Role = engine.Listen
 	goal.Installation[0]++
 	_, err = p.selectRoute(t.Context(), l.peers, d.id, goal)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	goal.Installation[0]--
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -180,7 +180,7 @@ func TestPinnedRouteChoice(t *testing.T) {
 	choice := p.routeFor(t, l, d)
 	mixed := routeOrder(t, choice)
 	_, err = f.l.prepareRoute(mixed)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	_, err = p.prepareRoute(mixed)
 	a.ErrorIs(err, peer.ErrRouting)
 	prep, err := p.prepareRoute(routeOrder(t, choice))
@@ -212,12 +212,12 @@ func TestPinnedRouteChoice(t *testing.T) {
 	prep.finish()
 	_, err = prep.take()
 	a.ErrorIs(err, errFlight)
-	f.l.replaceGrant(t, l.store.Brokers, engine.V3Listen)
+	f.l.replaceGrant(t, l.store.Brokers, engine.Listen)
 	_, err = next.take()
 	a.Error(err)
 	next.finish()
 	_, err = reselected.Order(timedPairCtx(t))
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	c.hi.message(t, c.lo)
 }
 
@@ -255,7 +255,7 @@ func TestPinnedRouteCapacity(t *testing.T) {
 func TestPinnedRouteRecheck(t *testing.T) {
 	a := require.New(t)
 	f, _ := pairedFixture(t, true, true)
-	p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.80:7410")
+	p := f.l.openRoute(t, f.listen, engine.Listen, "192.0.2.80:7410")
 	choice := p.routeFor(t, f.listen, f.dial)
 	o := p.owner
 	c := o.c
@@ -318,7 +318,7 @@ func TestPinnedRouteRecheck(t *testing.T) {
 func TestPinnedRouteCopies(t *testing.T) {
 	a := require.New(t)
 	f, _ := pairedFixture(t, true, true)
-	p := f.l.openRoute(t, f.dial, engine.V3Dial, "192.0.2.81:7411")
+	p := f.l.openRoute(t, f.dial, engine.Dial, "192.0.2.81:7411")
 	choice := p.routeFor(t, f.dial, f.listen)
 	r, err := p.prepareRoute(routeOrder(t, choice))
 	a.NoError(err)
@@ -328,7 +328,7 @@ func TestPinnedRouteCopies(t *testing.T) {
 	_, err = stale.take()
 	a.ErrorIs(err, errFlight)
 	var wg sync.WaitGroup
-	var used [16]peer.V3BrokerRID
+	var used [16]peer.BrokerRID
 	for i := range used {
 		wg.Go(func() { used[i], _ = r.take() })
 	}
@@ -347,7 +347,7 @@ func TestPinnedRouteCopies(t *testing.T) {
 
 func BenchmarkPinnedRoute(b *testing.B) {
 	f, _ := pairedFixture(b, true, true)
-	p := f.l.openRoute(b, f.listen, engine.V3Listen, "192.0.2.80:7410")
+	p := f.l.openRoute(b, f.listen, engine.Listen, "192.0.2.80:7410")
 	choice := p.routeFor(b, f.listen, f.dial)
 	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)
 	defer cancel()

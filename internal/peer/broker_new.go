@@ -10,7 +10,7 @@ import (
 
 // The local binding is separate from the association. An ordinary
 // New cannot spend a prior-ID or shared-listener path, or vice versa.
-func (v V3BrokerPairPath) claim(b V3BrokerPeers, binding *byte) error {
+func (v BrokerPairPath) claim(b BrokerPeers, binding *byte) error {
 	p := v.bound
 	if p == nil || p.ticket == nil || p.ticket.binding != binding ||
 		b.peers == nil || !b.peers.pairing ||
@@ -25,8 +25,8 @@ func (v V3BrokerPairPath) claim(b V3BrokerPeers, binding *byte) error {
 
 // Bind one fresh setup to the authenticated, immutable ticket. Keep
 // broker credentials outside the peer and the peer outside signaling.
-func (v V3BrokerPairPath) newOrder(
-	ctx context.Context, b V3BrokerPeers, verify V3BrokerVerifier,
+func (v BrokerPairPath) newOrder(
+	ctx context.Context, b BrokerPeers, verify BrokerVerifier,
 	binding *byte, deny bool,
 ) (*brokerPeerOrder, error) {
 	if err := v.claim(b, binding); err != nil {
@@ -63,11 +63,11 @@ func (v V3BrokerPairPath) newOrder(
 	return q, nil
 }
 
-func (v V3BrokerPairPath) pairedNew(
-	ctx context.Context, b V3BrokerPeers, verify V3BrokerVerifier,
-	open V3BrokerOpen, binding *byte, deny bool,
-) (_ V3BrokerChat, err error) {
-	var zero V3BrokerChat
+func (v BrokerPairPath) pairedNew(
+	ctx context.Context, b BrokerPeers, verify BrokerVerifier,
+	open BrokerOpen, binding *byte, deny bool,
+) (_ BrokerChat, err error) {
+	var zero BrokerChat
 	p := v.bound
 	if open == nil || p == nil || p.ticket == nil {
 		return zero, ErrAssociation
@@ -83,10 +83,10 @@ func (v V3BrokerPairPath) pairedNew(
 }
 
 func (q *brokerPeerOrder) runNew(
-	v V3BrokerPairPath,
-	open func(context.Context) (V3BrokerStream, error),
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+	v BrokerPairPath,
+	open func(context.Context) (BrokerStream, error),
+) (BrokerChat, error) {
+	var zero BrokerChat
 	stop := q.x.watchPaired()
 	defer stop()
 	s, err := open(q.x.ctx)
@@ -111,8 +111,8 @@ func (q *brokerPeerOrder) runNew(
 	return q.accept(pool, *w)
 }
 
-func (v V3BrokerPairPath) capture(
-	s V3BrokerStream,
+func (v BrokerPairPath) capture(
+	s BrokerStream,
 ) (*brokerStream, error) {
 	p := v.bound
 	if s.spent == nil || !s.spent.CompareAndSwap(false, true) {
@@ -130,7 +130,7 @@ func (v V3BrokerPairPath) capture(
 	return w, nil
 }
 
-func (v V3BrokerPairPath) pool() *admission {
+func (v BrokerPairPath) pool() *admission {
 	d := v.bound.ticket.l.dispatch
 	if d == nil {
 		return nil

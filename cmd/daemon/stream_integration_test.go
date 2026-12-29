@@ -20,7 +20,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-type v3Stream struct {
+type stream struct {
 	in     *io.PipeWriter
 	out    *io.PipeReader
 	read   *json.Decoder
@@ -28,12 +28,12 @@ type v3Stream struct {
 	writes chan struct{}
 }
 
-type observeV3Writes struct {
+type observeWrites struct {
 	io.WriteCloser
 	writes chan struct{}
 }
 
-func (w observeV3Writes) Write(data []byte) (int, error) {
+func (w observeWrites) Write(data []byte) (int, error) {
 	select {
 	case w.writes <- struct{}{}:
 	default:
@@ -41,17 +41,17 @@ func (w observeV3Writes) Write(data []byte) (int, error) {
 	return w.WriteCloser.Write(data)
 }
 
-func startV3Stream(t *testing.T) *v3Stream {
+func startStream(t *testing.T) *stream {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	input, in := io.Pipe()
 	out, output := io.Pipe()
-	s := &v3Stream{in, out, json.NewDecoder(out), make(chan error, 1), make(chan struct{}, 16)}
+	s := &stream{in, out, json.NewDecoder(out), make(chan error, 1), make(chan struct{}, 16)}
 	go func() {
 		defer close(s.done)
 		key := relayleg.PublicAccess()
 		defer key.Close()
-		s.done <- runV3Daemon(ctx, input, observeV3Writes{output, s.writes}, relayconn.Client{Access: key})
+		s.done <- runDaemon(ctx, input, observeWrites{output, s.writes}, relayconn.Client{Access: key})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -62,7 +62,7 @@ func startV3Stream(t *testing.T) *v3Stream {
 	return s
 }
 
-func (s *v3Stream) event(t *testing.T, want Evt, id ID, dst any) {
+func (s *stream) event(t *testing.T, want Evt, id ID, dst any) {
 	t.Helper()
 	a := require.New(t)
 	var e struct {
@@ -80,7 +80,7 @@ func (s *v3Stream) event(t *testing.T, want Evt, id ID, dst any) {
 	}
 }
 
-func (s *v3Stream) call(t *testing.T, name CMD, params any, evt Evt, reply any) {
+func (s *stream) call(t *testing.T, name CMD, params any, evt Evt, reply any) {
 	t.Helper()
 	a := require.New(t)
 	body, err := json.Marshal(params)
@@ -89,9 +89,9 @@ func (s *v3Stream) call(t *testing.T, name CMD, params any, evt Evt, reply any) 
 	s.event(t, evt, "txn", reply)
 }
 
-func TestV3StdioContract(t *testing.T) {
+func TestStdioContract(t *testing.T) {
 	a := require.New(t)
-	s := startV3Stream(t)
+	s := startStream(t)
 	for _, tc := range []struct{ input, code string }{
 		{"", "invalid_json"},
 		{"{}", "invalid_json"},
@@ -114,11 +114,11 @@ func TestV3StdioContract(t *testing.T) {
 	var bad MapS
 	s.call(t, CmdShutdown, MapS{"unexpected": "field"}, EvtError, &bad)
 	a.Equal("invalid_params", bad["code"])
-	var ready client.V3Ready
-	s.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	var ready client.Ready
+	s.call(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &ready)
 	a.NotEmpty(ready.ProfileID)
-	var h client.V3ChatHandle
-	s.call(t, "open_chat", client.V3ChatRequest{ProfileID: ready.ProfileID,
+	var h client.ChatHandle
+	s.call(t, "open_chat", client.ChatRequest{ProfileID: ready.ProfileID,
 		ContactID: strings.Repeat("09", 16), Address: "127.0.0.1:0", Listen: true}, EvtResponse, &h)
 	a.NotEmpty(h.ChatID)
 	var result MapS
@@ -128,20 +128,20 @@ func TestV3StdioContract(t *testing.T) {
 	a.ErrorIs(s.read.Decode(&result), io.EOF)
 }
 
-func TestV3StdioEOFReleasesProfile(t *testing.T) {
+func TestStdioEOFReleasesProfile(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "chat")
 	old := path + ".legacy"
 	a.NoError(os.WriteFile(old, []byte("legacy"), 0600))
 	t.Setenv("KAMUNE_DB_PATH", old)
 	var original string
-	for _, mode := range []client.V3Mode{client.V3Create, client.V3Reopen} {
-		s := startV3Stream(t)
-		s.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen}, EvtError, nil)
-		var sel v3SelectionData
-		s.call(t, CmdOpenStorage, v3OpenParams{Mode: mode, Path: path}, EvtResponse, &sel)
-		var ready client.V3Ready
-		s.call(t, CmdSubmitPassphrase, v3SubmitParams{ID: sel.ID, Passphrase: testPassphrase}, EvtReady, &ready)
+	for _, mode := range []client.Mode{client.Create, client.Reopen} {
+		s := startStream(t)
+		s.call(t, CmdOpenStorage, openParams{Mode: client.Reopen}, EvtError, nil)
+		var sel selectionData
+		s.call(t, CmdOpenStorage, openParams{Mode: mode, Path: path}, EvtResponse, &sel)
+		var ready client.Ready
+		s.call(t, CmdSubmitPassphrase, submitParams{ID: sel.ID, Passphrase: testPassphrase}, EvtReady, &ready)
 		if original == "" {
 			original = ready.OwnFingerprint
 		}
@@ -155,31 +155,31 @@ func TestV3StdioEOFReleasesProfile(t *testing.T) {
 	a.Equal("legacy", string(raw))
 }
 
-func TestV3StdioProfileBoundary(t *testing.T) {
+func TestStdioProfileBoundary(t *testing.T) {
 	a := require.New(t)
-	x, y := startV3Stream(t), startV3Stream(t)
-	open := func(s *v3Stream, addr string, listen bool) client.V3ChatHandle {
-		var p client.V3Ready
-		s.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &p)
-		var h client.V3ChatHandle
-		s.call(t, "open_chat", client.V3ChatRequest{ProfileID: p.ProfileID, ContactID: strings.Repeat("1a", 16), Listen: listen, Address: addr}, EvtResponse, &h)
+	x, y := startStream(t), startStream(t)
+	open := func(s *stream, addr string, listen bool) client.ChatHandle {
+		var p client.Ready
+		s.call(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &p)
+		var h client.ChatHandle
+		s.call(t, "open_chat", client.ChatRequest{ProfileID: p.ProfileID, ContactID: strings.Repeat("1a", 16), Listen: listen, Address: addr}, EvtResponse, &h)
 		return h
 	}
 	l := open(x, "127.0.0.1:0", true)
 	d := open(y, l.Address, false)
-	var q v3PeerQuestion
+	var q peerQuestion
 	y.event(t, EvtVerifyPeer, "", &q)
 	a.Equal(d.ChatID, q.ChatID)
-	var fresh client.V3Ready
-	y.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &fresh)
+	var fresh client.Ready
+	y.call(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &fresh)
 	a.NotEqual(d.ProfileID, fresh.ProfileID)
 	var refusal MapS
-	y.call(t, CmdVerifyResponse, v3PeerAnswer{RequestID: q.RequestID, Accepted: true}, EvtError, &refusal)
+	y.call(t, CmdVerifyResponse, peerAnswer{RequestID: q.RequestID, Accepted: true}, EvtError, &refusal)
 	a.Equal("verification_not_found", refusal["code"])
-	var peers client.V3Contacts
-	y.call(t, "get_contacts", v3ProfileParams{fresh.ProfileID}, EvtResponse, &peers)
+	var peers client.Contacts
+	y.call(t, "get_contacts", profileParams{fresh.ProfileID}, EvtResponse, &peers)
 	a.Empty(peers.Contacts)
-	var e client.V3ChatEvent
+	var e client.ChatEvent
 	x.event(t, "chat_update", "", &e)
 	a.True(e.Terminal())
 	a.NoError(y.in.Close())
@@ -188,9 +188,9 @@ func TestV3StdioProfileBoundary(t *testing.T) {
 	a.NoError(<-x.done)
 }
 
-func TestV3StdioStopsOnBrokenOutput(t *testing.T) {
+func TestStdioStopsOnBrokenOutput(t *testing.T) {
 	a := require.New(t)
-	s := startV3Stream(t)
+	s := startStream(t)
 	a.NoError(s.out.Close())
 	_, err := s.in.Write([]byte("{}\n"))
 	a.NoError(err)
@@ -199,15 +199,15 @@ func TestV3StdioStopsOnBrokenOutput(t *testing.T) {
 	a.Error(err)
 }
 
-func TestV3StdioRefusesMissingAccess(t *testing.T) {
+func TestStdioRefusesMissingAccess(t *testing.T) {
 	a := require.New(t)
 	out, write := io.Pipe()
 	defer out.Close()
-	err := runV3Daemon(t.Context(), io.NopCloser(bytes.NewReader(nil)), write, relayconn.Client{})
+	err := runDaemon(t.Context(), io.NopCloser(bytes.NewReader(nil)), write, relayconn.Client{})
 	a.Error(err)
 }
 
-func TestV3StdioShutdownSchema(t *testing.T) {
+func TestStdioShutdownSchema(t *testing.T) {
 	a := require.New(t)
 	data, err := os.ReadFile("schema/commands/shutdown.schema.json")
 	a.NoError(err)
@@ -219,22 +219,22 @@ func TestV3StdioShutdownSchema(t *testing.T) {
 	a.Empty(requiredNames(schema))
 }
 
-func TestV3StdioEOFDuringComparison(t *testing.T) {
+func TestStdioEOFDuringComparison(t *testing.T) {
 	a := require.New(t)
-	s := startV3Stream(t)
-	var p client.V3Ready
-	s.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &p)
-	var h client.V3ChatHandle
-	s.call(t, "open_chat", client.V3ChatRequest{ProfileID: p.ProfileID, ContactID: strings.Repeat("1a", 16), Listen: true, Address: "127.0.0.1:0"}, EvtResponse, &h)
+	s := startStream(t)
+	var p client.Ready
+	s.call(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &p)
+	var h client.ChatHandle
+	s.call(t, "open_chat", client.ChatRequest{ProfileID: p.ProfileID, ContactID: strings.Repeat("1a", 16), Listen: true, Address: "127.0.0.1:0"}, EvtResponse, &h)
 	<-s.writes
 	<-s.writes
-	other := startV3Stream(t)
-	var d client.V3Ready
-	other.call(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &d)
-	other.call(t, "open_chat", client.V3ChatRequest{ProfileID: d.ProfileID, ContactID: strings.Repeat("2a", 16), Address: h.Address}, EvtResponse, nil)
-	var q v3PeerQuestion
+	other := startStream(t)
+	var d client.Ready
+	other.call(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &d)
+	other.call(t, "open_chat", client.ChatRequest{ProfileID: d.ProfileID, ContactID: strings.Repeat("2a", 16), Address: h.Address}, EvtResponse, nil)
+	var q peerQuestion
 	other.event(t, EvtVerifyPeer, "", &q)
-	other.call(t, CmdVerifyResponse, v3PeerAnswer{RequestID: q.RequestID, Accepted: true}, EvtResponse, nil)
+	other.call(t, CmdVerifyResponse, peerAnswer{RequestID: q.RequestID, Accepted: true}, EvtResponse, nil)
 	select {
 	case <-s.writes: // The responder's comparison is blocked in Write.
 	case <-time.After(5 * time.Second):
@@ -242,7 +242,7 @@ func TestV3StdioEOFDuringComparison(t *testing.T) {
 	}
 	a.NoError(s.in.Close())
 	a.NoError(<-s.done)
-	var end client.V3ChatEvent
+	var end client.ChatEvent
 	other.event(t, "chat_update", "", &end)
 	a.True(end.Terminal())
 	a.NoError(other.in.Close())

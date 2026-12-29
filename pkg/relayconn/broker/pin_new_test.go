@@ -12,23 +12,23 @@ import (
 // owner can begin setup. The broker job covers dispatch, never the
 // peer verifier, Confirm or chat. No stream probe precedes ClientHello.
 func (p *pinned) pairedNew(
-	ctx context.Context, h *registrationHandle, local peer.V3BrokerPeers,
-	verify peer.V3BrokerVerifier,
-) (peer.V3BrokerChat, error) {
+	ctx context.Context, h *registrationHandle, local peer.BrokerPeers,
+	verify peer.BrokerVerifier,
+) (peer.BrokerChat, error) {
 	a, err := p.launchPair(ctx, h, p.owner.role)
 	if err != nil {
-		return peer.V3BrokerChat{}, err
+		return peer.BrokerChat{}, err
 	}
 	v := a.runNew(ctx, local, verify)
 	return v.chat, v.err
 }
 
 func (a *pinLaunch) runNew(
-	ctx context.Context, local peer.V3BrokerPeers, verify peer.V3BrokerVerifier,
+	ctx context.Context, local peer.BrokerPeers, verify peer.BrokerVerifier,
 ) pinStandingResult {
 	defer a.dropUnusedPair()
 	var v pinStandingResult
-	v.chat, v.err = a.pair.path.New(ctx, local, verify, func(ctx context.Context) (peer.V3BrokerStream, error) {
+	v.chat, v.err = a.pair.path.New(ctx, local, verify, func(ctx context.Context) (peer.BrokerStream, error) {
 		s, err := a.openPair(ctx)
 		v.transport = err == nil
 		return s, err

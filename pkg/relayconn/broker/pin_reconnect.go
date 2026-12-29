@@ -15,8 +15,8 @@ import (
 // socket or a second registration on the channel.
 type pinReconnect struct {
 	redacted
-	chat   peer.V3BrokerChat
-	retry  peer.V3BrokerRetry
+	chat   peer.BrokerChat
+	retry  peer.BrokerRetry
 	handle *registrationHandle
 	err    error
 }
@@ -33,8 +33,8 @@ type pinReconnectDial struct {
 // exact interrupted ID before asking for a service operation. Its
 // original discovery cutoff binds the order, the match and RFC008.
 func (p *pinned) reconnectDial(
-	ctx context.Context, route peer.V3BrokerRoute, local peer.V3BrokerPeers,
-	previous peer.V3BrokerChat, deny bool, verify peer.V3BrokerVerifier,
+	ctx context.Context, route peer.BrokerRoute, local peer.BrokerPeers,
+	previous peer.BrokerChat, deny bool, verify peer.BrokerVerifier,
 ) pinReconnect {
 	var result pinReconnect
 	if p == nil || p.owner.role != roleDial {
@@ -53,9 +53,9 @@ func (p *pinned) reconnectDial(
 }
 
 func (d *pinReconnectDial) register(
-	ctx context.Context, order peer.V3BrokerRouteOrder,
-) (peer.V3BrokerPairPath, peer.V3BrokerOpen, error) {
-	var zero peer.V3BrokerPairPath
+	ctx context.Context, order peer.BrokerRouteOrder,
+) (peer.BrokerPairPath, peer.BrokerOpen, error) {
+	var zero peer.BrokerPairPath
 	p := d.p
 	prep, err := p.prepareRoute(order)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func brokerPairPipe(t *testing.T, variant string) (*brokerPeerExchange, V3BrokerChat, V3BrokerChat) {
+func brokerPairPipe(t *testing.T, variant string) (*brokerPeerExchange, BrokerChat, BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	x := brokerStreamPair(t, variant)
@@ -31,7 +31,7 @@ func brokerPairPipe(t *testing.T, variant string) (*brokerPeerExchange, V3Broker
 	return x, left.chat, right.chat
 }
 
-func brokerPairStep(t *testing.T, from, to V3BrokerChat, w V3PairAction) V3PairAction {
+func brokerPairStep(t *testing.T, from, to BrokerChat, w PairAction) PairAction {
 	t.Helper()
 	a := require.New(t)
 	a.True(w.HasWrite())
@@ -44,7 +44,7 @@ func brokerPairStep(t *testing.T, from, to V3BrokerChat, w V3PairAction) V3PairA
 	return ev.Pair
 }
 
-func brokerPairMessage(t *testing.T, from, to V3BrokerChat) {
+func brokerPairMessage(t *testing.T, from, to BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	sent := asyncSend(func() error { return from.Send([]byte("still chat")) })
@@ -101,7 +101,7 @@ func TestBrokerCrossedPairRequestBeforeWrite(t *testing.T) {
 	proposal, err := lo.AskToPair()
 	a.NoError(err)
 	incoming := brokerPairStep(t, lo, hi, proposal)
-	a.Equal(V3PairEnded, request.Stage())
+	a.Equal(PairEnded, request.Stage())
 	a.True(hi.JoinedPairRequest(request))
 	a.False(lo.JoinedPairRequest(request))
 	a.False(hi.JoinedPairRequest(incoming))
@@ -119,13 +119,13 @@ func TestBrokerCrossedPairRequestBeforeWrite(t *testing.T) {
 	decline, err := hi.DecidePair(prompt, false)
 	a.NoError(err)
 	a.False(hi.JoinedPairRequest(request))
-	a.Equal(V3PairDeclined, brokerPairStep(t, hi, lo, decline).Result())
+	a.Equal(PairDeclined, brokerPairStep(t, hi, lo, decline).Result())
 	brokerPairMessage(t, hi, lo)
 }
 
 func TestBrokerPeerPairActions(t *testing.T) {
 	a := require.New(t)
-	var none V3BrokerChat
+	var none BrokerChat
 	_, err := none.AskToPair()
 	a.ErrorIs(err, ErrPairState)
 	_, err = none.Next()
@@ -134,10 +134,10 @@ func TestBrokerPeerPairActions(t *testing.T) {
 	if lo.r.pair.position == pairHi {
 		lo, hi = hi, lo
 	}
-	var empty V3PairAction
+	var empty PairAction
 	a.ErrorIs(lo.SendPair(empty), ErrPairState)
 	a.ErrorIs(lo.CommitPair(empty), ErrPairState)
-	_, err = hi.DecidePair(V3PairPrompt{}, true)
+	_, err = hi.DecidePair(PairPrompt{}, true)
 	a.ErrorIs(err, ErrPairState)
 	req, err := hi.AskToPair()
 	a.NoError(err)
@@ -173,7 +173,7 @@ func TestBrokerPeerPairActions(t *testing.T) {
 	a.NoError(err)
 	_, err = hi.DecidePair(prompt, false)
 	a.ErrorIs(err, ErrPairState)
-	for _, v := range []any{prompt, &prompt, auth, &auth, accepted, V3BrokerEvent{Data: []byte("hidden"), Pair: auth}} {
+	for _, v := range []any{prompt, &prompt, auth, &auth, accepted, BrokerEvent{Data: []byte("hidden"), Pair: auth}} {
 		a.Equal("[redacted]", fmt.Sprintf("%#v", v))
 		a.Equal("[redacted]", slog.AnyValue(v).Resolve().String())
 		data, err := json.Marshal(v)
@@ -190,7 +190,7 @@ func TestBrokerPeerPairActions(t *testing.T) {
 	a.NoError(err)
 	a.False(declined.HasAttempt())
 	outcome := brokerPairStep(t, lo, hi, declined)
-	a.Equal(V3PairDeclined, outcome.Result())
+	a.Equal(PairDeclined, outcome.Result())
 	a.False(outcome.HasAttempt())
 	a.False(outcome.HasWrite())
 	a.ErrorIs(lo.SendPair(declined), ErrPairStale)
@@ -223,7 +223,7 @@ func TestBrokerPeerPairDeadline(t *testing.T) {
 		a.ErrorIs(err, context.DeadlineExceeded)
 		_, err = lo.PairPrompt(proposal)
 		a.ErrorIs(err, context.DeadlineExceeded)
-		for _, c := range []V3BrokerChat{lo, hi} {
+		for _, c := range []BrokerChat{lo, hi} {
 			_, err = c.AskToPair()
 			a.ErrorIs(err, ErrPairStale)
 		}

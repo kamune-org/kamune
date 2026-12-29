@@ -26,7 +26,7 @@ func testPinnedTransfer(t *testing.T, canceled bool) {
 	b := pinPort(t)
 	n := udptest.New()
 	server := serve(t, testSocket(t, n, serverAddr))
-	d := pinEndpoint(t, testSocket(t, n, clientAddr), server.local, engine.V3Listen)
+	d := pinEndpoint(t, testSocket(t, n, clientAddr), server.local, engine.Listen)
 	goal := pinTarget(t, server.local, d.role)
 	setup := pinBegin(t, b, goal, server.signer.Identity())
 	e := d.endpoint
@@ -67,7 +67,7 @@ func testPinnedTransfer(t *testing.T, canceled bool) {
 		a.Nil(s.pending)
 		goal.Automatic = true
 		_, err = b.Begin(t.Context(), goal, server.signer.Identity())
-		a.ErrorIs(err, engine.ErrV3ServiceTrust)
+		a.ErrorIs(err, engine.ErrServiceTrust)
 		return
 	}
 	live, err := p.adopt(t.Context())

@@ -16,7 +16,7 @@ type pinRoutePrep struct {
 	redacted
 	p     *pinned
 	trust *pinAuthority
-	held  peer.V3BrokerRelease
+	held  peer.BrokerRelease
 	id    [32]byte
 	spent bool // this exact request committed its create
 }
@@ -85,10 +85,10 @@ func (r *pinRoutePrep) finish() {
 // Selection alone allocates no handle or operation, even on a
 // preapproved deployment. Recheck after waiting on the peer owner.
 func (p *pinned) selectRoute(
-	ctx context.Context, peers peer.V3BrokerPeers,
-	expected attest.PublicIdentity, target engine.V3BrokerTarget,
-) (peer.V3BrokerRoute, error) {
-	var zero peer.V3BrokerRoute
+	ctx context.Context, peers peer.BrokerPeers,
+	expected attest.PublicIdentity, target engine.BrokerTarget,
+) (peer.BrokerRoute, error) {
+	var zero peer.BrokerRoute
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
@@ -119,13 +119,13 @@ func (p *pinned) selectRoute(
 }
 
 func (p *pinned) prepareRoute(
-	order peer.V3BrokerRouteOrder,
+	order peer.BrokerRouteOrder,
 ) (*pinRoutePrep, error) {
 	return p.prepareFor(order, nil)
 }
 
 func (p *pinned) prepareFor(
-	order peer.V3BrokerRouteOrder, seat *pinStandingSeat,
+	order peer.BrokerRouteOrder, seat *pinStandingSeat,
 ) (*pinRoutePrep, error) {
 	defer order.Discard()
 	r, err := seat.reserve(p)
@@ -143,8 +143,8 @@ func (p *pinned) prepareFor(
 
 // A successful caller owns the short-lived RID, must clear it and
 // must keep the preparation reserved until handoff finishes.
-func (r *pinRoutePrep) take() (peer.V3BrokerRID, error) {
-	var zero peer.V3BrokerRID
+func (r *pinRoutePrep) take() (peer.BrokerRID, error) {
+	var zero peer.BrokerRID
 	c := r.p.owner.c
 	c.mu.Lock()
 	defer c.mu.Unlock()

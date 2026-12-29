@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-func (l *v3Location) rotationDir() (*os.File, string, error) {
+func (l *storeLocation) rotationDir() (*os.File, string, error) {
 	base, name := filepath.Split(l.path)
 	if base == "" {
 		base = "."
@@ -23,4 +23,4 @@ func (l *v3Location) rotationDir() (*os.File, string, error) {
 	return dir, name, nil
 }
 
-func (*v3Location) releaseRotation(dir *os.File) error { return dir.Close() }
+func (*storeLocation) releaseRotation(dir *os.File) error { return dir.Close() }

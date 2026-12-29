@@ -55,10 +55,10 @@ func TestBrokerRouteVectors(t *testing.T) {
 		}
 		for listener, expected := range p.Directions {
 			for side, local := range identities {
-				ch := engine.V3BrokerChannel{Identity: service}
-				ch.Role = engine.V3Dial
+				ch := engine.BrokerChannel{Identity: service}
+				ch.Role = engine.Dial
 				if side == listener {
-					ch.Role = engine.V3Listen
+					ch.Role = engine.Listen
 				}
 				got, err := pairedBrokerRID(local, identities[1-side], &root, ch, id)
 				a.NoError(err)
@@ -78,41 +78,41 @@ func TestBrokerRouteVectors(t *testing.T) {
 
 type routeBinding struct {
 	routingSecret
-	a      engine.V3BrokerAuthority
-	ch     engine.V3BrokerChannel
-	grant  engine.V3BrokerGrant
+	a      engine.BrokerAuthority
+	ch     engine.BrokerChannel
+	grant  engine.BrokerGrant
 	id     [32]byte
-	target engine.V3BrokerTarget
+	target engine.BrokerTarget
 	lost   chan struct{}
 }
 
 // Isolate the adapter with synthetic verified flight outcomes. The
 // broker integration fixture supplies the real deployment handshake.
-func routeGrant(t testing.TB, p brokerPeerFixture, role engine.V3BrokerRole, attempt byte) routeBinding {
+func routeGrant(t testing.TB, p brokerPeerFixture, role engine.BrokerRole, attempt byte) routeBinding {
 	t.Helper()
 	a := require.New(t)
 	dep := routingDeployment(t)
 	addr, err := serviceaddr.Parse("udp://192.0.2.5:7000", serviceaddr.Broker, serviceaddr.Manual)
 	a.NoError(err)
-	target := engine.V3BrokerTarget{Address: addr, Installation: servicepin.Installation{5}, Role: role}
+	target := engine.BrokerTarget{Address: addr, Installation: servicepin.Installation{5}, Role: role}
 	setup, err := p.store.Brokers.Begin(t.Context(), target, dep)
 	a.NoError(err)
 	defer setup.Cancel()
 	return grantBrokerSetup(t, t.Context(), setup, target, attempt)
 }
 
-func grantBrokerSetup(t testing.TB, ctx context.Context, setup engine.V3BrokerSetup, target engine.V3BrokerTarget, attempt byte) routeBinding {
+func grantBrokerSetup(t testing.TB, ctx context.Context, setup engine.BrokerSetup, target engine.BrokerTarget, attempt byte) routeBinding {
 	t.Helper()
 	a := require.New(t)
 	dep := routingDeployment(t)
-	path := engine.V3BrokerAttempt{Role: target.Role, Socket: uint64(attempt), Attempt: [16]byte{attempt}, Local: netip.MustParseAddrPort("192.0.2.8:7101"), Remote: netip.MustParseAddrPort("192.0.2.5:7000")}
+	path := engine.BrokerAttempt{Role: target.Role, Socket: uint64(attempt), Attempt: [16]byte{attempt}, Local: netip.MustParseAddrPort("192.0.2.8:7101"), Remote: netip.MustParseAddrPort("192.0.2.5:7000")}
 	lost := make(chan struct{})
 	flight, err := setup.Claim(path, lost)
 	a.NoError(err)
 	observed := netip.MustParseAddrPort("192.0.2.10:8001")
 	permit, _, err := flight.Proof(path, dep, observed)
 	a.NoError(err)
-	ch := engine.V3BrokerChannel{V3BrokerAttempt: path, Channel: [16]byte{attempt}, Identity: dep, Observed: observed, First: permit.First(), Age: 3600, Idle: 120, Records: 1 << 20, Bytes: 1 << 30}
+	ch := engine.BrokerChannel{BrokerAttempt: path, Channel: [16]byte{attempt}, Identity: dep, Observed: observed, First: permit.First(), Age: 3600, Idle: 120, Records: 1 << 20, Bytes: 1 << 30}
 	grant, err := permit.Ready(ch)
 	a.NoError(err)
 	t.Cleanup(grant.Close)
@@ -121,7 +121,7 @@ func grantBrokerSetup(t testing.TB, ctx context.Context, setup engine.V3BrokerSe
 	return routeBinding{a: auth, ch: ch, id: id, grant: grant, target: target, lost: lost}
 }
 
-func (b routeBinding) selectFor(t testing.TB, p brokerPeerFixture, id attest.PublicIdentity) V3BrokerRoute {
+func (b routeBinding) selectFor(t testing.TB, p brokerPeerFixture, id attest.PublicIdentity) BrokerRoute {
 	t.Helper()
 	r, err := p.SelectBrokerRoute(t.Context(), id, b.target, b.a, b.ch, b.id)
 	require.New(t).NoError(err)
@@ -129,7 +129,7 @@ func (b routeBinding) selectFor(t testing.TB, p brokerPeerFixture, id attest.Pub
 	return r
 }
 
-func (b routeBinding) prepare(t testing.TB, r V3BrokerRoute) V3BrokerRelease {
+func (b routeBinding) prepare(t testing.TB, r BrokerRoute) BrokerRelease {
 	t.Helper()
 	a := require.New(t)
 	order, err := r.Order(brokerPeerCtx(t))
@@ -140,7 +140,7 @@ func (b routeBinding) prepare(t testing.TB, r V3BrokerRoute) V3BrokerRelease {
 	return release
 }
 
-func (b routeBinding) use(t testing.TB, r V3BrokerRoute) V3BrokerRID {
+func (b routeBinding) use(t testing.TB, r BrokerRoute) BrokerRID {
 	t.Helper()
 	release := b.prepare(t, r)
 	got, err := release.Take(b.a, b.ch, b.id)
@@ -154,7 +154,7 @@ func (b routeBinding) use(t testing.TB, r V3BrokerRoute) V3BrokerRID {
 func TestBrokerRouteOriginalSelection(t *testing.T) {
 	a := require.New(t)
 	x, left, right := brokerPairPipe(t, "pair")
-	b := routeGrant(t, x.left, engine.V3Listen, 1)
+	b := routeGrant(t, x.left, engine.Listen, 1)
 	selectLeft := func(id attest.PublicIdentity) error {
 		r, err := x.left.SelectBrokerRoute(t.Context(), id, b.target, b.a, b.ch, b.id)
 		r.Close()
@@ -173,17 +173,17 @@ func TestBrokerRouteOriginalSelection(t *testing.T) {
 	_, err := alias.Order(t.Context())
 	a.ErrorIs(err, ErrState)
 	ctx := brokerPeerCtx(t)
-	alien := routeGrant(t, x.left, engine.V3Listen, 2)
+	alien := routeGrant(t, x.left, engine.Listen, 2)
 	order, err := alias.Order(ctx)
 	a.NoError(err)
 	copyOfOrder := order
 	_, err = order.Prepare(alien.a, alien.ch, alien.id)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	_, err = copyOfOrder.Prepare(b.a, b.ch, b.id)
 	a.ErrorIs(err, ErrRouting)
 	before := b.prepare(t, route)
 	_, err = before.Take(alien.a, alien.ch, alien.id)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	a.True(before.pending.rid.value == ([32]byte{}))
 	_, err = before.Take(b.a, b.ch, b.id)
 	a.ErrorIs(err, ErrRouting)
@@ -214,9 +214,9 @@ func TestBrokerRouteOriginalSelection(t *testing.T) {
 	a.NoError(err)
 	b.grant.Close()
 	_, err = second.Order(ctx)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	_, err = current.Life.Decide(b.a, b.ch, b.id)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	brokerPairMessage(t, left, right)
 }
 
@@ -228,18 +228,18 @@ func TestBrokerRouteCopies(t *testing.T) {
 	right.Interrupt()
 	a.NoError(left.CommitPair(local))
 	a.NoError(right.CommitPair(remote))
-	b := routeGrant(t, x.left, engine.V3Dial, 1)
+	b := routeGrant(t, x.left, engine.Dial, 1)
 	r := b.selectFor(t, x.left, x.right.id)
 	q, err := r.Order(brokerPeerCtx(t))
 	a.NoError(err)
 	var wg sync.WaitGroup
-	var prepared [16]V3BrokerRelease
-	var used [16]V3BrokerRID
+	var prepared [16]BrokerRelease
+	var used [16]BrokerRID
 	for i := range prepared {
 		wg.Go(func() { prepared[i], _ = q.Prepare(b.a, b.ch, b.id) })
 	}
 	wg.Wait()
-	var w V3BrokerRelease
+	var w BrokerRelease
 	for _, p := range prepared {
 		if p.pending != nil {
 			a.Nil(w.pending)
@@ -273,7 +273,7 @@ func TestBrokerRouteCancellation(t *testing.T) {
 	local, remote := mutualBrokerPair(t, left, right)
 	a.NoError(left.CommitPair(local))
 	a.NoError(right.CommitPair(remote))
-	b := routeGrant(t, x.left, engine.V3Listen, 1)
+	b := routeGrant(t, x.left, engine.Listen, 1)
 	r := b.selectFor(t, x.left, x.right.id)
 	ctx, cancel := context.WithCancel(brokerPeerCtx(t))
 	q, err := r.Order(ctx)
@@ -319,11 +319,11 @@ func TestBrokerRouteDeadline(t *testing.T) {
 		local, remote := mutualBrokerPair(t, left, right)
 		a.NoError(left.CommitPair(local))
 		a.NoError(right.CommitPair(remote))
-		b := routeGrant(t, x.left, engine.V3Listen, 1)
+		b := routeGrant(t, x.left, engine.Listen, 1)
 		r := b.selectFor(t, x.left, x.right.id)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		order := func() V3BrokerRouteOrder {
+		order := func() BrokerRouteOrder {
 			q, err := r.Order(ctx)
 			a.NoError(err)
 			return q
@@ -375,7 +375,7 @@ func TestBrokerRouteStopsBeforeDrain(t *testing.T) {
 		local, remote := mutualBrokerPair(t, left, right)
 		a.NoError(left.CommitPair(local))
 		a.NoError(right.CommitPair(remote))
-		b := routeGrant(t, x.left, engine.V3Listen, 1)
+		b := routeGrant(t, x.left, engine.Listen, 1)
 		r := b.selectFor(t, x.left, x.right.id)
 		use := b.use(t, r)
 		defer clear(use.RID[:])
@@ -406,10 +406,10 @@ func TestBrokerRouteStopsBeforeDrain(t *testing.T) {
 
 func TestBrokerRouteOwnerFault(t *testing.T) {
 	a := require.New(t)
-	store, err := engine.V3TestMemory()
+	store, err := engine.TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(store.Close()) })
-	p, err := V3OpenPairingBrokerPeers(t.Context(), store)
+	p, err := OpenPairingBrokerPeers(t.Context(), store)
 	a.NoError(err)
 	t.Cleanup(func() { _ = p.Close() })
 	left := brokerPeerFixture{p, store, store.Key.Identity()}
@@ -423,7 +423,7 @@ func TestBrokerRouteOwnerFault(t *testing.T) {
 	first, second := mutualBrokerPair(t, dial.chat, listen.chat)
 	a.NoError(dial.chat.CommitPair(first))
 	a.NoError(listen.chat.CommitPair(second))
-	b := routeGrant(t, left, engine.V3Listen, 1)
+	b := routeGrant(t, left, engine.Listen, 1)
 	r := b.selectFor(t, left, right.id)
 	held := b.prepare(t, r)
 	use := b.use(t, r)
@@ -451,28 +451,28 @@ func TestBrokerRouteOwnerFault(t *testing.T) {
 func TestBrokerRouteObserve(t *testing.T) {
 	a := require.New(t)
 	self, other := confirmedBrokerEndpoints(t)
-	b := routeGrant(t, self, engine.V3Listen, 1)
+	b := routeGrant(t, self, engine.Listen, 1)
 	choice := b.selectFor(t, self, other.id)
 	ctx, stop := context.WithCancel(brokerPeerCtx(t))
 	defer stop()
 	order, err := choice.Order(ctx)
 	a.NoError(err)
-	var empty V3BrokerRouteOrder
-	_, err = empty.Observe(self.V3BrokerPeers)
+	var empty BrokerRouteOrder
+	_, err = empty.Observe(self.BrokerPeers)
 	a.ErrorIs(err, ErrAssociation)
-	for _, owner := range []V3BrokerPeers{{}, other.V3BrokerPeers} {
+	for _, owner := range []BrokerPeers{{}, other.BrokerPeers} {
 		w, err := order.Observe(owner)
 		a.ErrorIs(err, ErrAssociation)
 		a.Zero(w)
 	}
-	w, err := order.Observe(self.V3BrokerPeers)
+	w, err := order.Observe(self.BrokerPeers)
 	a.NoError(err)
 	a.NoError(w.CheckAt(time.Now()))
 	a.ErrorIs(w.CheckAt(w.Deadline()), context.DeadlineExceeded)
 	held, err := order.Prepare(b.a, b.ch, b.id)
 	a.NoError(err)
 	defer held.Discard()
-	_, err = order.Observe(self.V3BrokerPeers)
+	_, err = order.Observe(self.BrokerPeers)
 	a.ErrorIs(err, ErrAssociation)
 	use, err := held.Take(b.a, b.ch, b.id)
 	a.NoError(err)
@@ -483,15 +483,15 @@ func TestBrokerRouteObserve(t *testing.T) {
 	defer next.Discard()
 	stop()
 	a.ErrorIs(w.CheckAt(time.Now()), context.Canceled)
-	_, err = next.Observe(self.V3BrokerPeers)
+	_, err = next.Observe(self.BrokerPeers)
 	a.ErrorIs(err, context.Canceled)
 
 	independent, err := choice.Order(brokerPeerCtx(t))
 	a.NoError(err)
 	defer independent.Discard()
 	b.grant.Close()
-	_, err = independent.Observe(self.V3BrokerPeers)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	_, err = independent.Observe(self.BrokerPeers)
+	a.ErrorIs(err, engine.ErrGrant)
 }
 
 func TestBrokerRouteWatch(t *testing.T) {
@@ -509,11 +509,11 @@ func TestBrokerRouteWatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				var life V3BrokerRouteLife
+				var life BrokerRouteLife
 				a.ErrorIs(life.Watch().CheckAt(time.Now()), ErrRouting)
 				a.True(life.Watch().Wait(nil))
 				owner, pair, disabled, canceled, stop := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-				w := V3BrokerRouteWatch{owner: owner, pair: pair, disabled: disabled, canceled: canceled, end: time.Now().Add(time.Second)}
+				w := BrokerRouteWatch{owner: owner, pair: pair, disabled: disabled, canceled: canceled, end: time.Now().Add(time.Second)}
 				a.ErrorIs(w.CheckAt(time.Time{}), ErrRouting)
 				done := make(chan bool, 1)
 				go func() { done <- w.Wait(stop) }()

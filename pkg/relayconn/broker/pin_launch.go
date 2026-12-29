@@ -74,24 +74,24 @@ func (a *pinLaunch) done() {
 	}
 }
 
-func (a *pinLaunch) invitation() (peer.V3BrokerMatch, error) {
+func (a *pinLaunch) invitation() (peer.BrokerMatch, error) {
 	v := a.v
 	m := v.response
 	i := v.delivery.inviter
 	if a.h.pair != nil || v.pair != nil || v.use != useOnce ||
 		m.instance == (instanceID{}) || m.expiry == 0 {
-		return peer.V3BrokerMatch{}, errAssociation
+		return peer.BrokerMatch{}, errAssociation
 	}
-	var role peer.V3BrokerRole
+	var role peer.BrokerRole
 	switch {
 	case m.role == roleListen && i == (inviter{}):
-		role = peer.V3BrokerListen
+		role = peer.BrokerListen
 	case m.role == roleDial && i.consistent():
-		role = peer.V3BrokerDial
+		role = peer.BrokerDial
 	default:
-		return peer.V3BrokerMatch{}, errAssociation
+		return peer.BrokerMatch{}, errAssociation
 	}
-	return peer.V3BrokerMatch{
+	return peer.BrokerMatch{
 		Attempt: a.h.peerOrder, Create: m.create, Channel: v.channel, Reference: m.ref.value,
 		Match: m.match.value, Instance: m.instance.value, Role: role,
 		HasInviter: i.present, Inviter: i.digest, Expected: i.expected,
@@ -162,7 +162,8 @@ func (a *pinLaunch) checkLaunch(punch bool) (time.Time, error) {
 }
 
 func (l *pinPaths) owns(p *pinned) bool {
-	if l == nil || p == nil || p.driver != l.driver || p.driver.role != engine.V3Listen || l.life.Err() != nil {
+	if l == nil || p == nil || p.driver != l.driver ||
+		p.driver.role != engine.Listen || l.life.Err() != nil {
 		return false
 	}
 	l.driver.mu.Lock()
@@ -171,7 +172,7 @@ func (l *pinPaths) owns(p *pinned) bool {
 }
 
 func (l *pinPaths) kick(
-	ctx context.Context, a *pinLaunch, m peer.V3BrokerMatch, start time.Time,
+	ctx context.Context, a *pinLaunch, m peer.BrokerMatch, start time.Time,
 ) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	p := a.p
@@ -188,7 +189,7 @@ func (l *pinPaths) kick(
 
 func (l *pinPaths) kickWith(
 	ctx context.Context, a *pinLaunch, start time.Time,
-	install peer.V3BrokerInstall,
+	install peer.BrokerInstall,
 ) (udppath.BrokerSlot, error) {
 	var zero udppath.BrokerSlot
 	if !l.owns(a.p) || !a.started.CompareAndSwap(false, true) {
@@ -279,11 +280,11 @@ type pinHandoff struct {
 	redacted
 	socket *pinDialSocket
 	path   *udppath.Path
-	dial   peer.V3BrokerDialer
+	dial   peer.BrokerDialer
 }
 
 func (a *pinLaunch) dialTo(
-	ctx context.Context, m peer.V3BrokerMatch,
+	ctx context.Context, m peer.BrokerMatch,
 ) (pinHandoff, error) {
 	var zero pinHandoff
 	if a.pair != nil || a.h.pair != nil || a.v.response.role != roleDial ||
@@ -298,7 +299,7 @@ func (a *pinLaunch) dialTo(
 }
 
 func (a *pinLaunch) dialWith(
-	ctx context.Context, dial peer.V3BrokerDialer,
+	ctx context.Context, dial peer.BrokerDialer,
 ) (pinHandoff, error) {
 	var zero pinHandoff
 	if !a.started.CompareAndSwap(false, true) {
@@ -327,8 +328,8 @@ func (a *pinLaunch) dialWith(
 	return pinHandoff{socket: pc, path: path, dial: dial}, nil
 }
 
-func (h pinHandoff) open() (peer.V3BrokerStream, error) {
-	var zero peer.V3BrokerStream
+func (h pinHandoff) open() (peer.BrokerStream, error) {
+	var zero peer.BrokerStream
 	if h.socket == nil || h.path == nil {
 		return zero, errAssociation
 	}

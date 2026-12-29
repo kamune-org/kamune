@@ -116,9 +116,9 @@ func (c Client) open(
 // returns only after the provisional connection has been destroyed.
 // An authenticated refusal is distinct from loss after submission.
 func (c Client) Connect(
-	setup engine.V3RelaySetup, token engine.V3RelayToken,
-) (*Conn, engine.V3RelayQuestion, error) {
-	var none engine.V3RelayQuestion
+	setup engine.RelaySetup, token engine.RelayToken,
+) (*Conn, engine.RelayQuestion, error) {
+	var none engine.RelayQuestion
 	lost := make(chan struct{})
 	x, err := setup.Claim(lost)
 	if err != nil {
@@ -127,7 +127,7 @@ func (c Client) Connect(
 	defer setup.Cancel()
 	if c.AccessEndpoint != (serviceaddr.Endpoint{}) &&
 		!x.AllowsAccess(c.AccessEndpoint) {
-		return nil, none, engine.ErrV3ServiceTrust
+		return nil, none, engine.ErrServiceTrust
 	}
 	ctx := x.WireContext()
 	carrier, err := c.open(ctx, x.Key())

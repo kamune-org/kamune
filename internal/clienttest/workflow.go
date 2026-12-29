@@ -16,17 +16,17 @@ import (
 )
 
 type Adapter struct {
-	Client  *client.V3Client
-	Invite  func(client.V3InvitationRequest, string) client.V3ChatHandle
-	Share   func(client.V3ChatHandle) string
-	Resume  func(client.V3ChatHandle) client.V3ChatHandle
-	Open    func(client.V3ChatRequest) client.V3ChatHandle
+	Client  *client.Client
+	Invite  func(client.InvitationRequest, string) client.ChatHandle
+	Share   func(client.ChatHandle) string
+	Resume  func(client.ChatHandle) client.ChatHandle
+	Open    func(client.ChatRequest) client.ChatHandle
 	Verify  func()
-	Next    func(client.V3ChatHandle) client.V3ChatEvent
-	Command func(client.V3ChatCommand)
-	History func() client.V3History
+	Next    func(client.ChatHandle) client.ChatEvent
+	Command func(client.ChatCommand)
+	History func() client.History
 	Contact string
-	Ready   client.V3Ready
+	Ready   client.Ready
 }
 
 // Break the actual carrier in both directions. An application
@@ -58,22 +58,22 @@ func Forward(t *testing.T, ctx context.Context, dst string) (string, func()) {
 	return ln.Addr().String(), stop
 }
 
-func (a Adapter) open(listen bool, addr, prior string) client.V3ChatHandle {
-	return a.Open(client.V3ChatRequest{ProfileID: a.Ready.ProfileID,
+func (a Adapter) open(listen bool, addr, prior string) client.ChatHandle {
+	return a.Open(client.ChatRequest{ProfileID: a.Ready.ProfileID,
 		ContactID: a.Contact, Address: addr, Listen: listen, Previous: prior})
 }
 
 func (h endpoint) command(action, id, text string) {
-	h.Command(client.V3ChatCommand{ProfileID: h.Ready.ProfileID,
+	h.Command(client.ChatCommand{ProfileID: h.Ready.ProfileID,
 		ChatID: h.handle.ChatID, Action: action, RequestID: id, Text: text})
 }
 
 type endpoint struct {
-	handle client.V3ChatHandle
+	handle client.ChatHandle
 	Adapter
 }
 
-func (h endpoint) next(t *testing.T, kind string) client.V3ChatEvent {
+func (h endpoint) next(t *testing.T, kind string) client.ChatEvent {
 	t.Helper()
 	a := require.New(t)
 	e := h.Next(h.handle)

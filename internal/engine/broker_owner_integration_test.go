@@ -13,42 +13,42 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func brokerOwnerV3(t testing.TB) V3Owner {
+func brokerOwner(t testing.TB) Owner {
 	t.Helper()
 	a := require.New(t)
-	o, err := V3TestMemory()
+	o, err := TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	return o
 }
 
-type wrappedPinsV3 struct{ peerpin.Owner }
+type wrappedPins struct{ peerpin.Owner }
 
-func TestV3BrokerConcreteOwner(t *testing.T) {
+func TestBrokerConcreteOwner(t *testing.T) {
 	a := require.New(t)
-	x, y := brokerOwnerV3(t), brokerOwnerV3(t)
+	x, y := brokerOwner(t), brokerOwner(t)
 	a.NoError(x.CheckBrokerOwner())
-	a.Error(V3Owner{}.CheckBrokerOwner())
-	for _, edit := range []func(*V3Owner){
-		func(o *V3Owner) { o.Brokers = y.Brokers },
-		func(o *V3Owner) { o.Key = y.Key },
-		func(o *V3Owner) { o.Pins = y.Pins },
-		func(o *V3Owner) { o.Ledger = y.Ledger },
-		func(o *V3Owner) { o.Ledger = V3Ledger{} },
-		func(o *V3Owner) { o.Closer = y.Closer },
-		func(o *V3Owner) { o.Pins = wrappedPinsV3{x.Pins} },
-		func(o *V3Owner) { o.Pins = x.Brokers.store.pinsFor(peerpin.Contact{2}) },
+	a.Error(Owner{}.CheckBrokerOwner())
+	for _, edit := range []func(*Owner){
+		func(o *Owner) { o.Brokers = y.Brokers },
+		func(o *Owner) { o.Key = y.Key },
+		func(o *Owner) { o.Pins = y.Pins },
+		func(o *Owner) { o.Ledger = y.Ledger },
+		func(o *Owner) { o.Ledger = Ledger{} },
+		func(o *Owner) { o.Closer = y.Closer },
+		func(o *Owner) { o.Pins = wrappedPins{x.Pins} },
+		func(o *Owner) { o.Pins = x.Brokers.store.pinsFor(peerpin.Contact{2}) },
 	} {
 		bad := x
 		edit(&bad)
 		a.Error(bad.CheckBrokerOwner())
 	}
-	l := activeBrokerTestV3(t, x.Brokers, 1, 1)
-	issue := func(b V3Brokers) (V3BrokerOrder, error) {
+	l := activeBrokerTest(t, x.Brokers, 1, 1)
+	issue := func(b Brokers) (BrokerOrder, error) {
 		return b.IssueFor(l.owner, l.channel, l.service, uint64(time.Now().Unix()+60))
 	}
 	_, err := issue(y.Brokers)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	one, err := issue(x.Brokers)
 	a.NoError(err)
 	defer one.Close()
@@ -65,25 +65,25 @@ func TestV3BrokerConcreteOwner(t *testing.T) {
 	defer used.Share.Discard()
 	a.True(ref == used.Request.Attempt)
 	a.NoError(x.Close())
-	a.ErrorIs(x.CheckBrokerOwner(), ErrV3Closed)
+	a.ErrorIs(x.CheckBrokerOwner(), ErrClosed)
 	_, err = issue(x.Brokers)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 }
 
-func TestV3BrokerOriginalContact(t *testing.T) {
+func TestBrokerOriginalContact(t *testing.T) {
 	a := require.New(t)
-	o := brokerOwnerV3(t)
+	o := brokerOwner(t)
 	empty, err := o.Pins.Snapshot(t.Context())
 	a.NoError(err)
 	calls := 0
 	inspect := func(*peerstate.Ledger) error { calls++; return nil }
 	port := o.Ledger
-	a.ErrorIs(port.InspectContact(empty, inspect), ErrV3Closed)
+	a.ErrorIs(port.InspectContact(empty, inspect), ErrClosed)
 	a.NoError(port.Claim(o.Key, empty.Scope))
 	a.NoError(port.InspectContact(empty, inspect))
 	a.ErrorIs(port.Read(&empty, inspect), peerpin.ErrChanged)
 	a.ErrorIs(port.Apply(&empty, inspect), peerpin.ErrChanged)
-	candidate := syntheticV3Peer(t, 5)
+	candidate := syntheticPeer(t, 5)
 	for _, edit := range []func(*peerpin.Revision){
 		func(p *peerpin.Revision) { p.Contact = peerpin.Contact{2} },
 		func(p *peerpin.Revision) { p.Scope = peerpin.NewScope(o.Key) },

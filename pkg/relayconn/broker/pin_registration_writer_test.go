@@ -51,7 +51,7 @@ func TestPinnedRegistrationWriterWait(t *testing.T) {
 				case "deadline":
 					time.Sleep(time.Millisecond)
 				case "deployment":
-					f.l.replaceGrant(t, f.listen.store.Brokers, engine.V3Listen)
+					f.l.replaceGrant(t, f.listen.store.Brokers, engine.Listen)
 				case "records":
 					want = errExhausted
 					o.c.mu.Lock()

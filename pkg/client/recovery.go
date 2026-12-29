@@ -12,19 +12,19 @@ import (
 
 // Recovery, clearance and permanent replacement require independent
 // choices. A setup question expires with this exact verified connection.
-type v3PairCheck struct {
+type pairCheck struct {
 	ctx           context.Context
 	answer        chan bool
 	request, kind string
 }
 
-func (p *V3Profile) pairCheck(
+func (p *Profile) pairCheck(
 	ctx context.Context, contact, purpose string, listen bool,
-) (peer.V3PairCheck, attest.PublicIdentity, error) {
-	var zero peer.V3PairCheck
+) (peer.PairCheck, attest.PublicIdentity, error) {
+	var zero peer.PairCheck
 	ref, err := contactRef(contact)
 	if err != nil || purpose != "recovery" && purpose != "recheck" {
-		return zero, attest.PublicIdentity{}, ErrV3Request
+		return zero, attest.PublicIdentity{}, ErrRequest
 	}
 	id, err := p.Pinned(ctx, ref)
 	if err != nil {
@@ -38,17 +38,17 @@ func (p *V3Profile) pairCheck(
 	return q, id, err
 }
 
-func (x *v3Chat) selectCheck(
-	q peer.V3PairCheck, id attest.PublicIdentity, purpose string,
+func (x *chatState) selectCheck(
+	q peer.PairCheck, id attest.PublicIdentity, purpose string,
 ) error {
 	app, err := x.app.ForPairCheck(q, func(parent context.Context) error {
 		ctx, stop := context.WithTimeout(parent, 2*time.Minute)
 		defer stop()
-		p := &v3PairCheck{ctx: ctx, answer: make(chan bool, 1),
+		p := &pairCheck{ctx: ctx, answer: make(chan bool, 1),
 			request: localID(), kind: purpose}
 		x.check.Store(p)
 		defer x.check.CompareAndSwap(p, nil)
-		x.emit(V3ChatEvent{Kind: purpose + "_request", RequestID: p.request,
+		x.emit(ChatEvent{Kind: purpose + "_request", RequestID: p.request,
 			Own: x.own, Peer: display(id)})
 		select {
 		case <-ctx.Done():
@@ -66,12 +66,12 @@ func (x *v3Chat) selectCheck(
 	return err
 }
 
-func (x *v3Chat) answerCheck(r V3ChatCommand) error {
+func (x *chatState) answerCheck(r ChatCommand) error {
 	p := x.check.Load()
 	if p == nil || r.RequestID != p.request || p.ctx.Err() != nil ||
 		r.Action != "approve_"+p.kind && r.Action != "decline_"+p.kind ||
 		!x.check.CompareAndSwap(p, nil) {
-		return ErrV3Selection
+		return ErrSelection
 	}
 	p.answer <- r.Action == "approve_"+p.kind
 	return nil

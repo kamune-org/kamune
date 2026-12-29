@@ -12,24 +12,24 @@ import (
 
 // Keep the bearer and the original elapsed-time limit together across
 // a local approval dialog. The display value has no redemption rights.
-type V3Preview struct {
+type Preview struct {
 	secret
 	d  *deadline
 	p  payload
 	mu sync.Mutex
 }
 
-type V3Summary struct {
+type Summary struct {
 	Until    time.Time
 	Endpoint serviceaddr.Endpoint
 	Inviter  [32]byte
 	Expires  uint64
 }
 
-func V3Inspect(text string, now time.Time) (
-	*V3Preview, V3Summary, error,
+func Inspect(text string, now time.Time) (
+	*Preview, Summary, error,
 ) {
-	var zero V3Summary
+	var zero Summary
 	c := &timeline{start: now}
 	p, d, err := parseLink(text, c.at(now))
 	defer p.discard()
@@ -40,7 +40,7 @@ func V3Inspect(text string, now time.Time) (
 	if err != nil {
 		return nil, zero, err
 	}
-	return &V3Preview{p: p, d: d}, V3Summary{
+	return &Preview{p: p, d: d}, Summary{
 		Endpoint: p.endpoint, Inviter: p.inviter, Expires: p.window.expiry,
 		Until: end,
 	}, nil
@@ -48,11 +48,11 @@ func V3Inspect(text string, now time.Time) (
 
 type previewKey struct{}
 
-func (v *V3Preview) Bind(ctx context.Context) context.Context {
+func (v *Preview) Bind(ctx context.Context) context.Context {
 	return context.WithValue(ctx, previewKey{}, v)
 }
 
-func (v *V3Preview) Discard() {
+func (v *Preview) Discard() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.p.discard()
@@ -62,7 +62,7 @@ func (v *V3Preview) Discard() {
 func imported(ctx context.Context, text string, now time.Time) (
 	payload, *deadline, error,
 ) {
-	v, _ := ctx.Value(previewKey{}).(*V3Preview)
+	v, _ := ctx.Value(previewKey{}).(*Preview)
 	if v == nil {
 		return parseLink(text, (&timeline{start: now}).at(now))
 	}

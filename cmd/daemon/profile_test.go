@@ -13,7 +13,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func TestV3ProfileProcess(t *testing.T) {
+func TestProfileProcess(t *testing.T) {
 	a := require.New(t)
 	binary := clienttest.ProfileBinary(t, "daemon")
 	old := clienttest.LegacyProfile(t)
@@ -58,7 +58,7 @@ func TestV3ProfileProcess(t *testing.T) {
 	same := p.Submit(id, pass)
 	a.NotEqual(first.ProfileID, same.ProfileID)
 	a.Equal(first.OwnFingerprint, same.OwnFingerprint)
-	var incognito client.V3Ready
+	var incognito client.Ready
 	p.Command("open_storage", args{"path": "", "mode": "incognito"}, "ready", &incognito)
 	a.NotEqual(first.OwnFingerprint, incognito.OwnFingerprint)
 	p.Close()

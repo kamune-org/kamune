@@ -15,7 +15,7 @@ import (
 	"github.com/kamune-org/kamune/internal/serviceaddr"
 )
 
-func TestV3SealedTrustAdoption(t *testing.T) {
+func TestSealedTrustAdoption(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		want              error
@@ -24,35 +24,35 @@ func TestV3SealedTrustAdoption(t *testing.T) {
 		{"success", nil, true, false},
 		{"before", context.Canceled, false, false},
 		{"after", context.Canceled, true, false},
-		{"signer closed", ErrV3Closed, true, true},
-		{"rollback uncertain", ErrV3Uncertain, false, true},
-		{"durable uncertain", ErrV3Uncertain, true, true},
+		{"signer closed", ErrClosed, true, true},
+		{"rollback uncertain", ErrUncertain, false, true},
+		{"durable uncertain", ErrUncertain, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, path, pass := testV3Writer(t)
+			s, path, pass := testWriter(t)
 			a := require.New(t)
 			alias := *s
-			pin := enrollV3Test(t, s, 10)
-			a.NoError(editV3Test(t.Context(), s, pin, func(l *peerstate.Ledger) error {
-				_, err := v3TestPair(l, pin)
+			pin := enrollTest(t, s, 10)
+			a.NoError(editTest(t.Context(), s, pin, func(l *peerstate.Ledger) error {
+				_, err := testPair(l, pin)
 				return err
 			}))
-			old, fresh := syntheticV3Peer(t, 65), syntheticV3Peer(t, 66)
-			relay, broker := targetV3(t, serviceaddr.Relay), targetV3(t, serviceaddr.Broker)
-			first := grantV3(t, s, relay, old)
+			old, fresh := syntheticPeer(t, 65), syntheticPeer(t, 66)
+			relay, broker := testTarget(t, serviceaddr.Relay), testTarget(t, serviceaddr.Broker)
+			first := testGrant(t, s, relay, old)
 			other := broker
 			var err error
 			other.address, err = serviceaddr.Parse("udp://old:1900", serviceaddr.Broker, serviceaddr.Manual)
 			a.NoError(err)
-			second := grantV3(t, s, other, old)
-			prior := serviceReadV3(t, s, broker.ref, broker.address.Key())
+			second := testGrant(t, s, other, old)
+			prior := serviceRead(t, s, broker.ref, broker.address.Key())
 			a.False(prior.Associated())
-			wait := releaseV3(t, t.Context(), s, relay, old, false)
+			wait := testRelease(t, t.Context(), s, relay, old, false)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			permit := releaseV3(t, ctx, &alias, broker, fresh, true)
-			n, peers := readV3Table(t, s)
-			tx := pinTransaction{v3Database: s.db}
+			permit := testRelease(t, ctx, &alias, broker, fresh, true)
+			n, peers := readTable(t, s)
+			tx := pinTransaction{database: s.db}
 			switch tc.name {
 			case "before":
 				tx.before = cancel
@@ -66,16 +66,16 @@ func TestV3SealedTrustAdoption(t *testing.T) {
 				tx.errorAfterCommit = io.ErrUnexpectedEOF
 			}
 			s.db = tx
-			g, err := s.adoptBroker(permit, readyV3())
+			g, err := s.adoptBroker(permit, testReady())
 			a.ErrorIs(err, tc.want)
-			requestDoneV3(t, permit.setup, true)
+			requestDone(t, permit.setup, true)
 			if tc.want != nil {
 				a.Nil(g)
 			} else {
-				now, sealed := readV3Table(t, s)
+				now, sealed := readTable(t, s)
 				a.Equal(n+1, now)
 				a.Equal(peers, sealed)
-				active := activeV3(t, &alias, g, broker)
+				active := testAuthorization(t, &alias, g, broker)
 				a.Equal(permit, active.permit)
 				a.Equal(fresh, active.current.Identity())
 				got, err := alias.brokerServiceID(t.Context(), g, broker)
@@ -84,34 +84,34 @@ func TestV3SealedTrustAdoption(t *testing.T) {
 				a.NoError(err)
 				a.Equal(want, got)
 			}
-			for _, grant := range []*v3Grant{first, second} {
-				grantDoneV3(t, grant, tc.fenced || tc.committed)
+			for _, grant := range []*serviceGrant{first, second} {
+				grantDone(t, grant, tc.fenced || tc.committed)
 			}
-			requestDoneV3(t, wait.setup, tc.fenced || tc.committed)
+			requestDone(t, wait.setup, tc.fenced || tc.committed)
 			if tc.fenced {
 				_, err = alias.brokerServiceID(t.Context(), second, other)
-				a.ErrorIs(err, ErrV3Closed)
+				a.ErrorIs(err, ErrClosed)
 			} else if !tc.committed {
 				a.NoError(alias.checkRelease(t.Context(), wait, relay.role))
-				activeV3(t, &alias, first, relay)
-				activeV3(t, &alias, second, other)
+				testAuthorization(t, &alias, first, relay)
+				testAuthorization(t, &alias, second, other)
 			}
 			a.NoError(alias.Close())
 			if g != nil {
-				grantDoneV3(t, g, true)
+				grantDone(t, g, true)
 			}
-			requestDoneV3(t, wait.setup, true)
-			next, err := reopenV3(path, pass)
+			requestDone(t, wait.setup, true)
+			next, err := reopen(path, pass)
 			a.NoError(err)
 			defer func() { a.NoError(next.Close()) }()
 			a.Empty(next.trust.live)
 			a.Empty(next.trust.pending)
 			a.NotNil(next.ledger.Peers[pin.Identity])
-			_, err = next.adoptBroker(permit, readyV3())
-			a.ErrorIs(err, ErrV3Request)
+			_, err = next.adoptBroker(permit, testReady())
+			a.ErrorIs(err, ErrRequest)
 			_, err = next.brokerServiceID(t.Context(), g, broker)
-			a.ErrorIs(err, ErrV3Grant)
-			attached := serviceReadV3(t, next, broker.ref, broker.address.Key())
+			a.ErrorIs(err, ErrGrant)
+			attached := serviceRead(t, next, broker.ref, broker.address.Key())
 			a.Equal(tc.committed, attached.Associated())
 			if tc.committed {
 				a.Equal(fresh, attached.Identity())
@@ -119,8 +119,8 @@ func TestV3SealedTrustAdoption(t *testing.T) {
 			} else {
 				a.Equal(prior.Snapshot, attached.Snapshot)
 			}
-			for _, target := range []v3ServiceTarget{relay, other} {
-				v := serviceReadV3(t, next, target.ref, target.address.Key())
+			for _, target := range []serviceTarget{relay, other} {
+				v := serviceRead(t, next, target.ref, target.address.Key())
 				a.True(v.Associated())
 				a.Equal(attached.Number(), v.Number())
 				a.Equal(attached.Identity(), v.Identity())
@@ -129,49 +129,49 @@ func TestV3SealedTrustAdoption(t *testing.T) {
 	}
 }
 
-func TestV3SealedTrustInterruptedHandoff(t *testing.T) {
-	s, _, _ := testV3Writer(t)
+func TestSealedTrustInterruptedHandoff(t *testing.T) {
+	s, _, _ := testWriter(t)
 	a := require.New(t)
-	id := syntheticV3Peer(t, 55)
-	relay, broker := targetV3(t, serviceaddr.Relay), targetV3(t, serviceaddr.Broker)
-	live := grantV3(t, s, relay, id)
-	current := grantV3(t, s, broker, id)
-	prior := activeV3(t, s, live, relay).current
-	check := provenV3(t, t.Context(), s, broker, id, false)
-	order := provenV3(t, t.Context(), s, relay, id, false)
-	r := releaseV3(t, t.Context(), s, relay, id, false)
-	b := releaseV3(t, t.Context(), s, broker, id, false)
-	retry := releaseV3(t, t.Context(), s, broker, id, false)
-	s.db = failedServiceReadV3{s.db}
+	id := syntheticPeer(t, 55)
+	relay, broker := testTarget(t, serviceaddr.Relay), testTarget(t, serviceaddr.Broker)
+	live := testGrant(t, s, relay, id)
+	current := testGrant(t, s, broker, id)
+	prior := testAuthorization(t, s, live, relay).current
+	check := testProven(t, t.Context(), s, broker, id, false)
+	order := testProven(t, t.Context(), s, relay, id, false)
+	r := testRelease(t, t.Context(), s, relay, id, false)
+	b := testRelease(t, t.Context(), s, broker, id, false)
+	retry := testRelease(t, t.Context(), s, broker, id, false)
+	s.db = failedServiceRead{s.db}
 	_, err := s.confirmBroker(check)
 	a.ErrorIs(err, io.ErrUnexpectedEOF)
-	_, scope, err := s.registerRelay(order, v3RelayOrder{})
+	_, scope, err := s.registerRelay(order, relayOrder{})
 	a.ErrorIs(err, io.ErrUnexpectedEOF)
 	a.Zero(scope)
 	a.ErrorIs(s.checkRelease(t.Context(), retry, broker.role), io.ErrUnexpectedEOF)
-	g, err := s.adoptRelay(r, v3Registered{at: time.Now()})
+	g, err := s.adoptRelay(r, serviceRegistered{at: time.Now()})
 	a.ErrorIs(err, io.ErrUnexpectedEOF)
 	a.Nil(g)
-	g, err = s.adoptBroker(b, readyV3())
+	g, err = s.adoptBroker(b, testReady())
 	a.ErrorIs(err, io.ErrUnexpectedEOF)
 	a.Nil(g)
-	for _, ticket := range []*v3Ticket{check, order, r.setup, b.setup, retry.setup} {
-		requestDoneV3(t, ticket, true)
+	for _, ticket := range []*serviceTicket{check, order, r.setup, b.setup, retry.setup} {
+		requestDone(t, ticket, true)
 	}
-	s.db = s.db.(failedServiceReadV3).v3Database
-	a.Equal(prior, serviceReadV3(t, s, relay.ref, relay.address.Key()))
-	activeV3(t, s, live, relay)
-	activeV3(t, s, current, broker)
+	s.db = s.db.(failedServiceRead).database
+	a.Equal(prior, serviceRead(t, s, relay.ref, relay.address.Key()))
+	testAuthorization(t, s, live, relay)
+	testAuthorization(t, s, current, broker)
 	// A peer transaction can fence the very same context.
-	next := releaseV3(t, t.Context(), s, broker, id, false)
+	next := testRelease(t, t.Context(), s, broker, id, false)
 	p := s.pinsFor(peerpin.Contact{4})
 	before := pinSnapshot(t, p)
-	s.db = pinTransaction{v3Database: s.db, errorAfterCommit: io.ErrUnexpectedEOF}
-	_, err = p.Commit(t.Context(), before, syntheticV3Peer(t, 7))
-	a.ErrorIs(err, ErrV3Uncertain)
-	requestDoneV3(t, next.setup, true)
-	grantDoneV3(t, live, true)
-	grantDoneV3(t, current, true)
+	s.db = pinTransaction{database: s.db, errorAfterCommit: io.ErrUnexpectedEOF}
+	_, err = p.Commit(t.Context(), before, syntheticPeer(t, 7))
+	a.ErrorIs(err, ErrUncertain)
+	requestDone(t, next.setup, true)
+	grantDone(t, live, true)
+	grantDone(t, current, true)
 	a.Empty(s.trust.pending)
 	a.Empty(s.trust.live)
 }

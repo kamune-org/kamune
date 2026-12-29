@@ -16,9 +16,9 @@ func (p *pinned) launch(ctx context.Context, h *registrationHandle, side byte) (
 	return p.launchFor(ctx, h, side, invitation.Attempt{})
 }
 
-func (p *pinned) dialPath(ctx context.Context, h *registrationHandle) (peer.V3BrokerStream, error) {
-	var zero peer.V3BrokerStream
-	if p.driver.role != engine.V3Dial {
+func (p *pinned) dialPath(ctx context.Context, h *registrationHandle) (peer.BrokerStream, error) {
+	var zero peer.BrokerStream
+	if p.driver.role != engine.Dial {
 		return zero, errAssociation
 	}
 	a, err := p.launch(ctx, h, roleDial)

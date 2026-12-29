@@ -26,8 +26,8 @@ type liveUDP struct {
 	verified       atomic.Int32
 }
 
-func (u *liveUDP) check(local, remote brokerPeerFixture) V3BrokerVerifier {
-	return func(ctx context.Context, c V3BrokerComparison) error {
+func (u *liveUDP) check(local, remote brokerPeerFixture) BrokerVerifier {
+	return func(ctx context.Context, c BrokerComparison) error {
 		if !c.Pinned || c.Local != local.id || c.Candidate != remote.id {
 			return ErrVerification
 		}
@@ -49,8 +49,8 @@ func pairedUDP(t *testing.T, sealed bool, paths int) *liveUDP {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	t.Cleanup(cancel)
-	c := storedBrokerPeer(t, v3Owners(t, sealed)(), true, nil)
-	s := storedBrokerPeer(t, v3Owners(t, sealed)(), true, nil)
+	c := storedBrokerPeer(t, owners(t, sealed)(), true, nil)
+	s := storedBrokerPeer(t, owners(t, sealed)(), true, nil)
 	u := &liveUDP{ctx: ctx, client: c, server: s}
 	x, y := directChat(t, c.peers.owner, s.peers.owner, "")
 	_, err := c.selectUDP(ctx, s.id, u.check(c, s))
@@ -74,11 +74,11 @@ func pairedUDP(t *testing.T, sealed bool, paths int) *liveUDP {
 }
 
 type udpResult struct {
-	chat V3BrokerChat
+	chat BrokerChat
 	err  error
 }
 
-func udpAsync(f func() (V3BrokerChat, error)) <-chan udpResult {
+func udpAsync(f func() (BrokerChat, error)) <-chan udpResult {
 	out := make(chan udpResult, 1)
 	go func() { c, err := f(); out <- udpResult{c, err} }()
 	return out
@@ -96,7 +96,7 @@ func udpReceive(t *testing.T, ch <-chan udpResult) udpResult {
 	return udpResult{}
 }
 
-func (u *liveUDP) chat(t *testing.T, id sessionID) (V3BrokerChat, V3BrokerChat) {
+func (u *liveUDP) chat(t *testing.T, id sessionID) (BrokerChat, BrokerChat) {
 	t.Helper()
 	a := require.New(t)
 	ch := udpAsync(u.listener.accept)
@@ -190,7 +190,7 @@ func TestPairedDirectUDPAdmission(t *testing.T) {
 	a.NoError(err)
 	defer w.Close()
 	extra := openBrokerFixture(t)
-	pending, hello, err := v3Policy(extra.store, u.server.id).start(u.ctx)
+	pending, hello, err := ownerPolicy(extra.store, u.server.id).start(u.ctx)
 	a.NoError(err)
 	defer pending.discard()
 	in := udpAsync(u.listener.accept)
@@ -211,7 +211,7 @@ func TestPairedDirectUDPStaleHandoff(t *testing.T) {
 	a := require.New(t)
 	u := pairedUDP(t, false, 0)
 	l := u.listener
-	out := udpAsync(func() (V3BrokerChat, error) { return u.dial.dial(u.ctx, u.addr, "") })
+	out := udpAsync(func() (BrokerChat, error) { return u.dial.dial(u.ctx, u.addr, "") })
 	p, err := l.server.Accept()
 	a.NoError(err)
 	at := time.Now()
@@ -234,13 +234,13 @@ func TestPairedDirectUDPRevokeUnderLoad(t *testing.T) {
 	l := u.listener
 	x, y := u.chat(t, "")
 	blocked := make(chan struct{})
-	l.verify = func(ctx context.Context, _ V3BrokerComparison) error {
+	l.verify = func(ctx context.Context, _ BrokerComparison) error {
 		close(blocked)
 		<-ctx.Done()
 		return ctx.Err()
 	}
 	in := udpAsync(l.accept)
-	out := udpAsync(func() (V3BrokerChat, error) { return u.dial.dial(u.ctx, u.addr, u.prior) })
+	out := udpAsync(func() (BrokerChat, error) { return u.dial.dial(u.ctx, u.addr, u.prior) })
 	select {
 	case <-blocked:
 	case <-time.After(4 * time.Second):
@@ -248,7 +248,7 @@ func TestPairedDirectUDPRevokeUnderLoad(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(u.ctx, 2*time.Second)
 	defer cancel()
-	third := udpAsync(func() (V3BrokerChat, error) { return u.dial.dial(ctx, u.addr, "") })
+	third := udpAsync(func() (BrokerChat, error) { return u.dial.dial(ctx, u.addr, "") })
 	a.Eventually(func() bool { return l.server.Stats().PathsFull != 0 }, time.Second, time.Millisecond)
 	cancel()
 	a.Error(udpReceive(t, third).err)
@@ -278,7 +278,7 @@ func TestPairedDirectUDPRevokeUnderLoad(t *testing.T) {
 func TestDirectUDPUnclaimedSocket(t *testing.T) {
 	a := require.New(t)
 	u := pairedUDP(t, false, 1)
-	app := &V3Application{relay: &relayPeers{V3BrokerPeers: u.dial.peers}, tcp: u.listener.pool}
+	app := &Application{relay: &relayPeers{BrokerPeers: u.dial.peers}, tcp: u.listener.pool}
 	local := netip.MustParseAddrPort("127.0.0.1:0")
 	wait, err := app.PrepareUDP(u.ctx, local, u.addr, true, nil)
 	a.NoError(err)

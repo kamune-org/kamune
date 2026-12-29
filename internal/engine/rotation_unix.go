@@ -17,7 +17,7 @@ func trustedRotationDir(dir *os.File) error {
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mode&0022 != 0 ||
 		st.Uid != uint32(os.Geteuid()) {
-		return ErrV3Reopen
+		return ErrSameFileReopen
 	}
 	held, err := dir.Stat()
 	if err != nil {
@@ -25,7 +25,7 @@ func trustedRotationDir(dir *os.File) error {
 	}
 	current, err := os.Stat(dir.Name())
 	if err != nil || !os.SameFile(held, current) {
-		return errors.Join(ErrV3Changed, err)
+		return errors.Join(ErrChanged, err)
 	}
 	return nil
 }
@@ -35,19 +35,19 @@ func checkRotationLeaf(dir int, name string, want os.FileInfo) error {
 	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
 	fd, err := unix.Openat(dir, name, flags, 0)
 	if err != nil {
-		return errors.Join(ErrV3Changed, err)
+		return errors.Join(ErrChanged, err)
 	}
 	f := os.NewFile(uintptr(fd), name)
 	now, err := f.Stat()
 	if err != nil || !os.SameFile(want, now) {
-		return errors.Join(ErrV3Changed, err, f.Close())
+		return errors.Join(ErrChanged, err, f.Close())
 	}
-	_, err = v3Source(f)
+	_, err = fileSource(f)
 	return errors.Join(err, f.Close())
 }
 
-func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
-	loc, err := pinV3(f.path, false)
+func stageRotation(f *File) (*rotationStage, error) {
+	loc, err := pinLocation(f.path, false)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 		}
 		return errors.Join(err, closeDir())
 	}
-	if _, err = v3Source(file); err != nil {
+	if _, err = fileSource(file); err != nil {
 		return nil, errors.Join(err, finish(false), file.Close())
 	}
 	publish := func() (bool, error) {
@@ -105,5 +105,5 @@ func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 		}
 		return true, errors.Join(dir.Sync(), check(info))
 	}
-	return &v3RotationStage{file, info, publish, finish}, nil
+	return &rotationStage{file, info, publish, finish}, nil
 }

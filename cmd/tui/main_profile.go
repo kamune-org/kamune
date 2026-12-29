@@ -31,23 +31,23 @@ func runProfile(ctx context.Context, args []string, p prompter) (err error) {
 	mode := flags.String("mode", "", "create, reopen or incognito")
 	path := flags.String("db", "", "v3 database path")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
-		return client.ErrV3Request
+		return client.ErrRequest
 	}
-	c, err := client.NewV3Offline(ctx, client.Terminal, client.V3Keychain{})
+	c, err := client.NewOffline(ctx, client.Terminal, client.Keychain{})
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
-	request := client.V3StorageRequest{Mode: client.V3Mode(*mode), Path: *path}
+	request := client.StorageRequest{Mode: client.Mode(*mode), Path: *path}
 	if _, err := fmt.Fprintln(p.out, "Offline v3 profile check"); err != nil {
 		return err
 	}
-	if request.Mode == client.V3Create {
+	if request.Mode == client.Create {
 		if _, err := fmt.Fprintln(p.out, "Create a fresh v3 database."); err != nil {
 			return err
 		}
 	}
-	profile, err := p.openV3(c, request, nil)
+	profile, err := p.open(c, request, nil)
 	if err != nil {
 		return err
 	}

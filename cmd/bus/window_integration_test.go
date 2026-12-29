@@ -26,26 +26,26 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-//go:embed frontend/bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service.js
+//go:embed frontend/bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/service.js
 var generatedService string
 
 // Exercise Wails dispatch with the generated method IDs without opening
 // a desktop window. Use the same bundled frontend as the executable.
-func TestV3Window(t *testing.T) {
+func TestWindow(t *testing.T) {
 	a := require.New(t)
 	t.Setenv("FRONTEND_DEVSERVER_URL", "")
 	bundle, err := fs.Sub(assets, "frontend/dist")
 	a.NoError(err)
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
-	_, err = v3Window(ctx, bundle, relayconn.Client{})
+	_, err = windowOptions(ctx, bundle, relayconn.Client{})
 	a.Error(err)
 	key, err := relayleg.GenerateAccessKey()
 	a.NoError(err)
 	private, err := relayleg.PrivateAccess(key)
 	a.NoError(err)
 	t.Cleanup(private.Close)
-	_, err = v3Window(ctx, bundle, relayconn.Client{Access: private})
+	_, err = windowOptions(ctx, bundle, relayconn.Client{Access: private})
 	a.Error(err)
 	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "public")
 	t.Setenv("KAMUNE_V3_RELAY_ENDPOINT", "")
@@ -56,10 +56,10 @@ func TestV3Window(t *testing.T) {
 	first := clienttest.NewWorkflowRelay(t)
 	secondRelay := clienttest.NewReplacementRelay(t)
 	t.Setenv("FRONTEND_DEVSERVER_URL", "http://localhost:9245")
-	_, err = v3Window(ctx, bundle, relay)
+	_, err = windowOptions(ctx, bundle, relay)
 	a.Error(err)
 	t.Setenv("FRONTEND_DEVSERVER_URL", "")
-	options, err := v3Window(ctx, bundle, relay)
+	options, err := windowOptions(ctx, bundle, relay)
 	a.NoError(err)
 
 	application.New(options)
@@ -71,21 +71,21 @@ func TestV3Window(t *testing.T) {
 	a.NotContains(page.Body.String(), "theme.js")
 
 	left, one := bindWindow(t, options)
-	second, err := v3Window(ctx, bundle, relay)
+	second, err := windowOptions(ctx, bundle, relay)
 	a.NoError(err)
 	right, two := bindWindow(t, second)
-	open := func(call windowCall, profile, contact, addr string, listen bool) client.V3ChatHandle {
-		h := call("OpenChat", client.V3ChatRequest{
+	open := func(call windowCall, profile, contact, addr string, listen bool) client.ChatHandle {
+		h := call("OpenChat", client.ChatRequest{
 			ProfileID: profile, Listen: listen, Address: addr, ContactID: contact,
-		}).(client.V3ChatHandle)
+		}).(client.ChatHandle)
 		a.Equal(profile, h.ProfileID)
 		a.NotEmpty(h.ChatID)
 		return h
 	}
 	x := open(left, one.ProfileID, "0102030405060708090a0b0c0d0e0f10", "127.0.0.1:0", true)
 	y := open(right, two.ProfileID, "10101010101010101010101010101010", x.Address, false)
-	verify := func(call windowCall, h client.V3ChatHandle, own, other client.V3Ready) {
-		q := call("ChatComparison", h.ProfileID, h.ChatID).(window.V3Comparison)
+	verify := func(call windowCall, h client.ChatHandle, own, other client.Ready) {
+		q := call("ChatComparison", h.ProfileID, h.ChatID).(window.Comparison)
 		a.Equal(h.ContactID, q.Contact)
 		a.Equal(own.OwnFingerprint, q.Own)
 		a.Equal(other.OwnFingerprint, q.Peer)
@@ -93,21 +93,21 @@ func TestV3Window(t *testing.T) {
 	}
 	verify(right, y, two, one)
 	verify(left, x, one, two)
-	next := func(call windowCall, h client.V3ChatHandle, kind string) client.V3ChatEvent {
-		e := call("NextChat", h.ProfileID, h.ChatID).(client.V3ChatEvent)
+	next := func(call windowCall, h client.ChatHandle, kind string) client.ChatEvent {
+		e := call("NextChat", h.ProfileID, h.ChatID).(client.ChatEvent)
 		a.Equal(kind, e.Kind)
 		return e
 	}
 	a.Equal(next(left, x, "new").SessionID, next(right, y, "new").SessionID)
-	left("ChatCommand", client.V3ChatCommand{
+	left("ChatCommand", client.ChatCommand{
 		ProfileID: x.ProfileID, ChatID: x.ChatID, Action: "send", Text: "hello",
 	})
 	a.Equal("hello", string(next(right, y, "message").Data))
-	left("ChatCommand", client.V3ChatCommand{
+	left("ChatCommand", client.ChatCommand{
 		ProfileID: x.ProfileID, ChatID: x.ChatID, Action: "close",
 	})
 	next(right, y, "closed")
-	contacts := right("Contacts", y.ProfileID).(client.V3Contacts).Contacts
+	contacts := right("Contacts", y.ProfileID).(client.Contacts).Contacts
 	a.Len(contacts, 1)
 	a.Equal(y.ContactID, contacts[0].ContactID)
 	a.Equal(one.OwnFingerprint, contacts[0].Peer)
@@ -120,23 +120,23 @@ func TestV3Window(t *testing.T) {
 		return address, base64.StdEncoding.EncodeToString(raw)
 	}
 	address, public := deployment(first)
-	req := client.V3InvitationRequest{
+	req := client.InvitationRequest{
 		ProfileID: one.ProfileID, ContactID: x.ContactID, Installation: strings.Repeat("11", 16),
 		Address: address, Deployment: public, Issue: true, Expires: time.Now().Unix() + 120,
 	}
-	q := left("BeginInvitation", req, "").(client.V3InvitationQuestion)
+	q := left("BeginInvitation", req, "").(client.InvitationQuestion)
 	a.True(q.Enrolling)
-	h := left("ConfirmInvitation", one.ProfileID, q.ID, true).(client.V3ChatHandle)
+	h := left("ConfirmInvitation", one.ProfileID, q.ID, true).(client.ChatHandle)
 	next(left, h, "invitation_ready")
 	address, public = deployment(secondRelay)
-	review := left("BeginDeploymentReplacement", client.V3DeploymentRequest{
+	review := left("BeginDeploymentReplacement", client.DeploymentRequest{
 		ProfileID: req.ProfileID, ContactID: req.ContactID, Installation: req.Installation,
 		Address: address, Deployment: public, Expires: req.Expires,
-	}).(client.V3InvitationQuestion)
+	}).(client.InvitationQuestion)
 	a.Equal(q.Deployment, review.Previous)
 	a.NotEqual(q.Deployment, review.Deployment)
 	a.Equal(req.Installation, review.Installation)
-	h = left("ConfirmDeploymentReplacement", one.ProfileID, review.ID, true).(client.V3ChatHandle)
+	h = left("ConfirmDeploymentReplacement", one.ProfileID, review.ID, true).(client.ChatHandle)
 	next(left, h, "deployment_replaced")
 	next(left, h, "invitation_ready")
 	a.True(left("ShareInvitation", one.ProfileID, h.ChatID).(string) != "")
@@ -144,12 +144,12 @@ func TestV3Window(t *testing.T) {
 
 type windowCall func(string, ...any) any
 
-func bindWindow(t *testing.T, options application.Options) (windowCall, client.V3Ready) {
+func bindWindow(t *testing.T, options application.Options) (windowCall, client.Ready) {
 	t.Helper()
 	a := require.New(t)
 	a.Len(options.Services, 1)
 	service := options.Services[0]
-	v := service.Instance().(*window.V3Service)
+	v := service.Instance().(*window.Service)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	bindings := application.NewBindings(nil, nil)
 	a.NoError(bindings.Add(service))
@@ -160,13 +160,13 @@ func bindWindow(t *testing.T, options application.Options) (windowCall, client.V
 		a.NoError(err)
 		method := bindings.GetByID(uint32(id))
 		a.NotNil(method, m[1])
-		a.Equal(reflect.TypeOf(v).Elem().PkgPath()+".V3Service."+m[1], method.FQN)
+		a.Equal(reflect.TypeOf(v).Elem().PkgPath()+".Service."+m[1], method.FQN)
 		calls[m[1]] = method
 	}
 	// ServiceShutdown is a lifecycle hook, never a frontend method.
 	a.Len(calls, reflect.TypeOf(v).NumMethod()-1)
 	for _, name := range []string{"NextComparison", "ServiceShutdown",
-		"SetVerificationMode", "V3TestDropDirect"} {
+		"SetVerificationMode", "TestDropDirect"} {
 		a.NotContains(calls, name)
 	}
 	call := func(name string, args ...any) any {
@@ -182,11 +182,11 @@ func bindWindow(t *testing.T, options application.Options) (windowCall, client.V
 		a.NoError(err)
 		return value
 	}
-	choice := call("Select", "incognito", "").(window.V3Choice)
-	ready := call("Submit", choice.ID, "", false, false).(client.V3Ready)
+	choice := call("Select", "incognito", "").(window.Choice)
+	ready := call("Submit", choice.ID, "", false, false).(client.Ready)
 	a.NotEmpty(ready.OwnFingerprint)
 	profile := ready.ProfileID
-	a.Empty(call("Contacts", profile).(client.V3Contacts).Contacts)
-	a.Empty(call("History", profile).(client.V3History).Conversations)
+	a.Empty(call("Contacts", profile).(client.Contacts).Contacts)
+	a.Empty(call("History", profile).(client.History).Conversations)
 	return call, ready
 }

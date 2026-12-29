@@ -1,9 +1,9 @@
 <script lang="ts">
   import ComparisonText from './ComparisonText.svelte';
   import { onMount } from 'svelte';
-  import type { Chat, Comparison, V3Service } from './storage';
+  import type { Chat, Comparison, Service } from './storage';
 
-  let { service, onDone, chat }: { service: V3Service; onDone: () => void; chat: Chat } = $props();
+  let { service, onDone, chat }: { service: Service; onDone: () => void; chat: Chat } = $props();
   let question = $state<Comparison>();
   let error = $state('');
 

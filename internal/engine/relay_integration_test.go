@@ -17,17 +17,17 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func relayOwner(t *testing.T) (V3Owner, V3RelayTarget) {
+func relayOwner(t *testing.T) (Owner, RelayTarget) {
 	t.Helper()
 	a := require.New(t)
-	o, err := V3TestMemory()
+	o, err := TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
-	target := targetV3(t, serviceaddr.Relay)
-	return o, V3RelayTarget{Address: target.address, Installation: target.ref, Mode: relaywire.Create}
+	target := testTarget(t, serviceaddr.Relay)
+	return o, RelayTarget{Address: target.address, Installation: target.ref, Mode: relaywire.Create}
 }
 
-func relayProof(t *testing.T, x V3RelaySetup, id attest.PublicIdentity, token V3RelayToken) (*V3RelayRegistration, relaywire.Register) {
+func relayProof(t *testing.T, x RelaySetup, id attest.PublicIdentity, token RelayToken) (*RelayRegistration, relaywire.Register) {
 	t.Helper()
 	a := require.New(t)
 	t.Cleanup(x.Cancel)
@@ -40,16 +40,16 @@ func relayProof(t *testing.T, x V3RelaySetup, id attest.PublicIdentity, token V3
 	r, err := p.Request()
 	a.NoError(err)
 	_, err = p.Request()
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	a.Equal(ex.Mode(), r.Mode)
 	return p, r
 }
 
-func TestV3RelayRegistrationTrust(t *testing.T) {
+func TestRelayRegistrationTrust(t *testing.T) {
 	a := require.New(t)
 	o, target := relayOwner(t)
 	port := o.Relays()
-	id := syntheticV3Peer(t, 62)
+	id := syntheticPeer(t, 62)
 	service, err := id.RelayServiceID()
 	a.NoError(err)
 	count := 0
@@ -63,16 +63,16 @@ func TestV3RelayRegistrationTrust(t *testing.T) {
 	auto := target
 	auto.Automatic = true
 	_, err = port.Begin(t.Context(), auto, empty)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	d, err := port.Begin(t.Context(), target, empty)
 	a.NoError(err)
 	ex, err := d.Claim(make(chan struct{}))
 	a.NoError(err)
 	a.Equal(target.Address.Key(), ex.Key())
 	_, err = d.Claim(make(chan struct{}))
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	p, q, err := ex.Proof(id, token)
-	a.ErrorIs(err, ErrV3ApprovalRequired)
+	a.ErrorIs(err, ErrApprovalRequired)
 	a.Nil(p)
 	a.Equal(id, q.Candidate())
 	a.Zero(count)
@@ -87,7 +87,7 @@ func TestV3RelayRegistrationTrust(t *testing.T) {
 	_, err = p.Adopt(bad, time.Now())
 	a.ErrorIs(err, relaywire.ErrRegistration)
 	_, err = port.Begin(t.Context(), auto, empty)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -102,24 +102,24 @@ func TestV3RelayRegistrationTrust(t *testing.T) {
 	a.Equal(at, g.Registered())
 	_, err = g.Check()
 	a.NoError(err)
-	other := syntheticV3Peer(t, 63)
+	other := syntheticPeer(t, 63)
 	x, err = port.Begin(t.Context(), auto, empty)
 	a.NoError(err)
 	ex, err = x.Claim(make(chan struct{}))
 	a.NoError(err)
 	_, _, err = ex.Proof(other, token)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	a.Equal(2, count)
 	a.NoError(o.Close())
 	<-g.Done()
 	_, err = g.Check()
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 }
 
-func TestV3RelayReleaseLost(t *testing.T) {
+func TestRelayReleaseLost(t *testing.T) {
 	a := require.New(t)
 	o, target := relayOwner(t)
-	id := syntheticV3Peer(t, 72)
+	id := syntheticPeer(t, 72)
 	x, err := o.Relays().Begin(t.Context(), target, id)
 	a.NoError(err)
 	lost := make(chan struct{})
@@ -129,14 +129,14 @@ func TestV3RelayReleaseLost(t *testing.T) {
 		close(lost)
 		return relaywire.Token{Value: [32]byte{1}}, nil
 	})
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	a.Nil(p)
 	target.Automatic = true
 	_, err = o.Relays().Begin(t.Context(), target, attest.PublicIdentity{})
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 }
 
-func TestV3RelayInvitation(t *testing.T) {
+func TestRelayInvitation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
 		h, err := relayhub.New(relayhub.Limits{Sessions: 3, Queue: 2, TTLSecs: 30})
@@ -144,7 +144,7 @@ func TestV3RelayInvitation(t *testing.T) {
 		defer h.Close()
 		o, target := relayOwner(t)
 		remote, _ := relayOwner(t)
-		id := syntheticV3Peer(t, 50)
+		id := syntheticPeer(t, 50)
 		now := uint64(time.Now().Unix())
 		expiry := now + 600
 		until := time.Now().Add(30 * time.Second)
@@ -163,11 +163,11 @@ func TestV3RelayInvitation(t *testing.T) {
 		var zero attest.PublicIdentity
 		issuer := o.Key.Identity()
 		_, err = remote.Relays().Redeem(t.Context(), target, zero, issuer, link)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		_, err = o.Relays().Redeem(t.Context(), target, id, issuer, link)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		_, err = remote.Relays().Redeem(t.Context(), target, id, id, link)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		time.Sleep(15 * time.Second)
 		x, err = remote.Relays().Redeem(t.Context(), target, id, issuer, link)
 		a.NoError(err)
@@ -204,12 +204,12 @@ func TestV3RelayInvitation(t *testing.T) {
 	})
 }
 
-func TestV3RelayFreshReplacement(t *testing.T) {
+func TestRelayFreshReplacement(t *testing.T) {
 	a := require.New(t)
 	o, target := relayOwner(t)
 	port := o.Relays()
-	id := syntheticV3Peer(t, 40)
-	next := syntheticV3Peer(t, 41)
+	id := syntheticPeer(t, 40)
+	next := syntheticPeer(t, 41)
 	x, err := port.Begin(t.Context(), target, id)
 	a.NoError(err)
 	p, r := relayProof(t, x, id, func(context.Context, [32]byte) (relaywire.Token, error) {
@@ -235,7 +235,7 @@ func TestV3RelayFreshReplacement(t *testing.T) {
 	a.NoError(err)
 	defer winner.Close()
 	_, err = g.Check()
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	_, err = winner.Share()
 	a.NoError(err)
 	target.Automatic = true

@@ -26,7 +26,7 @@ import (
 
 // One local handle per attempt, including continuation. Previous is a
 // handle returned for an interrupted chat, never an on-wire session ID.
-type V3ChatRequest struct {
+type ChatRequest struct {
 	Pairing           string `json:"pairing"`
 	RelayInstallation string `json:"relay_installation"`
 	ProfileID         string `json:"profile_id"`
@@ -37,14 +37,14 @@ type V3ChatRequest struct {
 	DenyFallback      bool   `json:"deny_fallback"`
 }
 
-type V3ChatHandle struct {
+type ChatHandle struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
 	ChatID    string `json:"chat_id"`
 	Address   string `json:"address"`
 }
 
-type V3ChatEvent struct {
+type ChatEvent struct {
 	ProfileID string `json:"profile_id"`
 	ChatID    string `json:"chat_id"`
 	ContactID string `json:"contact_id"`
@@ -58,7 +58,7 @@ type V3ChatEvent struct {
 	Paired    bool   `json:"paired"`
 }
 
-func (e V3ChatEvent) Terminal() bool {
+func (e ChatEvent) Terminal() bool {
 	switch e.Kind {
 	case "udp_path_failed", "route_disabled", "broker_uncertain", "broker_busy", "broker_quota",
 		"broker_match_failed",
@@ -71,7 +71,7 @@ func (e V3ChatEvent) Terminal() bool {
 	return false
 }
 
-type V3ChatCommand struct {
+type ChatCommand struct {
 	ProfileID string `json:"profile_id"`
 	ChatID    string `json:"chat_id"`
 	Action    string `json:"action"`
@@ -79,30 +79,30 @@ type V3ChatCommand struct {
 	Text      string `json:"text"`
 }
 
-var ErrV3CancellationUnknown = errors.New(
+var ErrCancellationUnknown = errors.New(
 	"canceled locally, remote cancellation unconfirmed",
 )
 
-var ErrV3Chat = errors.New("chat is no longer available")
+var ErrChat = errors.New("chat is no longer available")
 
-type v3Chat struct {
-	check      atomic.Pointer[v3PairCheck]
-	direct     *peer.V3DirectUDP
-	saved      *v3SavedChat
-	offer      atomic.Pointer[v3Offer]
+type chatState struct {
+	check      atomic.Pointer[pairCheck]
+	direct     *peer.DirectUDP
+	saved      *savedChat
+	offer      atomic.Pointer[chatOffer]
 	route      *broker.Route
 	budget     time.Duration
 	ctx        context.Context
 	setup      context.Context
 	stop       context.CancelFunc
-	app        *peer.V3Application
-	events     chan V3ChatEvent
-	wire       atomic.Pointer[peer.V3BrokerChat]
-	handle     V3ChatHandle
+	app        *peer.Application
+	events     chan ChatEvent
+	wire       atomic.Pointer[peer.BrokerChat]
+	handle     ChatHandle
 	own        string
 	peer       string
-	attempt    peer.V3PairAction
-	prompt     peer.V3PairPrompt
+	attempt    peer.PairAction
+	prompt     peer.PairPrompt
 	request    string
 	relay      string
 	invitation bool
@@ -120,7 +120,7 @@ func localID() string {
 
 // Called with the client lock. The peer owner retires the links and
 // joins its drivers. Queued work cannot move into a new profile.
-func (p *V3Profile) stopChats(contact string) {
+func (p *Profile) stopChats(contact string) {
 	if p.invite != nil && (contact == "" || p.invite.q.ContactID == contact) {
 		p.clearInvitation()
 	}
@@ -135,18 +135,18 @@ func (p *V3Profile) stopChats(contact string) {
 	}
 }
 
-func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
+func (c *Client) StartChat(r ChatRequest) (ChatHandle, error) {
 	if r.Pairing != "" && (r.RelayInstallation != "" || r.Previous != "") {
-		return V3ChatHandle{}, ErrV3Request
+		return ChatHandle{}, ErrRequest
 	}
 	if r.RelayInstallation != "" {
 		return c.startRelay(r)
 	}
-	var zero V3ChatHandle
+	var zero ChatHandle
 	addr, err := netip.ParseAddrPort(r.Address)
 	if err != nil ||
 		!r.Listen && (addr.Port() == 0 || addr.Addr().IsUnspecified()) {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -175,26 +175,26 @@ func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.launch(x, r.Previous, func(
 		ctx context.Context,
-	) (peer.V3BrokerChat, error) {
+	) (peer.BrokerChat, error) {
 		return x.app.OpenTCP(ctx, ln, r.Address, prev, r.DenyFallback)
 	})
 	return x.handle, nil
 }
 
-func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
-	var zero V3ChatHandle
+func (c *Client) startRelay(r ChatRequest) (ChatHandle, error) {
+	var zero ChatHandle
 	ref, err := contactRef(r.RelayInstallation)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	addr, err := serviceaddr.Parse(
 		r.Address, serviceaddr.Relay, serviceaddr.Manual,
 	)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	r.Address = addr.String()
-	target := engine.V3RelayTarget{Address: addr,
+	target := engine.RelayTarget{Address: addr,
 		Installation: servicepin.Installation(ref), Mode: relaywire.Join}
 	if r.Listen {
 		target.Mode = relaywire.Create
@@ -207,9 +207,9 @@ func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.launch(x, r.Previous, func(
 		ctx context.Context,
-	) (peer.V3BrokerChat, error) {
+	) (peer.BrokerChat, error) {
 		return x.app.OpenRelay(ctx, target, prev, r.DenyFallback, func() {
-			x.emit(V3ChatEvent{Kind: "relay_listening"})
+			x.emit(ChatEvent{Kind: "relay_listening"})
 		})
 	})
 	return x.handle, nil
@@ -223,23 +223,23 @@ const (
 	directUDP
 )
 
-func (c *V3Client) prepareChat(
-	r V3ChatRequest, carrier chatCarrier,
-) (*v3Chat, *peer.V3BrokerChat, error) {
+func (c *Client) prepareChat(
+	r ChatRequest, carrier chatCarrier,
+) (*chatState, *peer.BrokerChat, error) {
 	p := c.active
 	if p == nil || p.id != r.ProfileID || c.ctx.Err() != nil {
-		return nil, nil, ErrV3Selection
+		return nil, nil, ErrSelection
 	}
 	ref, err := contactRef(r.ContactID)
 	if err != nil {
 		return nil, nil, err
 	}
-	var prev *peer.V3BrokerChat
+	var prev *peer.BrokerChat
 	if r.Previous != "" {
 		x := p.chats[r.Previous]
 		if x == nil || x.saved != nil || x.handle.ContactID != r.ContactID ||
 			!x.retry.Load() {
-			return nil, nil, ErrV3Chat
+			return nil, nil, ErrChat
 		}
 		// Never spend a loss on a different carrier or silently
 		// change the approved relay direction or address constraint.
@@ -248,31 +248,31 @@ func (c *V3Client) prepareChat(
 			x.relay != r.RelayInstallation ||
 			x.relay != "" &&
 				(x.listen != r.Listen || x.handle.Address != r.Address) {
-			return nil, nil, ErrV3Chat
+			return nil, nil, ErrChat
 		}
 		prev = x.wire.Load()
 		if prev == nil || !x.app.Retryable(x.ctx, *prev) {
-			return nil, nil, ErrV3Chat
+			return nil, nil, ErrChat
 		}
 	} else if len(p.chats) >= 256 {
-		return nil, nil, ErrV3Busy
+		return nil, nil, ErrBusy
 	}
 	app, err := p.app.ForContact(ref)
 	if err != nil {
 		return nil, nil, err
 	}
 	ctx, stop := context.WithCancel(c.ctx)
-	return &v3Chat{ctx: ctx, stop: stop, app: app, own: display(p.Identity()),
+	return &chatState{ctx: ctx, stop: stop, app: app, own: display(p.Identity()),
 		relay: r.RelayInstallation, listen: r.Listen,
-		events: make(chan V3ChatEvent, 8), handle: V3ChatHandle{
+		events: make(chan ChatEvent, 8), handle: ChatHandle{
 			ProfileID: p.id, ContactID: r.ContactID, ChatID: localID(),
 			Address: r.Address,
 		}}, prev, nil
 }
 
-func (c *V3Client) launch(
-	x *v3Chat, previous string,
-	open func(context.Context) (peer.V3BrokerChat, error),
+func (c *Client) launch(
+	x *chatState, previous string,
+	open func(context.Context) (peer.BrokerChat, error),
 ) {
 	c.registerChat(x, previous)
 	var cancel context.CancelFunc
@@ -288,19 +288,19 @@ func (c *V3Client) launch(
 	go x.run(x.ctx, x.setup, cancel, open)
 }
 
-func (c *V3Client) registerChat(x *v3Chat, previous string) {
+func (c *Client) registerChat(x *chatState, previous string) {
 	p := c.active
 	if previous != "" {
 		p.chats[previous].stop()
 		delete(p.chats, previous)
 	}
 	if p.chats == nil {
-		p.chats = make(map[string]*v3Chat)
+		p.chats = make(map[string]*chatState)
 	}
 	p.chats[x.handle.ChatID] = x
 }
 
-func (x *v3Chat) emit(e V3ChatEvent) {
+func (x *chatState) emit(e ChatEvent) {
 	h := x.handle
 	e.ProfileID, e.ChatID, e.ContactID = h.ProfileID, h.ChatID, h.ContactID
 	if e.Data == nil {
@@ -343,9 +343,9 @@ func failureKind(err error) string {
 	}
 }
 
-func (x *v3Chat) run(
+func (x *chatState) run(
 	life, setup context.Context, cancel context.CancelFunc,
-	open func(context.Context) (peer.V3BrokerChat, error),
+	open func(context.Context) (peer.BrokerChat, error),
 ) {
 	chat, err := open(peerprompt.WithChat(setup, x.handle.ChatID))
 	cancel()
@@ -353,16 +353,16 @@ func (x *v3Chat) run(
 	if err != nil {
 		kind := failureKind(err)
 		if (x.route != nil || x.invitation) &&
-			errors.Is(err, engine.ErrV3ServiceTrust) {
+			errors.Is(err, engine.ErrServiceTrust) {
 			kind = "service_untrusted"
 		}
-		x.emit(V3ChatEvent{Kind: kind})
+		x.emit(ChatEvent{Kind: kind})
 		return
 	}
 	a, err := chat.Attachment()
 	if err != nil || hex.EncodeToString(a.Contact[:]) != x.handle.ContactID {
 		chat.Interrupt()
-		x.emit(V3ChatEvent{Kind: "failed"})
+		x.emit(ChatEvent{Kind: "failed"})
 		return
 	}
 	x.peer = display(a.Peer)
@@ -377,7 +377,7 @@ func (x *v3Chat) run(
 	} else if a.Continued {
 		kind = "continued"
 	}
-	x.emit(V3ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own, Peer: x.peer,
+	x.emit(ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own, Peer: x.peer,
 		Paired: a.Paired})
 	x.readChat(chat)
 	kind = "closed"
@@ -385,10 +385,10 @@ func (x *v3Chat) run(
 		kind = "interrupted"
 		x.retry.Store(true)
 	}
-	x.emit(V3ChatEvent{Kind: kind})
+	x.emit(ChatEvent{Kind: kind})
 }
 
-func (x *v3Chat) readChat(chat peer.V3BrokerChat) {
+func (x *chatState) readChat(chat peer.BrokerChat) {
 	// This is the only reader, including while approval is outstanding.
 	for {
 		e, err := chat.Next()
@@ -406,24 +406,24 @@ func (x *v3Chat) readChat(chat peer.V3BrokerChat) {
 			x.incoming(chat, e.Pair)
 			continue
 		}
-		x.emit(V3ChatEvent{Kind: "message", Data: e.Data})
+		x.emit(ChatEvent{Kind: "message", Data: e.Data})
 	}
 }
 
-func (c *V3Client) lookup(profile, id string) (*v3Chat, error) {
+func (c *Client) lookup(profile, id string) (*chatState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active == nil || c.active.id != profile {
-		return nil, ErrV3Selection
+		return nil, ErrSelection
 	}
 	x := c.active.chats[id]
 	if x == nil || x.ctx.Err() != nil {
-		return nil, ErrV3Chat
+		return nil, ErrChat
 	}
 	return x, nil
 }
 
-func (c *V3Client) forget(x *v3Chat) {
+func (c *Client) forget(x *chatState) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if p := c.active; p != nil && p.chats[x.handle.ChatID] == x {
@@ -432,16 +432,16 @@ func (c *V3Client) forget(x *v3Chat) {
 	}
 }
 
-func (c *V3Client) NextChat(
+func (c *Client) NextChat(
 	ctx context.Context, profile, id string,
-) (V3ChatEvent, error) {
-	var zero V3ChatEvent
+) (ChatEvent, error) {
+	var zero ChatEvent
 	x, err := c.lookup(profile, id)
 	if err != nil {
 		return zero, err
 	}
 	if !x.reading.CompareAndSwap(false, true) {
-		return zero, ErrV3Busy
+		return zero, ErrBusy
 	}
 	defer x.reading.Store(false)
 	for {
@@ -449,10 +449,10 @@ func (c *V3Client) NextChat(
 		case <-ctx.Done():
 			return zero, ctx.Err()
 		case <-x.ctx.Done():
-			return zero, ErrV3Chat
+			return zero, ErrChat
 		case e := <-x.events:
 			if x.ctx.Err() != nil {
-				return zero, ErrV3Chat
+				return zero, ErrChat
 			}
 			if e.Terminal() {
 				if e.Kind != "interrupted" {
@@ -466,7 +466,7 @@ func (c *V3Client) NextChat(
 	}
 }
 
-func (x *v3Chat) deliver(e V3ChatEvent) bool {
+func (x *chatState) deliver(e ChatEvent) bool {
 	if e.Kind == "recovery_request" || e.Kind == "recheck_request" {
 		p := x.check.Load()
 		return p != nil && p.request == e.RequestID && p.ctx.Err() == nil
@@ -474,7 +474,7 @@ func (x *v3Chat) deliver(e V3ChatEvent) bool {
 	if e.Kind == "pair_request" || e.Kind == "replace_request" {
 		x.pairMu.Lock()
 		defer x.pairMu.Unlock()
-		if x.request != e.RequestID || x.attempt.Stage() == peer.V3PairEnded {
+		if x.request != e.RequestID || x.attempt.Stage() == peer.PairEnded {
 			return false
 		}
 	}
@@ -494,11 +494,11 @@ func (x *v3Chat) deliver(e V3ChatEvent) bool {
 	return x.ctx.Err() == nil
 }
 
-func (c *V3Client) ChatCommand(r V3ChatCommand) error {
+func (c *Client) ChatCommand(r ChatCommand) error {
 	if r.Action == "send_paired" {
 		x, err := c.lookup(r.ProfileID, r.ChatID)
 		if err != nil || x.saved == nil || r.RequestID == "" {
-			return ErrV3Chat
+			return ErrChat
 		}
 		s := x.saved
 		c.mu.Lock()
@@ -506,7 +506,7 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 		current := x.ctx.Err() == nil && s.attachment == r.RequestID
 		c.mu.Unlock()
 		if !current || wire == nil {
-			return ErrV3Chat
+			return ErrChat
 		}
 		return wire.Send([]byte(r.Text))
 	}
@@ -520,7 +520,7 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 		r.Action == "approve_pair" || r.Action == "decline_pair" ||
 		r.Action == "approve_replace" || r.Action == "decline_replace"
 	if r.Action != "send" && r.Text != "" || decision != (r.RequestID != "") {
-		return ErrV3Request
+		return ErrRequest
 	}
 	x, err := c.lookup(r.ProfileID, r.ChatID)
 	if err != nil {
@@ -535,13 +535,13 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 			return chat.Disconnect()
 		}
 		if x.wire.Load() == nil && (x.invitation || x.route != nil) {
-			return ErrV3CancellationUnknown
+			return ErrCancellationUnknown
 		}
 		return nil
 	}
 	chat := x.wire.Load()
 	if chat == nil || x.saved != nil {
-		return ErrV3Chat
+		return ErrChat
 	}
 	if r.Action == "send" {
 		return chat.Send([]byte(r.Text))
@@ -551,7 +551,7 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 
 // Tie a dialog's wait to the selected setup. A closed window must
 // never consume a later connection's verification question.
-func (c *V3Client) CompareChat(
+func (c *Client) CompareChat(
 	ctx context.Context, profile, id string,
 ) (peerprompt.Question, error) {
 	x, err := c.lookup(profile, id)
@@ -559,7 +559,7 @@ func (c *V3Client) CompareChat(
 		return peerprompt.Question{}, err
 	}
 	if x.saved != nil {
-		return peerprompt.Question{}, ErrV3Chat
+		return peerprompt.Question{}, ErrChat
 	}
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -573,7 +573,7 @@ func (c *V3Client) CompareChat(
 	if x.ctx.Err() != nil ||
 		hex.EncodeToString(q.Contact[:]) != x.handle.ContactID {
 		_ = c.Answer(q.ID, false)
-		return peerprompt.Question{}, ErrV3Chat
+		return peerprompt.Question{}, ErrChat
 	}
 	return q, nil
 }

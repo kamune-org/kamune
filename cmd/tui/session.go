@@ -16,24 +16,24 @@ import (
 
 // Every command captures its original handle. A delayed event or command
 // result cannot populate or authorize a different chat.
-type v3Event struct {
+type chatEvent struct {
 	err    error
-	handle client.V3ChatHandle
-	event  client.V3ChatEvent
+	handle client.ChatHandle
+	event  client.ChatEvent
 }
 
-type v3Comparison struct {
-	handle client.V3ChatHandle
+type comparison struct {
+	handle client.ChatHandle
 	q      peerprompt.Question
 }
 
-type v3Sent struct {
+type sent struct {
 	err        error
 	chat, text string
 }
 
-func (m *v3Screen) attach(
-	h client.V3ChatHandle, r client.V3ChatRequest,
+func (m *chatScreen) attach(
+	h client.ChatHandle, r client.ChatRequest,
 ) tea.Cmd {
 	m.handle, m.route = h, r
 	m.deploymentNotice = ""
@@ -56,19 +56,19 @@ func (m *v3Screen) attach(
 		if err != nil {
 			return nil
 		}
-		return v3Comparison{h, q}
+		return comparison{h, q}
 	})
 }
 
-func (m *v3Screen) next() tea.Cmd {
+func (m *chatScreen) next() tea.Cmd {
 	c, ctx, h := m.client, m.ctx, m.handle
 	return func() tea.Msg {
 		e, err := c.NextChat(ctx, h.ProfileID, h.ChatID)
-		return v3Event{err, h, e}
+		return chatEvent{err, h, e}
 	}
 }
 
-func (m *v3Screen) compare(v v3Comparison) {
+func (m *chatScreen) compare(v comparison) {
 	q := v.q
 	if m.handle != v.handle || m.live || m.interrupted ||
 		q.ChatID != m.handle.ChatID ||
@@ -77,11 +77,11 @@ func (m *v3Screen) compare(v v3Comparison) {
 		_ = m.client.Answer(q.ID, false)
 		return
 	}
-	m.ask(v3ComparisonText(q), "verify", q.ID,
+	m.ask(comparisonText(q), "verify", q.ID,
 		func(ok bool) (tea.Cmd, error) { return nil, m.client.Answer(q.ID, ok) })
 }
 
-func (m *v3Screen) receive(v v3Event) tea.Cmd {
+func (m *chatScreen) receive(v chatEvent) tea.Cmd {
 	h, e := v.handle, v.event
 	if h != m.handle || h.ChatID == "" {
 		return nil
@@ -92,7 +92,7 @@ func (m *v3Screen) receive(v v3Event) tea.Cmd {
 		m.status = "Connection ended."
 		return nil
 	}
-	text, decline := v3EventText(e)
+	text, decline := eventText(e)
 	if e.Terminal() {
 		m.status = text
 		m.question = nil
@@ -100,7 +100,7 @@ func (m *v3Screen) receive(v v3Event) tea.Cmd {
 		m.live, m.sending = false, false
 		m.interrupted = e.Kind == "interrupted"
 		if !m.interrupted {
-			m.handle = client.V3ChatHandle{}
+			m.handle = client.ChatHandle{}
 		}
 		return nil
 	}
@@ -144,33 +144,33 @@ func (m *v3Screen) receive(v v3Event) tea.Cmd {
 	return m.next()
 }
 
-func (m *v3Screen) message(who, text string) {
+func (m *chatScreen) message(who, text string) {
 	m.body += fmt.Sprintf("\n%s %q", who, sanitizeLine(text))
 	lines := strings.Split(m.body, "\n")
 	m.body = strings.Join(lines[max(0, len(lines)-100):], "\n")
 	m.scroll = 0
 }
 
-func (m *v3Screen) command(
-	h client.V3ChatHandle, action, id, text string,
+func (m *chatScreen) command(
+	h client.ChatHandle, action, id, text string,
 ) tea.Cmd {
 	c := m.client
-	r := client.V3ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID,
+	r := client.ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID,
 		Action: action, RequestID: id, Text: text}
 	return func() tea.Msg {
-		return v3Sent{c.ChatCommand(r), h.ChatID, text}
+		return sent{c.ChatCommand(r), h.ChatID, text}
 	}
 }
 
-func (m *v3Screen) closeChat() {
+func (m *chatScreen) closeChat() {
 	h := m.handle
-	m.handle = client.V3ChatHandle{}
+	m.handle = client.ChatHandle{}
 	m.question = nil
 	m.share, m.draft, m.body = "", "", ""
 	m.live, m.sending, m.interrupted, m.restricted = false, false, false, false
 	m.status = "Chat closed."
 	if h.ChatID != "" {
-		err := m.client.ChatCommand(client.V3ChatCommand{
+		err := m.client.ChatCommand(client.ChatCommand{
 			ProfileID: h.ProfileID, ChatID: h.ChatID, Action: "close",
 		})
 		if err != nil {
@@ -179,9 +179,9 @@ func (m *v3Screen) closeChat() {
 	}
 }
 
-func (m *v3Screen) connect(args []string) (tea.Cmd, error) {
-	bad := client.ErrV3Request
-	r := client.V3ChatRequest{ProfileID: m.ready.ProfileID,
+func (m *chatScreen) connect(args []string) (tea.Cmd, error) {
+	bad := client.ErrRequest
+	r := client.ChatRequest{ProfileID: m.ready.ProfileID,
 		ContactID: m.contact, DenyFallback: true}
 	if m.interrupted {
 		if args[0] != "/reconnect" {

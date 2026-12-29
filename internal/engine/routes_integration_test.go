@@ -15,36 +15,36 @@ import (
 	"github.com/kamune-org/kamune/internal/serviceaddr"
 )
 
-func TestV3SavedRoute(t *testing.T) {
+func TestSavedRoute(t *testing.T) {
 	a := require.New(t)
-	store, path, pass := testV3Writer(t)
-	o, err := newV3Owner(store, nil)
+	store, path, pass := testWriter(t)
+	o, err := newOwner(store, nil)
 	a.NoError(err)
 	a.NoError(o.Ledger.EnableClient(2))
-	p := pairForBrokerV3(t, o)
+	p := pairForBroker(t, o)
 	const role = serviceaddr.Broker
-	e := V3Endpoint{Address: p.target.Address, Installation: p.target.Installation, AllowPrivatePeers: true}
+	e := Endpoint{Address: p.target.Address, Installation: p.target.Installation, AllowPrivatePeers: true}
 	_, err = p.Ledger.Rendezvous(serviceaddr.Relay, &e)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	for _, address := range []string{"udp://192.0.2.1:9001", e.Address.String() + "?dp=d1-" + strings.Repeat("a", 52)} {
 		bad := e
 		bad.Address, err = serviceaddr.Parse(address, role, serviceaddr.Manual)
 		a.NoError(err)
 		_, err = p.Ledger.Rendezvous(role, &bad)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 	}
 	before, err := p.Ledger.Rendezvous(role, &e)
 	a.NoError(err)
 	a.True(before.Pin == p.pin)
 	a.NoError(p.Close())
-	raw, err := os.ReadFile(testV3File(path))
+	raw, err := os.ReadFile(testFile(path))
 	a.NoError(err)
 	a.False(bytes.Contains(raw, []byte(e.Address.String())))
 	for _, app := range []uint8{3, 2} {
-		fresh, err := V3TestReopen(path, pass)
+		fresh, err := TestReopen(path, pass)
 		a.NoError(err)
 		a.NoError(fresh.Ledger.EnableClient(app))
-		r := pairForBrokerV3(t, fresh)
+		r := pairForBroker(t, fresh)
 		got, err := r.Ledger.Rendezvous(role, nil)
 		a.NoError(err)
 		if app == 3 {
@@ -53,7 +53,7 @@ func TestV3SavedRoute(t *testing.T) {
 			continue
 		}
 		a.True(got.Endpoint == e && got.Pin == r.pin)
-		r.target.Role, r.target.Automatic = V3Dial, true
+		r.target.Role, r.target.Automatic = Dial, true
 		pref, err := r.Ledger.SelectBrokerDial(t.Context(), r.Brokers, r.pin, r.target)
 		a.NoError(err)
 		a.True(got.Broker(pref))
@@ -66,7 +66,7 @@ func TestV3SavedRoute(t *testing.T) {
 		}))
 		_, err = r.Ledger.Rendezvous(role, nil)
 		a.ErrorIs(err, peerstate.ErrStale)
-		_, err = r.Ledger.Rendezvous(role, &V3Endpoint{})
+		_, err = r.Ledger.Rendezvous(role, &Endpoint{})
 		a.NoError(err)
 		got, err = r.Ledger.Rendezvous(role, nil)
 		a.NoError(err)
@@ -75,16 +75,16 @@ func TestV3SavedRoute(t *testing.T) {
 	}
 }
 
-func TestV3RouteEncoding(t *testing.T) {
+func TestRouteEncoding(t *testing.T) {
 	a := require.New(t)
-	d := v3ClientData{}
+	d := clientData{}
 	old, err := d.encode()
 	a.NoError(err)
 	a.NotContains(string(old), "Routes")
 	for app := uint8(2); app <= 3; app++ {
-		for i := 1; i <= v3MaxPins; i++ {
+		for i := 1; i <= maxPins; i++ {
 			for _, role := range []serviceaddr.Role{serviceaddr.Relay, serviceaddr.Broker} {
-				r := v3RoutePreference{Key: v3RouteKey{App: app, Role: role}, Peer: 1, Pair: 1, Service: 1, Address: "udp://broker:1"}
+				r := routePreference{Key: routeKey{App: app, Role: role}, Peer: 1, Pair: 1, Service: 1, Address: "udp://broker:1"}
 				r.Key.Contact[0], r.Installation[0] = byte(i), 1
 				if role == serviceaddr.Relay {
 					r.Address = "wss://x:443/" + strings.Repeat("x", serviceaddr.MaxAddress-len("wss://x:443/"))
@@ -96,28 +96,28 @@ func TestV3RouteEncoding(t *testing.T) {
 	a.True(validRoutes(d.Routes))
 	wire, err := json.Marshal(d.Routes)
 	a.NoError(err)
-	a.Less(len(wire), v3RoutesLimit)
-	a.False(validRoutes([]v3RoutePreference{d.Routes[0], d.Routes[0]}))
+	a.Less(len(wire), routesLimit)
+	a.False(validRoutes([]routePreference{d.Routes[0], d.Routes[0]}))
 	d.Routes[0].AllowPrivatePeers = true
 	a.False(validRoutes(d.Routes))
 }
 
-func TestV3ContactsWithoutHistory(t *testing.T) {
+func TestContactsWithoutHistory(t *testing.T) {
 	a := require.New(t)
-	store, path, pass := testV3Writer(t)
-	o, err := newV3Owner(store, nil)
+	store, path, pass := testWriter(t)
+	o, err := newOwner(store, nil)
 	a.NoError(err)
 	a.NoError(o.Ledger.EnableClient(2))
-	p := pairForBrokerV3(t, o)
-	_, err = p.Ledger.Settings(&V3Settings{DisableHistory: true})
+	p := pairForBroker(t, o)
+	_, err = p.Ledger.Settings(&Settings{DisableHistory: true})
 	a.NoError(err)
 	a.NoError(p.Close())
 
-	reopened, err := V3TestReopen(path, pass)
+	reopened, err := TestReopen(path, pass)
 	a.NoError(err)
 	defer func() { a.NoError(reopened.Close()) }()
 	a.NoError(reopened.Ledger.EnableClient(2))
-	r := pairForBrokerV3(t, reopened)
+	r := pairForBroker(t, reopened)
 	check := func(paired, eligible bool) {
 		t.Helper()
 		rows, err := r.Ledger.Contacts()

@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3TerminalExecutable(t *testing.T) {
+func TestTerminalExecutable(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy")

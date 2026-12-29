@@ -13,34 +13,34 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func provenV3(t testing.TB, ctx context.Context, s *v3Store, goal v3ServiceTarget, id attest.PublicIdentity, replace bool) *v3Ticket {
+func testProven(t testing.TB, ctx context.Context, s *profileStore, goal serviceTarget, id attest.PublicIdentity, replace bool) *serviceTicket {
 	t.Helper()
 	a := require.New(t)
-	var ticket *v3Ticket
+	var ticket *serviceTicket
 	var err error
 	if replace {
 		q, ask := s.askReplacement(ctx, goal, id)
 		a.NoError(ask)
 		ticket, err = s.approveService(q, id)
 	} else {
-		ticket, err = s.startService(ctx, goal, v3Provision{v3Expectation{pin: id}})
+		ticket, err = s.startService(ctx, goal, provision{expectation{pin: id}})
 	}
 	a.NoError(err)
-	_, err = s.proveService(ticket, v3Proof{ticket, id, goal.role})
+	_, err = s.proveService(ticket, serviceProof{ticket, id, goal.role})
 	a.NoError(err)
 	return ticket
 }
 
-func releaseV3(t testing.TB, ctx context.Context, s *v3Store, goal v3ServiceTarget, id attest.PublicIdentity, replace bool) v3Permit {
+func testRelease(t testing.TB, ctx context.Context, s *profileStore, goal serviceTarget, id attest.PublicIdentity, replace bool) servicePermit {
 	t.Helper()
-	ticket := provenV3(t, ctx, s, goal, id, replace)
+	ticket := testProven(t, ctx, s, goal, id, replace)
 	a := require.New(t)
 	if goal.role == serviceaddr.Broker {
 		permit, err := s.confirmBroker(ticket)
 		a.NoError(err)
 		return permit
 	}
-	permit, tokenScope, err := s.registerRelay(ticket, v3RelayOrder{freshFor: ticket})
+	permit, tokenScope, err := s.registerRelay(ticket, relayOrder{freshFor: ticket})
 	a.NoError(err)
 	want, err := id.RelayServiceID()
 	a.NoError(err)
@@ -48,26 +48,26 @@ func releaseV3(t testing.TB, ctx context.Context, s *v3Store, goal v3ServiceTarg
 	return permit
 }
 
-func readyV3() v3BrokerReady {
-	return v3BrokerReady{channel: [16]byte{1}, age: time.Hour, idle: 2 * time.Minute}
+func testReady() brokerReady {
+	return brokerReady{channel: [16]byte{1}, age: time.Hour, idle: 2 * time.Minute}
 }
 
-func grantV3(t testing.TB, s *v3Store, goal v3ServiceTarget, id attest.PublicIdentity) *v3Grant {
+func testGrant(t testing.TB, s *profileStore, goal serviceTarget, id attest.PublicIdentity) *serviceGrant {
 	t.Helper()
-	permit := releaseV3(t, t.Context(), s, goal, id, false)
-	var g *v3Grant
+	permit := testRelease(t, t.Context(), s, goal, id, false)
+	var g *serviceGrant
 	var err error
 	if goal.role == serviceaddr.Broker {
-		g, err = s.adoptBroker(permit, readyV3())
+		g, err = s.adoptBroker(permit, testReady())
 	} else {
-		g, err = s.adoptRelay(permit, v3Registered{at: time.Now()})
+		g, err = s.adoptRelay(permit, serviceRegistered{at: time.Now()})
 	}
 	require.New(t).NoError(err)
-	requestDoneV3(t, permit.setup, true)
+	requestDone(t, permit.setup, true)
 	return g
 }
 
-func grantDoneV3(t testing.TB, g *v3Grant, want bool) {
+func grantDone(t testing.TB, g *serviceGrant, want bool) {
 	t.Helper()
 	select {
 	case <-g.done:
@@ -77,7 +77,7 @@ func grantDoneV3(t testing.TB, g *v3Grant, want bool) {
 	}
 }
 
-func activeV3(t testing.TB, s *v3Store, g *v3Grant, goal v3ServiceTarget) v3Authorization {
+func testAuthorization(t testing.TB, s *profileStore, g *serviceGrant, goal serviceTarget) authorization {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -85,84 +85,84 @@ func activeV3(t testing.TB, s *v3Store, g *v3Grant, goal v3ServiceTarget) v3Auth
 	return *s.trust.live[g]
 }
 
-func TestV3TrustBrokerAdoption(t *testing.T) {
+func TestTrustBrokerAdoption(t *testing.T) {
 	a := require.New(t)
-	s := memoryServicesV3(t)
-	id := syntheticV3Peer(t, 51)
-	goal := targetV3(t, serviceaddr.Broker)
-	q := discoverV3(t, t.Context(), s, goal, id)
+	s := memoryServices(t)
+	id := syntheticPeer(t, 51)
+	goal := testTarget(t, serviceaddr.Broker)
+	q := discover(t, t.Context(), s, goal, id)
 	permit, err := s.confirmBroker(q.ticket)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	a.Zero(permit)
 	ticket, err := s.approveService(q, id)
 	a.NoError(err)
 	_, err = s.confirmBroker(ticket)
-	a.ErrorIs(err, ErrV3Request)
-	_, err = s.proveService(ticket, v3Proof{ticket, id, goal.role})
+	a.ErrorIs(err, ErrRequest)
+	_, err = s.proveService(ticket, serviceProof{ticket, id, goal.role})
 	a.NoError(err)
-	_, scope, err := s.registerRelay(ticket, v3RelayOrder{})
-	a.ErrorIs(err, ErrV3Request)
+	_, scope, err := s.registerRelay(ticket, relayOrder{})
+	a.ErrorIs(err, ErrRequest)
 	a.Zero(scope)
-	g, err := s.adoptBroker(v3Permit{setup: ticket}, readyV3())
-	a.ErrorIs(err, ErrV3Request)
+	g, err := s.adoptBroker(servicePermit{setup: ticket}, testReady())
+	a.ErrorIs(err, ErrRequest)
 	a.Nil(g)
 	permit, err = s.confirmBroker(ticket)
 	a.NoError(err)
 	a.Equal(ticket, permit.setup)
 	_, err = s.confirmBroker(ticket)
-	a.ErrorIs(err, ErrV3Request)
-	_, err = s.adoptRelay(permit, v3Registered{at: time.Now()})
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
+	_, err = s.adoptRelay(permit, serviceRegistered{at: time.Now()})
+	a.ErrorIs(err, ErrRequest)
 	bad := permit
-	bad.mark = new(v3Release)
-	_, err = s.adoptBroker(bad, readyV3())
-	a.ErrorIs(err, ErrV3Request)
+	bad.mark = new(releaseMarker)
+	_, err = s.adoptBroker(bad, testReady())
+	a.ErrorIs(err, ErrRequest)
 	bad = permit
 	bad.at = bad.at.Add(time.Second)
-	_, err = s.adoptBroker(bad, readyV3())
-	a.ErrorIs(err, ErrV3Request)
+	_, err = s.adoptBroker(bad, testReady())
+	a.ErrorIs(err, ErrRequest)
 	a.NoError(s.checkRelease(t.Context(), permit, goal.role))
-	a.Zero(serviceReadV3(t, s, goal.ref, goal.address.Key()).Number())
+	a.Zero(serviceRead(t, s, goal.ref, goal.address.Key()).Number())
 	scope, err = s.brokerServiceID(t.Context(), nil, goal)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.Zero(scope)
 
-	g, err = s.adoptBroker(permit, readyV3())
+	g, err = s.adoptBroker(permit, testReady())
 	a.NoError(err)
-	requestDoneV3(t, ticket, true)
-	a.ErrorIs(s.checkRelease(t.Context(), permit, goal.role), ErrV3Request)
-	_, err = s.adoptBroker(permit, readyV3())
-	a.ErrorIs(err, ErrV3Request)
-	active := activeV3(t, s, g, goal)
+	requestDone(t, ticket, true)
+	a.ErrorIs(s.checkRelease(t.Context(), permit, goal.role), ErrRequest)
+	_, err = s.adoptBroker(permit, testReady())
+	a.ErrorIs(err, ErrRequest)
+	active := testAuthorization(t, s, g, goal)
 	a.Equal(permit, active.permit)
-	a.Equal(readyV3(), active.ready)
+	a.Equal(testReady(), active.ready)
 	a.Equal(id, active.current.Identity())
 	a.EqualValues(1, active.current.Number())
-	a.Equal(active.current, serviceReadV3(t, s, goal.ref, goal.address.Key()))
+	a.Equal(active.current, serviceRead(t, s, goal.ref, goal.address.Key()))
 	copied := *g
-	for _, wrong := range []*v3Grant{nil, &copied, {done: g.done}} {
+	for _, wrong := range []*serviceGrant{nil, &copied, {done: g.done}} {
 		scope, err = s.brokerServiceID(t.Context(), wrong, goal)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(scope)
 		s.dropGrant(wrong)
 	}
-	for _, edit := range []func(*v3ServiceTarget){
-		func(v *v3ServiceTarget) { v.operation = v3Dial },
-		func(v *v3ServiceTarget) { v.ref[0]++ },
-		func(v *v3ServiceTarget) { v.role = serviceaddr.Relay },
-		func(v *v3ServiceTarget) { v.automatic = true },
-		func(v *v3ServiceTarget) { *v = constrainV3(t, *v, fingerprintV3(t, id)) },
+	for _, edit := range []func(*serviceTarget){
+		func(v *serviceTarget) { v.operation = roleDial },
+		func(v *serviceTarget) { v.ref[0]++ },
+		func(v *serviceTarget) { v.role = serviceaddr.Relay },
+		func(v *serviceTarget) { v.automatic = true },
+		func(v *serviceTarget) { *v = constrain(t, *v, fingerprint(t, id)) },
 	} {
 		wrong := goal
 		edit(&wrong)
 		scope, err = s.brokerServiceID(t.Context(), g, wrong)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(scope)
 	}
-	other := memoryServicesV3(t)
-	_ = grantV3(t, other, goal, id)
+	other := memoryServices(t)
+	_ = testGrant(t, other, goal, id)
 	scope, err = other.brokerServiceID(t.Context(), g, goal)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.Zero(scope)
 	alias := *s
 	want, err := id.BrokerServiceID()
@@ -172,96 +172,96 @@ func TestV3TrustBrokerAdoption(t *testing.T) {
 	a.Equal(want, scope)
 	alias.dropGrant(g)
 	s.dropGrant(g)
-	grantDoneV3(t, g, true)
+	grantDone(t, g, true)
 	scope, err = s.brokerServiceID(t.Context(), g, goal)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.Zero(scope)
 }
 
-func TestV3TrustRoleReplacement(t *testing.T) {
+func TestTrustRoleReplacement(t *testing.T) {
 	a := require.New(t)
-	s := memoryServicesV3(t)
-	relay, broker := targetV3(t, serviceaddr.Relay), targetV3(t, serviceaddr.Broker)
-	old, fresh := syntheticV3Peer(t, 73), syntheticV3Peer(t, 74)
-	first := grantV3(t, s, relay, old)
-	original := activeV3(t, s, first, relay)
+	s := memoryServices(t)
+	relay, broker := testTarget(t, serviceaddr.Relay), testTarget(t, serviceaddr.Broker)
+	old, fresh := syntheticPeer(t, 73), syntheticPeer(t, 74)
+	first := testGrant(t, s, relay, old)
+	original := testAuthorization(t, s, first, relay)
 	// No new broker proof or endpoint association follows from relay trust.
 	_, err := s.brokerServiceID(t.Context(), first, broker)
-	a.ErrorIs(err, ErrV3Grant)
-	a.False(serviceReadV3(t, s, broker.ref, broker.address.Key()).Associated())
-	reuse := provenV3(t, t.Context(), s, relay, old, false)
-	wait, _, err := s.registerRelay(reuse, v3RelayOrder{})
+	a.ErrorIs(err, ErrGrant)
+	a.False(serviceRead(t, s, broker.ref, broker.address.Key()).Associated())
+	reuse := testProven(t, t.Context(), s, relay, old, false)
+	wait, _, err := s.registerRelay(reuse, relayOrder{})
 	a.NoError(err)
 	// Only the just-approved fresh route may register on replacement.
-	for _, order := range []v3RelayOrder{{}, {freshFor: reuse}, {freshFor: original.permit.setup}} {
-		ticket := provenV3(t, t.Context(), s, relay, fresh, true)
+	for _, order := range []relayOrder{{}, {freshFor: reuse}, {freshFor: original.permit.setup}} {
+		ticket := testProven(t, t.Context(), s, relay, fresh, true)
 		permit, id, err := s.registerRelay(ticket, order)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		a.Zero(id)
 		a.Zero(permit)
-		requestDoneV3(t, ticket, true)
+		requestDone(t, ticket, true)
 	}
-	attach := releaseV3(t, t.Context(), s, broker, old, false)
-	racing := releaseV3(t, t.Context(), s, broker, fresh, true)
-	second, err := s.adoptBroker(attach, readyV3())
+	attach := testRelease(t, t.Context(), s, broker, old, false)
+	racing := testRelease(t, t.Context(), s, broker, fresh, true)
+	second, err := s.adoptBroker(attach, testReady())
 	a.NoError(err)
-	requestDoneV3(t, racing.setup, true)
-	_, err = s.adoptBroker(racing, readyV3())
-	a.ErrorIs(err, ErrV3Request)
-	a.Equal(original.current, activeV3(t, s, first, relay).current)
+	requestDone(t, racing.setup, true)
+	_, err = s.adoptBroker(racing, testReady())
+	a.ErrorIs(err, ErrRequest)
+	a.Equal(original.current, testAuthorization(t, s, first, relay).current)
 	a.NoError(s.checkRelease(t.Context(), wait, relay.role))
 
 	unrelated := broker
 	unrelated.ref[0]++
 	unrelated.address, err = serviceaddr.Parse("udp://other:7000", serviceaddr.Broker, serviceaddr.Manual)
 	a.NoError(err)
-	third := grantV3(t, s, unrelated, syntheticV3Peer(t, 75))
-	next := releaseV3(t, t.Context(), s, relay, fresh, true)
-	loser := releaseV3(t, t.Context(), s, broker, fresh, true)
-	grantDoneV3(t, first, false)
-	grantDoneV3(t, second, false)
+	third := testGrant(t, s, unrelated, syntheticPeer(t, 75))
+	next := testRelease(t, t.Context(), s, relay, fresh, true)
+	loser := testRelease(t, t.Context(), s, broker, fresh, true)
+	grantDone(t, first, false)
+	grantDone(t, second, false)
 	now := time.Now()
-	registered := v3Registered{at: now, offer: invitation.Acceptance{
+	registered := serviceRegistered{at: now, offer: invitation.Acceptance{
 		Instance: [16]byte{4}, Until: now.Add(10 * time.Second), Expiry: uint64(now.Unix() + 10),
 	}}
 	winner, err := s.adoptRelay(next, registered)
 	a.NoError(err)
-	active := activeV3(t, s, winner, relay)
+	active := testAuthorization(t, s, winner, relay)
 	a.Equal(next, active.permit)
 	a.Equal(registered, active.registered)
 	a.EqualValues(2, active.current.Number())
 	a.Equal(fresh, active.current.Identity())
-	a.Equal(active.current, serviceReadV3(t, s, relay.ref, relay.address.Key()))
-	v := serviceReadV3(t, s, broker.ref, broker.address.Key())
+	a.Equal(active.current, serviceRead(t, s, relay.ref, relay.address.Key()))
+	v := serviceRead(t, s, broker.ref, broker.address.Key())
 	a.Equal(fresh, v.Identity())
 	a.True(v.Associated())
-	for _, g := range []*v3Grant{first, second} {
-		grantDoneV3(t, g, true)
+	for _, g := range []*serviceGrant{first, second} {
+		grantDone(t, g, true)
 	}
-	for _, p := range []v3Permit{next, loser, wait} {
-		requestDoneV3(t, p.setup, true)
+	for _, p := range []servicePermit{next, loser, wait} {
+		requestDone(t, p.setup, true)
 	}
-	_, err = s.adoptBroker(loser, readyV3())
-	a.ErrorIs(err, ErrV3Request)
+	_, err = s.adoptBroker(loser, testReady())
+	a.ErrorIs(err, ErrRequest)
 	_, err = s.adoptRelay(wait, registered)
-	a.ErrorIs(err, ErrV3Request)
-	for _, g := range []*v3Grant{second, winner} {
+	a.ErrorIs(err, ErrRequest)
+	for _, g := range []*serviceGrant{second, winner} {
 		id, err := s.brokerServiceID(t.Context(), g, broker)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(id)
 	}
-	activeV3(t, s, third, unrelated)
+	testAuthorization(t, s, third, unrelated)
 	// Ordinary authentication of the other role needs the new pin.
-	_, err = s.startService(t.Context(), broker, v3Provision{v3Expectation{pin: old}})
-	a.ErrorIs(err, ErrV3ServiceTrust)
-	fourth := grantV3(t, s, broker, fresh)
+	_, err = s.startService(t.Context(), broker, provision{expectation{pin: old}})
+	a.ErrorIs(err, ErrServiceTrust)
+	fourth := testGrant(t, s, broker, fresh)
 	s.dropGrant(second)
-	activeV3(t, s, fourth, broker)
+	testAuthorization(t, s, fourth, broker)
 	// Low-level mutation must enforce the same retirement.
-	serviceEditV3(t, s, v, servicepin.Replace, old)
-	grantDoneV3(t, winner, true)
-	grantDoneV3(t, fourth, true)
-	grantDoneV3(t, third, false)
+	serviceEdit(t, s, v, servicepin.Replace, old)
+	grantDone(t, winner, true)
+	grantDone(t, fourth, true)
+	grantDone(t, third, false)
 	a.NoError(s.Close())
-	grantDoneV3(t, third, true)
+	grantDone(t, third, true)
 }

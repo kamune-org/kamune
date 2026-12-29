@@ -123,7 +123,7 @@ func (d *jsonDaemon) waitExit(timeout time.Duration) {
 	}
 }
 
-func TestV3IntegrationEndToEnd(t *testing.T) {
+func TestIntegrationEndToEnd(t *testing.T) {
 	a := require.New(t)
 	if testing.Short() {
 		t.Skip("skipping integration test in -short mode")
@@ -200,7 +200,7 @@ func TestV3IntegrationEndToEnd(t *testing.T) {
 	}
 }
 
-func TestV3DaemonRequiresLocalRelayPolicy(t *testing.T) {
+func TestDaemonRequiresLocalRelayPolicy(t *testing.T) {
 	a := require.New(t)
 	path := buildDaemon(t)
 	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "")
@@ -210,7 +210,7 @@ func TestV3DaemonRequiresLocalRelayPolicy(t *testing.T) {
 }
 
 // Interrupt a pending read without closing the supervisor's input pipe.
-func TestV3SignalEndsProcessWithStdinOpen(t *testing.T) {
+func TestSignalEndsProcessWithStdinOpen(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("SIGTERM cannot be sent on windows")
 	}

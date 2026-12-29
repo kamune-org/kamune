@@ -23,7 +23,7 @@ func (out eventLines) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-func TestV3DaemonPairAndReconnect(t *testing.T) {
+func TestDaemonPairAndReconnect(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -31,7 +31,7 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		v := newV3App(t, relay.Client)
+		v := newApp(t, relay.Client)
 		lines := make(eventLines, 16)
 		v.service.d.output = json.NewEncoder(lines)
 		type event struct {
@@ -72,61 +72,61 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 			v.service.handleLine(line)
 			read(kind, reply)
 		}
-		var ready client.V3Ready
-		command(CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+		var ready client.Ready
+		command(CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &ready)
 		if !inviting {
 			relay.Enroll(t, ctx, v.service.storage)
 		}
 		revoke = append(revoke, func() {
-			var q client.V3RevokeQuestion
-			command("revoke_pair", v3RevokeParams{ready.ProfileID, contact}, EvtResponse, &q)
+			var q client.RevokeQuestion
+			command("revoke_pair", revokeParams{ready.ProfileID, contact}, EvtResponse, &q)
 			a.NotEmpty(q.Peer)
 			var done map[string]bool
-			command("confirm_revocation", v3RevokeAnswer{ready.ProfileID, q.ID, true}, EvtResponse, &done)
+			command("confirm_revocation", revokeAnswer{ready.ProfileID, q.ID, true}, EvtResponse, &done)
 			a.True(done["revoked"])
 		})
-		var selected client.V3ChatHandle
+		var selected client.ChatHandle
 		return clienttest.Adapter{Ready: ready, Contact: contact, Client: v.service.storage,
-			Invite: func(r client.V3InvitationRequest, link string) client.V3ChatHandle {
-				var q client.V3InvitationQuestion
+			Invite: func(r client.InvitationRequest, link string) client.ChatHandle {
+				var q client.InvitationQuestion
 				command("begin_invitation", struct {
-					client.V3InvitationRequest
+					client.InvitationRequest
 					Link string `json:"link"`
 				}{r, link}, EvtResponse, &q)
 				a.Equal(contact, q.ContactID)
-				command("confirm_invitation", v3RevokeAnswer{r.ProfileID, q.ID, true}, EvtResponse, &selected)
+				command("confirm_invitation", revokeAnswer{r.ProfileID, q.ID, true}, EvtResponse, &selected)
 				return selected
 			},
-			Share: func(h client.V3ChatHandle) string {
+			Share: func(h client.ChatHandle) string {
 				var result MapS
-				command("share_invitation", v3ShareParams{h.ProfileID, h.ChatID}, EvtResponse, &result)
+				command("share_invitation", shareParams{h.ProfileID, h.ChatID}, EvtResponse, &result)
 				return result["link"]
 			},
-			Resume: func(h client.V3ChatHandle) client.V3ChatHandle {
-				command("resume_broker", v3ResumeParams{h.ProfileID, h.ChatID, true}, EvtResponse, &selected)
+			Resume: func(h client.ChatHandle) client.ChatHandle {
+				command("resume_broker", resumeParams{h.ProfileID, h.ChatID, true}, EvtResponse, &selected)
 				return selected
 			},
-			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
+			Open: func(r client.ChatRequest) client.ChatHandle {
 				command("open_chat", r, EvtResponse, &selected)
 				return selected
 			},
 			Verify: func() {
-				var q v3PeerQuestion
+				var q peerQuestion
 				read(EvtVerifyPeer, &q)
 				a.Equal(contact, q.ContactID)
 				a.Equal(selected.ChatID, q.ChatID)
-				command(CmdVerifyResponse, v3PeerAnswer{q.RequestID, true}, EvtResponse, nil)
+				command(CmdVerifyResponse, peerAnswer{q.RequestID, true}, EvtResponse, nil)
 			},
-			Command: func(cmd client.V3ChatCommand) { command("chat_command", cmd, EvtResponse, nil) },
-			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
-				var e client.V3ChatEvent
+			Command: func(cmd client.ChatCommand) { command("chat_command", cmd, EvtResponse, nil) },
+			Next: func(h client.ChatHandle) client.ChatEvent {
+				var e client.ChatEvent
 				read("chat_update", &e)
 				a.Equal(h.ChatID, e.ChatID)
 				return e
 			},
-			History: func() client.V3History {
-				var h client.V3History
-				command("get_history", v3ProfileParams{ready.ProfileID}, EvtResponse, &h)
+			History: func() client.History {
+				var h client.History
+				command("get_history", profileParams{ready.ProfileID}, EvtResponse, &h)
 				return h
 			},
 		}
@@ -147,8 +147,8 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 	clienttest.BrokerInvitations(t, left, right)
 }
 
-func TestV3ChatCommandFields(t *testing.T) {
-	v := newV3App(t, relayconn.PublicRelay())
+func TestChatCommandFields(t *testing.T) {
+	v := newApp(t, relayconn.PublicRelay())
 	a := require.New(t)
 	for _, extra := range []string{`"text":null`, `"text":"","text":""`, `"Text":""`, `"text":"","session_id":"injected"`} {
 		var failure MapS
@@ -158,13 +158,13 @@ func TestV3ChatCommandFields(t *testing.T) {
 	}
 }
 
-func TestV3RouteFields(t *testing.T) {
-	v := newV3App(t, relayconn.PublicRelay())
+func TestRouteFields(t *testing.T) {
+	v := newApp(t, relayconn.PublicRelay())
 	a := require.New(t)
-	var ready client.V3Ready
-	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	var ready client.Ready
+	v.command(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &ready)
 	key := map[string]any{"profile_id": ready.ProfileID, "contact_id": "01000000000000000000000000000000", "service": "broker"}
-	var route client.V3RouteInfo
+	var route client.RouteInfo
 	v.command(t, "get_route", key, EvtResponse, &route)
 	a.Empty(route.Route.Address)
 	a.False(route.Route.AllowPrivatePeers)
@@ -182,14 +182,14 @@ func TestV3RouteFields(t *testing.T) {
 	}
 }
 
-func TestV3ExplicitPairingFields(t *testing.T) {
-	v := newV3App(t, relayconn.PublicRelay())
+func TestExplicitPairingFields(t *testing.T) {
+	v := newApp(t, relayconn.PublicRelay())
 	a := require.New(t)
-	var ready client.V3Ready
-	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	var ready client.Ready
+	v.command(t, CmdOpenStorage, openParams{Mode: client.Incognito}, EvtReady, &ready)
 	contact := "01000000000000000000000000000000"
 	var failure MapS
-	for _, r := range []client.V3ChatRequest{
+	for _, r := range []client.ChatRequest{
 		{Pairing: "automatic"},
 		{Pairing: "recovery", Previous: contact},
 		{Pairing: "recheck", RelayInstallation: contact},

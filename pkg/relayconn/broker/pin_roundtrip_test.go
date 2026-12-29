@@ -23,23 +23,23 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func pinPort(t testing.TB) engine.V3Brokers {
+func pinPort(t testing.TB) engine.Brokers {
 	t.Helper()
-	o, err := engine.V3TestMemory()
+	o, err := engine.TestMemory()
 	a := require.New(t)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	return o.Brokers
 }
 
-func pinTarget(t testing.TB, remote netip.AddrPort, role engine.V3BrokerRole) engine.V3BrokerTarget {
+func pinTarget(t testing.TB, remote netip.AddrPort, role engine.BrokerRole) engine.BrokerTarget {
 	t.Helper()
 	addr, err := serviceaddr.Parse("udp://"+remote.String(), serviceaddr.Broker, serviceaddr.Manual)
 	require.New(t).NoError(err)
-	return engine.V3BrokerTarget{Address: addr, Role: role, Installation: servicepin.Installation{3}}
+	return engine.BrokerTarget{Address: addr, Role: role, Installation: servicepin.Installation{3}}
 }
 
-func pinEndpoint(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role engine.V3BrokerRole) *pinDriver {
+func pinEndpoint(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role engine.BrokerRole) *pinDriver {
 	t.Helper()
 	e, err := openEndpoint(pc, remote, pause)
 	require.New(t).NoError(err)
@@ -49,7 +49,7 @@ func pinEndpoint(t testing.TB, pc net.PacketConn, remote netip.AddrPort, role en
 	return &pinDriver{endpoint: e, role: role, policy: policy}
 }
 
-func pinOpen(t testing.TB, d *pinDriver, setup engine.V3BrokerSetup) *pinned {
+func pinOpen(t testing.TB, d *pinDriver, setup engine.BrokerSetup) *pinned {
 	t.Helper()
 	a := require.New(t)
 	live, q, err := d.connect(t.Context(), setup)
@@ -63,7 +63,7 @@ func pinOpen(t testing.TB, d *pinDriver, setup engine.V3BrokerSetup) *pinned {
 	return live
 }
 
-func pinBegin(t testing.TB, b engine.V3Brokers, target engine.V3BrokerTarget, id attest.PublicIdentity) engine.V3BrokerSetup {
+func pinBegin(t testing.TB, b engine.Brokers, target engine.BrokerTarget, id attest.PublicIdentity) engine.BrokerSetup {
 	t.Helper()
 	setup, err := b.Begin(t.Context(), target, id)
 	require.New(t).NoError(err)
@@ -86,7 +86,7 @@ func TestPinnedDiscoveryAndLostReady(t *testing.T) {
 		n := udptest.New()
 		s := serve(t, testSocket(t, n, serverAddr))
 		id := s.signer.Identity()
-		d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, engine.V3Listen)
+		d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, engine.Listen)
 		goal := pinTarget(t, s.local, d.role)
 		var mu sync.Mutex
 		var probes, confirms [][]byte
@@ -118,7 +118,7 @@ func TestPinnedDiscoveryAndLostReady(t *testing.T) {
 		})
 		discovery := pinBegin(t, b, goal, attest.PublicIdentity{})
 		live, q, err := d.connect(t.Context(), discovery)
-		a.ErrorIs(err, engine.ErrV3ApprovalRequired)
+		a.ErrorIs(err, engine.ErrApprovalRequired)
 		a.Nil(live)
 		a.Equal(id, q.Candidate())
 		synctest.Wait()
@@ -202,7 +202,7 @@ func TestPinnedWireRejection(t *testing.T) {
 		{"second proof", proofAt + 64, 0, errProof},
 		{"finished", finishedAt, 0, errFinished},
 		{"ready", -1, 1, errReady},
-		{"other deployment", -1, 0, engine.ErrV3ServiceTrust},
+		{"other deployment", -1, 0, engine.ErrServiceTrust},
 		{"cancel at confirm", -1, 1, context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestPinnedWireRejection(t *testing.T) {
 			b := pinPort(t)
 			n := udptest.New()
 			s := serve(t, testSocket(t, n, serverAddr))
-			goal := pinTarget(t, s.local, engine.V3Dial)
+			goal := pinTarget(t, s.local, engine.Dial)
 			d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, goal.Role)
 			id := s.signer.Identity()
 			if tc.name == "other deployment" {
@@ -255,7 +255,7 @@ func TestPinnedWireRejection(t *testing.T) {
 			a.ErrorIs(err, errFlight)
 			goal.Automatic = true
 			_, err = b.Begin(t.Context(), goal, id)
-			a.ErrorIs(err, engine.ErrV3ServiceTrust)
+			a.ErrorIs(err, engine.ErrServiceTrust)
 		})
 	}
 }
@@ -268,15 +268,15 @@ func TestPinnedReplacement(t *testing.T) {
 	fresh := otherDeployment(t)
 	alternate := netip.MustParseAddrPort("198.51.100.2:3001")
 	serveAs(t, testSocket(t, n, alternate), fresh.Broker())
-	goal := pinTarget(t, s.local, engine.V3Listen)
+	goal := pinTarget(t, s.local, engine.Listen)
 	d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, goal.Role)
 	old := pinOpen(t, d, pinBegin(t, b, goal, s.signer.Identity()))
-	replace := pinTarget(t, alternate, engine.V3Listen)
+	replace := pinTarget(t, alternate, engine.Listen)
 	next := pinEndpoint(t, testSocket(t, n, otherAddr), alternate, replace.Role)
 	// A valid proof for a different identity is never an implicit
 	// request to change the selected installation.
 	out, q, err := next.connect(t.Context(), pinBegin(t, b, replace, attest.PublicIdentity{}))
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	a.Nil(out)
 	a.Zero(q)
 	q, err = b.Replace(t.Context(), replace, fresh.Identity())
@@ -292,7 +292,7 @@ func TestPinnedReplacement(t *testing.T) {
 	a.ErrorIs(err, errClosed)
 	a.Equal(fresh.Identity(), current.channel.Identity)
 	_, err = b.Begin(t.Context(), goal, s.signer.Identity())
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	// Retiring the service must not take an independent peer
 	// transport down on either UDP socket.
 	for _, driver := range []*pinDriver{d, next} {
@@ -316,7 +316,7 @@ func TestPinnedStaleReady(t *testing.T) {
 		n := udptest.New()
 		s := serve(t, testSocket(t, n, serverAddr))
 		id := s.signer.Identity()
-		goal := pinTarget(t, s.local, engine.V3Listen)
+		goal := pinTarget(t, s.local, engine.Listen)
 		left := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, goal.Role)
 		right := pinEndpoint(t, testSocket(t, n, otherAddr), s.local, goal.Role)
 		held := make(chan []byte, 1)
@@ -347,7 +347,7 @@ func TestPinnedStaleReady(t *testing.T) {
 		n.SetFilter(nil)
 		n.Inject(s.local, clientAddr, stale)
 		_, _, err := left.connect(t.Context(), first)
-		a.ErrorIs(err, engine.ErrV3Request)
+		a.ErrorIs(err, engine.ErrRequest)
 		next := pinOpen(t, left, pinBegin(t, b, goal, attest.PublicIdentity{}))
 		a.NotEqual(next.channel.Attempt, [16]byte(stale[6:headerSize]))
 		a.NotEqual(next.channel.Channel, [16]byte(stale[headerSize:38]))
@@ -362,25 +362,25 @@ func TestPinnedEndpointBinding(t *testing.T) {
 	b := pinPort(t)
 	n := udptest.New()
 	s := serve(t, testSocket(t, n, serverAddr))
-	d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, engine.V3Listen)
+	d := pinEndpoint(t, testSocket(t, n, clientAddr), s.local, engine.Listen)
 	var attempts atomic.Int32
 	n.SetFilter(func(from, to netip.AddrPort, _ []byte) int {
 		attempts.Add(1)
 		return 1
 	})
 	a := require.New(t)
-	for _, goal := range []engine.V3BrokerTarget{
-		pinTarget(t, s.local, engine.V3Dial),
-		pinTarget(t, otherAddr, engine.V3Listen),
+	for _, goal := range []engine.BrokerTarget{
+		pinTarget(t, s.local, engine.Dial),
+		pinTarget(t, otherAddr, engine.Listen),
 	} {
 		setup := pinBegin(t, b, goal, s.signer.Identity())
 		_, _, err := d.connect(t.Context(), setup)
-		a.ErrorIs(err, engine.ErrV3ServiceTrust)
+		a.ErrorIs(err, engine.ErrServiceTrust)
 	}
 	goal := pinTarget(t, s.local, d.role)
 	setup := pinBegin(t, b, goal, s.signer.Identity())
 	a.NoError(d.endpoint.Close())
 	_, _, err := d.connect(t.Context(), setup)
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	a.Zero(attempts.Load())
 }

@@ -13,9 +13,9 @@ import (
 
 // The user supplies an explicit address for each direct attempt.
 // Pairing never starts a listener or chooses an endpoint.
-func (p prompter) openChatV3(
-	c *client.V3Client, r client.V3ChatRequest,
-) (client.V3ChatHandle, error) {
+func (p prompter) openChat(
+	c *client.Client, r client.ChatRequest,
+) (client.ChatHandle, error) {
 	h, err := c.StartChat(r)
 	if err != nil {
 		return h, err
@@ -29,24 +29,24 @@ func (p prompter) openChatV3(
 	}
 	_, err = fmt.Fprintln(p.out, verb, h.Address)
 	if err != nil {
-		_ = c.ChatCommand(client.V3ChatCommand{
+		_ = c.ChatCommand(client.ChatCommand{
 			ProfileID: h.ProfileID, ChatID: h.ChatID, Action: "close",
 		})
 	}
 	return h, err
 }
 
-func (p prompter) nextChatV3(
-	ctx context.Context, c *client.V3Client, h client.V3ChatHandle,
-) (client.V3ChatEvent, error) {
+func (p prompter) nextChat(
+	ctx context.Context, c *client.Client, h client.ChatHandle,
+) (client.ChatEvent, error) {
 	e, err := c.NextChat(ctx, h.ProfileID, h.ChatID)
 	if err != nil {
 		return e, err
 	}
-	text, decline := v3EventText(e)
+	text, decline := eventText(e)
 	_, err = fmt.Fprintln(p.out, text)
 	if err != nil && decline != "" {
-		_ = c.ChatCommand(client.V3ChatCommand{ProfileID: e.ProfileID,
+		_ = c.ChatCommand(client.ChatCommand{ProfileID: e.ProfileID,
 			ChatID: e.ChatID, Action: decline, RequestID: e.RequestID})
 	}
 	return e, err
@@ -54,8 +54,8 @@ func (p prompter) nextChatV3(
 
 // Approval is a separate typed decision for the displayed proposal.
 // A failed read, failed display or canceled prompt always declines.
-func (p prompter) chatCommandV3(
-	ctx context.Context, c *client.V3Client, r client.V3ChatCommand,
+func (p prompter) chatCommand(
+	ctx context.Context, c *client.Client, r client.ChatCommand,
 ) error {
 	var word, decline string
 	switch r.Action {
@@ -81,8 +81,8 @@ func (p prompter) chatCommandV3(
 	return errors.Join(err, ctx.Err(), c.ChatCommand(r))
 }
 
-func (p prompter) revokeV3(
-	ctx context.Context, c *client.V3Client, profile, contact string,
+func (p prompter) revoke(
+	ctx context.Context, c *client.Client, profile, contact string,
 ) error {
 	q, err := c.BeginRevoke(profile, contact)
 	if err != nil {
@@ -98,13 +98,13 @@ func (p prompter) revokeV3(
 	return errors.Join(err, ctx.Err(), c.ConfirmRevoke(profile, q.ID, ok))
 }
 
-func (p prompter) invitationV3(
-	ctx context.Context, c *client.V3Client,
-	r client.V3InvitationRequest, link string,
-) (client.V3ChatHandle, error) {
+func (p prompter) invitation(
+	ctx context.Context, c *client.Client,
+	r client.InvitationRequest, link string,
+) (client.ChatHandle, error) {
 	q, err := c.BeginInvitation(r, link)
 	if err != nil {
-		return client.V3ChatHandle{}, err
+		return client.ChatHandle{}, err
 	}
 	action := "Join"
 	if q.Issue {
@@ -140,8 +140,8 @@ func (p prompter) invitationV3(
 
 // The caller supplies a dedicated output for the explicit share.
 // No bearer is written by an ordinary status update.
-func (p prompter) shareInvitationV3(
-	c *client.V3Client, h client.V3ChatHandle,
+func (p prompter) shareInvitation(
+	c *client.Client, h client.ChatHandle,
 ) error {
 	_, err := fmt.Fprintln(p.out, "The invitation is secret. "+
 		"Type share to show the link.")

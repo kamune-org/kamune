@@ -14,25 +14,25 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func TestV3SealedServices(t *testing.T) {
+func TestSealedServices(t *testing.T) {
 	a := require.New(t)
-	s, path, pass := testV3Writer(t)
-	empty := readV3Leaf(t, s, "services")
+	s, path, pass := testWriter(t)
+	empty := readLeaf(t, s, "services")
 	a.Len(empty, 45)
-	key := serviceKeyV3(t, "wss://deployment.example:443/a%20b")
+	key := serviceKey(t, "wss://deployment.example:443/a%20b")
 	ref := servicepin.Installation(bytes.Repeat([]byte{0x5a}, 16))
-	pin := syntheticV3Peer(t, 17)
-	serviceEditV3(t, s, serviceReadV3(t, s, ref, key), servicepin.Enroll, pin)
-	sealed := readV3Leaf(t, s, "services")
+	pin := syntheticPeer(t, 17)
+	serviceEdit(t, s, serviceRead(t, s, ref, key), servicepin.Enroll, pin)
+	sealed := readLeaf(t, s, "services")
 	a.Len(sealed, 40+5+2010+2+len(key.String())+16)
 	local, err := s.key.Identity().MarshalBinary()
 	a.NoError(err)
 	// Construct the complete expected binding without the storage helper.
-	ad := valueAD([][]byte{[]byte(v3Bucket)}, []byte("services"))
+	ad := valueAD([][]byte{[]byte(storeBucket)}, []byte("services"))
 	layout := len(ad)
 	ad = append(ad, 3, 1, 1, 5)
-	ad = append(ad, readV3Leaf(t, s, "id")...)
-	ad = append(ad, readV3Leaf(t, s, "salt")...)
+	ad = append(ad, readLeaf(t, s, "id")...)
+	ad = append(ad, readLeaf(t, s, "salt")...)
 	ad = append(ad, local...)
 	ad = append(ad, 1)
 	cipher := s.pins.cipher
@@ -50,7 +50,7 @@ func TestV3SealedServices(t *testing.T) {
 	a.Equal([]byte(key.String()), raw[2017:len(raw)-16])
 	a.Equal(ref[:], raw[len(raw)-16:])
 	a.NoError(s.Close())
-	disk, err := os.ReadFile(testV3File(path))
+	disk, err := os.ReadFile(testFile(path))
 	a.NoError(err)
 	for _, want := range [][]byte{ref[:], wire, local, []byte(key.String())} {
 		a.False(bytes.Contains(disk, want))
@@ -60,15 +60,15 @@ func TestV3SealedServices(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
 			path := filepath.Join(t.TempDir(), "copy")
-			file := newV3Fixture(t, path)
+			file := newFixture(t, path)
 			a.NoError(os.WriteFile(file, disk, 0600))
 			db, err := bolt.Open(file, 0600, nil)
 			a.NoError(err)
 			a.NoError(db.Update(func(tx *bolt.Tx) error {
-				return tx.Bucket([]byte(v3Bucket)).Put([]byte("services"), data)
+				return tx.Bucket([]byte(storeBucket)).Put([]byte("services"), data)
 			}))
 			a.NoError(db.Close())
-			checkV3Refusal(t, path, pass, ErrV3Services)
+			checkRefusal(t, path, pass, ErrServices)
 		})
 	}
 	bad := bytes.Clone(sealed)

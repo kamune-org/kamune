@@ -20,7 +20,7 @@ import (
 func reopenNewPeer(t *testing.T, file string) brokerPeerFixture {
 	t.Helper()
 	a := require.New(t)
-	s, err := engine.V3TestReopen(file, []byte("test"))
+	s, err := engine.TestReopen(file, []byte("test"))
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(s.Close()) })
 	return storedBrokerPeer(t, s, true, nil)
@@ -29,7 +29,7 @@ func reopenNewPeer(t *testing.T, file string) brokerPeerFixture {
 func checkNewSelection(t *testing.T, f brokerPeerFixture, blocked bool) {
 	t.Helper()
 	a := require.New(t)
-	b := routeGrant(t, f, engine.V3Dial, 4)
+	b := routeGrant(t, f, engine.Dial, 4)
 	defer b.grant.Close()
 	r, err := f.SelectBrokerRoute(t.Context(), f.pin(t).Identity, b.target, b.a, b.ch, b.id)
 	if blocked {
@@ -55,7 +55,7 @@ func TestBrokerNewProcessExit(t *testing.T) {
 			d, l := newPairedWire(t, left, right)
 			seen := make(chan struct{})
 			verify := l.verify
-			l.verify = func(ctx context.Context, c V3BrokerComparison) error {
+			l.verify = func(ctx context.Context, c BrokerComparison) error {
 				if err := verify(ctx, c); err != nil {
 					return err
 				}
@@ -84,7 +84,7 @@ func TestBrokerNewProcessExit(t *testing.T) {
 	folder := t.TempDir()
 	first, second := filepath.Join(folder, "first"), filepath.Join(folder, "second")
 	for _, file := range []string{first, second} {
-		a.NoError(engine.V3TestCreate(file, []byte("test")))
+		a.NoError(engine.TestCreate(file, []byte("test")))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
@@ -159,7 +159,7 @@ func TestBrokerNewProcessExit(t *testing.T) {
 func TestBrokerNewJournalReopen(t *testing.T) {
 	newFaultCases(t, func(t *testing.T, tc newWriteFault) {
 		a := require.New(t)
-		open := v3Owners(t, true)
+		open := owners(t, true)
 		self := storedBrokerPeer(t, open(), true, errNewWrite)
 		saved := tc.run(t, self)
 		pin := self.pin(t)

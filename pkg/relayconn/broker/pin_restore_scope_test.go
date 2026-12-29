@@ -27,7 +27,7 @@ func TestPinnedRestoreScope(t *testing.T) {
 				if what == "refusal" {
 					ls.start(t, ctx)
 					a.NoError(ls.await(ctx, ls.h, true))
-					other := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.41:7571")
+					other := f.l.openRoute(t, f.listen, engine.Listen, "192.0.2.41:7571")
 					l = other.pairedContact(t, f.listen, f.dial)
 				}
 				s := standingStart(t, ctx, l, l.check.verify)
@@ -69,7 +69,7 @@ func TestPinnedRestoreScope(t *testing.T) {
 					}
 					synctest.Wait()
 				case "revoked grant":
-					f.l.replaceGrant(t, l.local.store.Brokers, engine.V3Listen)
+					f.l.replaceGrant(t, l.local.store.Brokers, engine.Listen)
 					_, err := l.signalLoss()
 					a.Error(err)
 					return

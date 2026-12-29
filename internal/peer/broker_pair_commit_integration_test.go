@@ -13,11 +13,11 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func mutualBrokerPair(t *testing.T, first, second V3BrokerChat) (V3PairAction, V3PairAction) {
+func mutualBrokerPair(t *testing.T, first, second BrokerChat) (PairAction, PairAction) {
 	t.Helper()
 	a := require.New(t)
-	peers := [2]V3BrokerChat{first, second}
-	var steps [2]V3PairAction
+	peers := [2]BrokerChat{first, second}
+	var steps [2]PairAction
 	var lo int
 	if first.r.pair.position == pairHi {
 		lo = 1
@@ -97,7 +97,7 @@ func TestBrokerPeerPairPublication(t *testing.T) {
 				a.NoError(err)
 				a.ErrorIs(left.CommitPair(first), context.Canceled)
 				reply := brokerPairStep(t, left, right, action)
-				a.Equal(V3PairCanceled, reply.Result())
+				a.Equal(PairCanceled, reply.Result())
 				a.ErrorIs(right.CommitPair(second), ErrPairRefused)
 				brokerPairMessage(t, left, right)
 			case "shutdown":

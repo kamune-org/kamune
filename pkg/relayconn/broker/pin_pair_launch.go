@@ -117,11 +117,11 @@ func (a *pinLaunch) dispatchWait(
 // Finish the broker job immediately after dispatch, before waiting
 // for the path reader. Only the exact admission owns INIT retries.
 // An inserted path and its KCP stream may outlive this channel.
-func (a *pinLaunch) acceptPair() (peer.V3BrokerStream, error) {
+func (a *pinLaunch) acceptPair() (peer.BrokerStream, error) {
 	r := a.pair
 	if r == nil || r.paths == nil || a.v.response.role != roleListen ||
 		!r.claimed.CompareAndSwap(false, true) {
-		return peer.V3BrokerStream{}, errAssociation
+		return peer.BrokerStream{}, errAssociation
 	}
 	start := time.Now()
 	done := false
@@ -132,7 +132,9 @@ func (a *pinLaunch) acceptPair() (peer.V3BrokerStream, error) {
 		}
 	}()
 	l := r.paths
-	return r.path.Accept(a.ctx, l.listener, a.v.until, func(install peer.V3BrokerInstall) error {
+	return r.path.Accept(a.ctx, l.listener, a.v.until, func(
+		install peer.BrokerInstall,
+	) error {
 		_, err := l.kickWith(a.ctx, a, start, install)
 		a.done()
 		done = true
@@ -140,8 +142,8 @@ func (a *pinLaunch) acceptPair() (peer.V3BrokerStream, error) {
 	})
 }
 
-func (a *pinLaunch) dialPair() (peer.V3BrokerStream, error) {
-	var zero peer.V3BrokerStream
+func (a *pinLaunch) dialPair() (peer.BrokerStream, error) {
+	var zero peer.BrokerStream
 	r := a.pair
 	if r == nil || r.paths != nil || a.v.response.role != roleDial ||
 		!r.claimed.CompareAndSwap(false, true) {
@@ -161,7 +163,7 @@ func (a *pinLaunch) dialPair() (peer.V3BrokerStream, error) {
 	return zero, err
 }
 
-func (a *pinLaunch) openPair(ctx context.Context) (peer.V3BrokerStream, error) {
+func (a *pinLaunch) openPair(ctx context.Context) (peer.BrokerStream, error) {
 	// Use the pending peer's child, including shutdown of its owner.
 	a.ctx = ctx
 	if a.v.response.role == roleListen {

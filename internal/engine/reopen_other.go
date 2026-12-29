@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-func openV3Input(path string) (*os.File, error) { return os.Open(path) }
+func openInput(path string) (*os.File, error) { return os.Open(path) }
 
-func promoteV3(*v3Location, *os.File) (*os.File, error) {
-	return nil, ErrV3Reopen
+func promoteFile(*storeLocation, *os.File) (*os.File, error) {
+	return nil, ErrSameFileReopen
 }
 
-func excludeV3Writers(*os.File, time.Duration) error { return ErrV3Reopen }
+func excludeWriters(*os.File, time.Duration) error { return ErrSameFileReopen }

@@ -14,13 +14,13 @@ import (
 // original caller's cancellation and deadline. Do not borrow a caller
 // context for a shared registration scheduler or a withdrawal.
 func (p *pinned) registerRoute(
-	caller context.Context, order peer.V3BrokerRouteOrder,
+	caller context.Context, order peer.BrokerRouteOrder,
 ) (*registrationHandle, error) {
 	return p.registerForSeat(caller, order, nil)
 }
 
 func (p *pinned) registerForSeat(
-	caller context.Context, order peer.V3BrokerRouteOrder, seat *pinStandingSeat,
+	caller context.Context, order peer.BrokerRouteOrder, seat *pinStandingSeat,
 ) (*registrationHandle, error) {
 	prep, err := p.prepareFor(order, seat)
 	if err != nil {
@@ -122,7 +122,7 @@ func (p *pinned) registerPrepared(
 // wait. A release can race this wake. Only the exact owner may act.
 // Always recheck synchronously in the channel and result transitions.
 func (p *pinned) watchRoute(
-	g *routeGuard, watch peer.V3BrokerRouteWatch, cancel context.CancelFunc,
+	g *routeGuard, watch peer.BrokerRouteWatch, cancel context.CancelFunc,
 ) {
 	defer func() { <-p.run.watches }()
 	lost := watch.Wait(g.stop)

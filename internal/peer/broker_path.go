@@ -35,7 +35,7 @@ func (p brokerPairOrigin) listenerRoute() brokerRouteKey {
 
 // Make the order when transferring the RID. Retain no authority,
 // ledger, pin scope, route selection, token, RID or caller context.
-type V3BrokerPathOrder struct {
+type BrokerPathOrder struct {
 	routingSecret
 	order *brokerPathOrder
 }
@@ -43,30 +43,30 @@ type V3BrokerPathOrder struct {
 type brokerPathOrder struct {
 	routingSecret
 	binding *byte
-	watch   V3BrokerRouteWatch
+	watch   BrokerRouteWatch
 	origin  brokerOrigin
 	side    role
 	used    atomic.Bool
 }
 
 func (x *brokerRelease) pathOrder(
-	ch engine.V3BrokerChannel, id [32]byte,
-) V3BrokerPathOrder {
+	ch engine.BrokerChannel, id [32]byte,
+) BrokerPathOrder {
 	c := x.order.choice
 	var side role
 	switch ch.Role {
-	case engine.V3Listen:
+	case engine.Listen:
 		side = listener
-	case engine.V3Dial:
+	case engine.Dial:
 		side = dialer
 	default:
-		return V3BrokerPathOrder{}
+		return BrokerPathOrder{}
 	}
 	p := brokerPairOrigin{
 		order: new(byte), before: x.before, pin: c.pin.Number,
 		contact: c.pin.Contact, service: id,
 	}
-	return V3BrokerPathOrder{order: &brokerPathOrder{
+	return BrokerPathOrder{order: &brokerPathOrder{
 		side: side, watch: x.order.watch(), binding: x.order.binding,
 		origin: brokerOrigin{
 			owner: c.peers.mark, pair: p, channel: ch.Channel,
@@ -77,19 +77,19 @@ func (x *brokerRelease) pathOrder(
 // A local equality key for serializing standing and individual orders.
 // Use the same route as UDP admission. No peer owner, activation,
 // selection, registration credential or per-order mark escapes.
-type V3BrokerListenerKey struct{ brokerRouteKey }
+type BrokerListenerKey struct{ brokerRouteKey }
 
-func (p V3BrokerPathOrder) ListenerKey() (V3BrokerListenerKey, error) {
+func (p BrokerPathOrder) ListenerKey() (BrokerListenerKey, error) {
 	x := p.order
 	if x == nil || x.side != listener || x.used.Load() {
-		return V3BrokerListenerKey{}, ErrAssociation
+		return BrokerListenerKey{}, ErrAssociation
 	}
-	return V3BrokerListenerKey{x.origin.pair.listenerRoute()}, nil
+	return BrokerListenerKey{x.origin.pair.listenerRoute()}, nil
 }
 
 // The listener's route book belongs to its socket, never the current
 // signaling channel. A dialer has a dedicated socket and no admission.
-type V3BrokerPairSlot struct {
+type BrokerPairSlot struct {
 	routingSecret
 	ticket *brokerPairTicket
 }
@@ -97,11 +97,11 @@ type V3BrokerPairSlot struct {
 type brokerPairTicket struct {
 	routingSecret
 	binding    *byte
-	l          V3BrokerListener
+	l          BrokerListener
 	slot       udppath.BrokerSlot
 	life       udppath.BrokerLifetime
 	registered time.Time
-	watch      V3BrokerRouteWatch
+	watch      BrokerRouteWatch
 	origin     brokerOrigin
 	side       role
 	used       atomic.Bool
@@ -109,11 +109,11 @@ type brokerPairTicket struct {
 
 // Call at first protected Register handoff only. Observe the same
 // authority decision as the broker. No peer or store lock is taken.
-func (p V3BrokerPathOrder) Reserve(
-	l V3BrokerListener, side V3BrokerRole, id [32]byte,
+func (p BrokerPathOrder) Reserve(
+	l BrokerListener, side BrokerRole, id [32]byte,
 	ch [16]byte, create uint64, check udppath.BrokerDecision,
-) (V3BrokerPairSlot, error) {
-	var zero V3BrokerPairSlot
+) (BrokerPairSlot, error) {
+	var zero BrokerPairSlot
 	x := p.order
 	if x == nil || !x.used.CompareAndSwap(false, true) ||
 		role(side) != x.side || x.origin.channel != ch ||
@@ -155,29 +155,29 @@ func (p V3BrokerPathOrder) Reserve(
 		t.registered = t.slot.Registered()
 	} else {
 		t.registered = time.Now()
-		if t.side != dialer || l != (V3BrokerListener{}) ||
+		if t.side != dialer || l != (BrokerListener{}) ||
 			!check.Live(t.registered) {
 			return zero, ErrAssociation
 		}
 	}
-	return V3BrokerPairSlot{ticket: t}, nil
+	return BrokerPairSlot{ticket: t}, nil
 }
 
-func (r V3BrokerPairSlot) Registered() time.Time {
+func (r BrokerPairSlot) Registered() time.Time {
 	if r.ticket == nil {
 		return time.Time{}
 	}
 	return r.ticket.registered
 }
 
-func (r V3BrokerPairSlot) Retire() {
+func (r BrokerPairSlot) Retire() {
 	if t := r.ticket; t != nil {
 		t.used.Store(true)
 		t.slot.Retire()
 	}
 }
 
-func (r V3BrokerPairSlot) Superseded() <-chan struct{} {
+func (r BrokerPairSlot) Superseded() <-chan struct{} {
 	if t := r.ticket; t != nil {
 		return t.slot.Superseded()
 	}
@@ -185,9 +185,9 @@ func (r V3BrokerPairSlot) Superseded() <-chan struct{} {
 }
 
 func (t *brokerPairTicket) association(
-	m V3BrokerMatch,
+	m BrokerMatch,
 ) (association, error) {
-	if m.Role != V3BrokerRole(t.side) || m.Channel != t.origin.channel ||
+	if m.Role != BrokerRole(t.side) || m.Channel != t.origin.channel ||
 		m.Create != t.origin.create || m.Instance != [16]byte{} ||
 		m.owner != nil || m.Attempt != (invitation.Attempt{}) ||
 		m.Inviter != [32]byte{} || m.HasInviter ||
@@ -208,7 +208,7 @@ func (t *brokerPairTicket) association(
 
 // A locally accepted match can only open the corresponding path.
 // It is never itself evidence of the identity at the remote address.
-type V3BrokerPairPath struct {
+type BrokerPairPath struct {
 	routingSecret
 	bound *brokerPairPath
 }
@@ -226,10 +226,10 @@ type brokerPairPath struct {
 
 // Run during authenticated delivery before publication or a writer
 // wait. All original loss signals are also polled at path insertion.
-func (r V3BrokerPairSlot) Match(
-	m V3BrokerMatch, peer netip.AddrPort, checked, cutoff time.Time,
-) (V3BrokerPairPath, error) {
-	var zero V3BrokerPairPath
+func (r BrokerPairSlot) Match(
+	m BrokerMatch, peer netip.AddrPort, checked, cutoff time.Time,
+) (BrokerPairPath, error) {
+	var zero BrokerPairPath
 	t := r.ticket
 	if t == nil || !peer.Addr().Is4() || peer.Port() == 0 ||
 		checked.Before(t.registered) {
@@ -267,10 +267,10 @@ func (r V3BrokerPairSlot) Match(
 			return zero, ErrAssociation
 		}
 	}
-	return V3BrokerPairPath{bound: p}, nil
+	return BrokerPairPath{bound: p}, nil
 }
 
-func (v V3BrokerPairPath) Accepted() time.Time {
+func (v BrokerPairPath) Accepted() time.Time {
 	if v.bound == nil {
 		return time.Time{}
 	}
@@ -278,8 +278,8 @@ func (v V3BrokerPairPath) Accepted() time.Time {
 }
 
 // Compare the exact local binding again when transferring a result.
-func (v V3BrokerPairPath) Matches(
-	r V3BrokerPairSlot, m V3BrokerMatch, addr netip.AddrPort,
+func (v BrokerPairPath) Matches(
+	r BrokerPairSlot, m BrokerMatch, addr netip.AddrPort,
 ) bool {
 	p := v.bound
 	if p == nil || r.ticket == nil || r.ticket != p.ticket ||
@@ -292,21 +292,21 @@ func (v V3BrokerPairPath) Matches(
 		p.match.bound(a.side)
 }
 
-func (v V3BrokerPairPath) Dialer() (V3BrokerDialer, error) {
+func (v BrokerPairPath) Dialer() (BrokerDialer, error) {
 	p := v.bound
 	if p == nil || p.match.side != dialer ||
 		!p.used.CompareAndSwap(false, true) {
-		return V3BrokerDialer{}, ErrAssociation
+		return BrokerDialer{}, ErrAssociation
 	}
-	return V3BrokerDialer{dial: &v3BrokerDial{
+	return BrokerDialer{dial: &brokerDial{
 		match: p.match, peer: p.target,
 	}}, nil
 }
 
 // Check the exact stream association. The remote
 // source port on the listener can differ from the broker observation.
-func (v V3BrokerPairPath) Captured(
-	s V3BrokerStream, actual netip.AddrPort,
+func (v BrokerPairPath) Captured(
+	s BrokerStream, actual netip.AddrPort,
 ) bool {
 	p := v.bound
 	return p != nil && actual.Addr() == p.target.Addr() &&
@@ -317,15 +317,15 @@ func (v V3BrokerPairPath) Captured(
 // Install only after reserving the shared writer. It is safe to
 // release the broker launch job when the kick callback returns.
 // Insertion transfers the association and its own deadline to RFC008.
-type V3BrokerInstall func(
+type BrokerInstall func(
 	end time.Time, canceled <-chan struct{},
 ) (udppath.BrokerSlot, error)
 
-func (v V3BrokerPairPath) Accept(
-	ctx context.Context, l V3BrokerListener, end time.Time,
-	kick func(V3BrokerInstall) error,
-) (V3BrokerStream, error) {
-	var zero V3BrokerStream
+func (v BrokerPairPath) Accept(
+	ctx context.Context, l BrokerListener, end time.Time,
+	kick func(BrokerInstall) error,
+) (BrokerStream, error) {
+	var zero BrokerStream
 	p := v.bound
 	if p == nil || p.match.side != listener || p.ticket.l != l ||
 		kick == nil || end.IsZero() || !p.used.CompareAndSwap(false, true) {
@@ -361,5 +361,5 @@ func (v V3BrokerPairPath) Accept(
 	if err != nil {
 		return zero, err
 	}
-	return V3BrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
+	return BrokerStream{stream: &s, spent: new(atomic.Bool)}, nil
 }

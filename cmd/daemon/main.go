@@ -41,7 +41,7 @@ func serve() error {
 		_ = in.Close()
 		return errors.New("could not open daemon output")
 	}
-	if err := runV3Daemon(ctx, in, out, relay); err != nil &&
+	if err := runDaemon(ctx, in, out, relay); err != nil &&
 		!errors.Is(err, context.Canceled) {
 		return errors.New("daemon stopped unexpectedly")
 	}

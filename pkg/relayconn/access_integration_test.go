@@ -92,7 +92,7 @@ func TestRelayReplacementRequiresFreshAccess(t *testing.T) {
 	x, err := o.Relays().Approve(q, pin)
 	a.NoError(err)
 	_, _, err = c.Connect(x, nil)
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	a.NoError(leg.Err())
 	current, err := o.ServiceSelection(t.Context(), target.Installation, target.Address.Key())
 	a.NoError(err)

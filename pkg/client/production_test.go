@@ -13,19 +13,19 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/broker"
 )
 
-func TestV3ProductionBoundary(t *testing.T) {
+func TestProductionBoundary(t *testing.T) {
 	a := require.New(t)
 	for _, app := range []uint8{client.Bus, client.Terminal, client.Daemon} {
-		c, err := client.NewV3(t.Context(), app, relayconn.Client{}, client.V3Keychain{})
+		c, err := client.New(t.Context(), app, relayconn.Client{}, client.Keychain{})
 		a.Error(err)
 		a.Nil(c)
 	}
 	for _, typ := range []reflect.Type{
-		reflect.TypeFor[*client.V3Client](),
-		reflect.TypeFor[*client.V3Profile](),
+		reflect.TypeFor[*client.Client](),
+		reflect.TypeFor[*client.Profile](),
 		reflect.TypeFor[*broker.Client](),
 	} {
-		for _, method := range []string{"V3TestBrokerSocket", "V3TestDropDirect",
+		for _, method := range []string{"TestBrokerSocket", "TestDropDirect",
 			"TestSocket", "Prompts", "ForContact", "Next"} {
 			_, found := typ.MethodByName(method)
 			a.False(found, "%s exposes %s", typ, method)

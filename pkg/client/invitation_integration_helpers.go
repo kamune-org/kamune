@@ -8,7 +8,7 @@ import (
 )
 
 // Used by the guarded native UDP tests, never an application binding.
-func (c *V3Client) V3TestBrokerSocket(
+func (c *Client) TestBrokerSocket(
 	socket func(context.Context) (net.PacketConn, error),
 ) {
 	c.mu.Lock()

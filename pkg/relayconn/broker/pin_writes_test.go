@@ -19,7 +19,7 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath/udptest"
 )
 
-func pinClient(t testing.TB, pc net.PacketConn, server netip.AddrPort, role engine.V3BrokerRole) *pinned {
+func pinClient(t testing.TB, pc net.PacketConn, server netip.AddrPort, role engine.BrokerRole) *pinned {
 	t.Helper()
 	goal := pinTarget(t, server, role)
 	return pinOpen(t, pinEndpoint(t, pc, server, role), pinBegin(t, pinPort(t), goal, testDeployment(t).Identity()))
@@ -67,7 +67,7 @@ func TestPinnedOperations(t *testing.T) {
 		a := require.New(t)
 		_, n, l := pinListener(t)
 		end := time.Now().Add(matchWait)
-		d := pinClient(t, testSocket(t, n, otherAddr), serverAddr, engine.V3Dial)
+		d := pinClient(t, testSocket(t, n, otherAddr), serverAddr, engine.Dial)
 		a.NotEqual(l.channel.Socket, d.channel.Socket)
 		a.NotEqual(l.channel.Channel, d.channel.Channel)
 
@@ -124,9 +124,9 @@ func TestPinnedOperations(t *testing.T) {
 func TestPinnedMatchLoopback(t *testing.T) {
 	a := require.New(t)
 	s := serve(t, loopback(t))
-	l := pinClient(t, loopback(t), s.local, engine.V3Listen)
+	l := pinClient(t, loopback(t), s.local, engine.Listen)
 	end := time.Now().Add(matchWait)
-	d := pinClient(t, loopback(t), s.local, engine.V3Dial)
+	d := pinClient(t, loopback(t), s.local, engine.Dial)
 	op := testListener(1)
 	l.next(t, l.register(t, op, time.Time{}), opRegistered)
 	op.role = roleDial
@@ -256,7 +256,7 @@ func TestPinnedEarlyReply(t *testing.T) {
 				release := make(chan error, 1)
 				defer close(release)
 				pc := &earlyReply{testSocket(t, n, clientAddr), release}
-				p := pinClient(t, pc, serverAddr, engine.V3Listen)
+				p := pinClient(t, pc, serverAddr, engine.Listen)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				req := p.synthetic(t, testListener(1), time.Time{})
@@ -339,7 +339,7 @@ func TestPinnedReplacementWhileQueued(t *testing.T) {
 		fresh := otherDeployment(t)
 		alt := netip.MustParseAddrPort("198.51.100.2:3001")
 		serveAs(t, testSocket(t, n, alt), fresh.Broker())
-		goal := pinTarget(t, alt, engine.V3Listen)
+		goal := pinTarget(t, alt, engine.Listen)
 		next := pinEndpoint(t, testSocket(t, n, otherAddr), alt, goal.Role)
 		q, err := b.Replace(t.Context(), goal, fresh.Identity())
 		a.NoError(err)
@@ -366,7 +366,7 @@ func TestPinnedLateMatch(t *testing.T) {
 		a := require.New(t)
 		_, n, l := pinListener(t)
 		end := time.Now().Add(matchWait)
-		d := pinClient(t, testSocket(t, n, otherAddr), serverAddr, engine.V3Dial)
+		d := pinClient(t, testSocket(t, n, otherAddr), serverAddr, engine.Dial)
 		op := testListener(1)
 		h := l.register(t, op, time.Time{})
 		l.next(t, h, opRegistered)
@@ -399,7 +399,7 @@ func TestPinnedDeadline(t *testing.T) {
 		n := udptest.New()
 		serve(t, testSocket(t, n, serverAddr))
 		start := time.Now()
-		d := pinClient(t, testSocket(t, n, clientAddr), serverAddr, engine.V3Dial)
+		d := pinClient(t, testSocket(t, n, clientAddr), serverAddr, engine.Dial)
 		e := d.driver.endpoint
 		op := testListener(1)
 		op.role = roleDial
@@ -430,7 +430,7 @@ func TestPinnedLastRecordAndAge(t *testing.T) {
 				}
 				n := udptest.New()
 				serveLimits(t, testSocket(t, n, serverAddr), testDeployment(t).Broker(), limits)
-				p := pinClient(t, testSocket(t, n, clientAddr), serverAddr, engine.V3Listen)
+				p := pinClient(t, testSocket(t, n, clientAddr), serverAddr, engine.Listen)
 				c := p.owner.c
 				start := time.Now()
 				time.Sleep(time.Second)

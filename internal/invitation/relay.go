@@ -14,7 +14,7 @@ import (
 // A serialized relay client owns one link from import or issuance
 // through registration. Only the inviter retains the bearer to share.
 // Copies never fork the clock or permit another registration.
-type V3RelayLink struct {
+type RelayLink struct {
 	secret
 	state *relayLink
 }
@@ -27,11 +27,11 @@ type relayLink struct {
 
 // The caller has already checked both proofs and deployment trust.
 // Generate the entire route here, including on approved replacement.
-func V3IssueRelay(
+func IssueRelay(
 	now time.Time, expiry uint64, endpoint serviceaddr.Endpoint,
 	inviter [32]byte,
-) (V3RelayLink, error) {
-	var zero V3RelayLink
+) (RelayLink, error) {
+	var zero RelayLink
 	if endpoint.Transport() == 0 ||
 		endpoint.Transport() == serviceaddr.UDP {
 		return zero, ErrLink
@@ -46,25 +46,25 @@ func V3IssueRelay(
 		return zero, err
 	}
 	defer clear(ticket.raw[:])
-	return V3RelayLink{state: &relayLink{
+	return RelayLink{state: &relayLink{
 		clock: w, payload: payload{
 			window: l, endpoint: endpoint, inviter: inviter, ticket: ticket,
 		},
 	}}, nil
 }
 
-type V3RelayDestination struct {
+type RelayDestination struct {
 	secret
 	Until    time.Time
 	Endpoint serviceaddr.Endpoint
 	Inviter  [32]byte
 }
 
-func V3ImportRelay(
+func ImportRelay(
 	ctx context.Context, text string, now time.Time,
-) (V3RelayLink, V3RelayDestination, error) {
-	var zero V3RelayLink
-	var dest V3RelayDestination
+) (RelayLink, RelayDestination, error) {
+	var zero RelayLink
+	var dest RelayDestination
 	p, d, err := imported(ctx, text, now)
 	defer p.discard()
 	if err != nil {
@@ -78,13 +78,13 @@ func V3ImportRelay(
 	if err != nil {
 		return zero, dest, err
 	}
-	dest = V3RelayDestination{
+	dest = RelayDestination{
 		Endpoint: p.endpoint, Inviter: p.inviter, Until: end,
 	}
-	return V3RelayLink{state: &relayLink{payload: p, clock: w}}, dest, nil
+	return RelayLink{state: &relayLink{payload: p, clock: w}}, dest, nil
 }
 
-func (b V3RelayLink) Open(
+func (b RelayLink) Open(
 	now time.Time, endpoint serviceaddr.Endpoint, id attest.PublicIdentity,
 	service [32]byte, mode relaywire.Mode,
 ) (relaywire.Register, Window, error) {
@@ -123,7 +123,7 @@ func (b V3RelayLink) Open(
 }
 
 // Only the registered listener can export its authenticated binding.
-func (b V3RelayLink) Share(
+func (b RelayLink) Share(
 	now time.Time, w Window, instance [16]byte, expiry uint64,
 ) (string, error) {
 	s := b.state
@@ -140,7 +140,7 @@ func (b V3RelayLink) Share(
 	return p.link()
 }
 
-func (b V3RelayLink) Discard() {
+func (b RelayLink) Discard() {
 	if s := b.state; s != nil {
 		*s = relayLink{opened: true}
 	}

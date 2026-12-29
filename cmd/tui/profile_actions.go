@@ -10,7 +10,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func v3ComparisonText(q peerprompt.Question) string {
+func comparisonText(q peerprompt.Question) string {
 	const display = "Contact %x\n" +
 		"Use an independently authenticated channel.\n" +
 		"Compare all four sentences in each direction.\n" +
@@ -20,7 +20,7 @@ func v3ComparisonText(q peerprompt.Question) string {
 	return fmt.Sprintf(display, q.Contact, q.Own, q.Peer)
 }
 
-func (p prompter) historyV3(c *client.V3Client, id string) error {
+func (p prompter) history(c *client.Client, id string) error {
 	h, err := c.History(id)
 	if err != nil {
 		return err
@@ -57,21 +57,21 @@ func (p prompter) historyV3(c *client.V3Client, id string) error {
 	return nil
 }
 
-func (p prompter) changePassphraseV3(c *client.V3Client, id string) error {
-	old, err := p.secretV3("Current passphrase: ")
+func (p prompter) changePassphrase(c *client.Client, id string) error {
+	old, err := p.secret("Current passphrase: ")
 	defer clear(old)
 	if err != nil {
 		return err
 	}
-	next, err := p.secretV3("New passphrase: ")
+	next, err := p.secret("New passphrase: ")
 	defer clear(next)
 	if err != nil {
 		return err
 	}
 	if len(old) == 0 || len(next) == 0 {
-		return client.ErrV3Passphrase
+		return client.ErrPassphrase
 	}
-	repeat, err := p.secretV3("Repeat new passphrase: ")
+	repeat, err := p.secret("Repeat new passphrase: ")
 	defer clear(repeat)
 	if err != nil {
 		return err

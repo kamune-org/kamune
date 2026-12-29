@@ -44,8 +44,8 @@ type brokerWait struct {
 	delivered bool
 }
 
-func (l V3BrokerListener) prepare(
-	m V3BrokerMatch, peer netip.AddrPort,
+func (l BrokerListener) prepare(
+	m BrokerMatch, peer netip.AddrPort,
 ) (*brokerWait, error) {
 	if m.owner == nil || m.Attempt == (invitation.Attempt{}) {
 		return nil, ErrAssociation
@@ -57,7 +57,7 @@ func (l V3BrokerListener) prepare(
 	return l.waiter(a, peer)
 }
 
-func (l V3BrokerListener) waiter(
+func (l BrokerListener) waiter(
 	m association, peer netip.AddrPort,
 ) (*brokerWait, error) {
 	d := l.dispatch
@@ -91,7 +91,7 @@ func (l V3BrokerListener) waiter(
 // The owner must report a KCP construction failure to the same waiter
 // after Accept transfers responsibility for this path. No verifier,
 // storage or blocking I/O runs under the dispatcher lock.
-func (l V3BrokerListener) run() {
+func (l BrokerListener) run() {
 	d := l.dispatch
 	defer func() {
 		d.mu.Lock()
@@ -159,7 +159,7 @@ func (d *brokerDispatcher) take(
 	if err == nil {
 		// The actual source port can differ. The immutable association
 		// must still agree in full. Never resolve by the current IP.
-		v := V3BrokerStream{stream: &s}
+		v := BrokerStream{stream: &s}
 		if s.wire.Conn == nil || s.path.remote.Addr() != w.remote ||
 			s.path.remote.Port() == 0 || !v.captured(w.match, s.path.remote) {
 			err = ErrAssociation

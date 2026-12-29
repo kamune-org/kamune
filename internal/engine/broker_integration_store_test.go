@@ -12,19 +12,19 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3BrokerSealedSocketLoss(t *testing.T) {
+func TestBrokerSealedSocketLoss(t *testing.T) {
 	for _, after := range []bool{false, true} {
 		a := require.New(t)
-		s, path, pass := testV3Writer(t)
-		b := V3Brokers{store: s}
+		s, path, pass := testWriter(t)
+		b := Brokers{store: s}
 		goal, route := brokerTestPath(t)
-		id := syntheticV3Peer(t, 16)
+		id := syntheticPeer(t, 16)
 		lost := make(chan struct{})
 		setup, err := b.Begin(t.Context(), goal, id)
 		a.NoError(err)
 		c, ch := brokerTestProof(t, setup, route, lost, id)
-		n, _ := readV3Table(t, s)
-		tx := pinTransaction{v3Database: s.db}
+		n, _ := readTable(t, s)
+		tx := pinTransaction{database: s.db}
 		if after {
 			tx.after = func() { close(lost) }
 		} else {
@@ -32,20 +32,20 @@ func TestV3BrokerSealedSocketLoss(t *testing.T) {
 		}
 		s.db = tx
 		g, err := c.Ready(ch)
-		a.ErrorIs(err, ErrV3Request)
+		a.ErrorIs(err, ErrRequest)
 		a.Zero(g)
 		a.Empty(s.trust.pending)
 		a.Empty(s.trust.live)
-		current, _ := readV3Table(t, s)
+		current, _ := readTable(t, s)
 		if after {
 			a.Equal(n+1, current)
 		} else {
 			a.Equal(n, current)
 		}
 		a.NoError(s.Close())
-		reopened, err := V3TestReopen(path, pass)
+		reopened, err := TestReopen(path, pass)
 		a.NoError(err)
-		now := serviceReadV3(t, reopened.Brokers.store, goal.Installation, goal.Address.Key())
+		now := serviceRead(t, reopened.Brokers.store, goal.Installation, goal.Address.Key())
 		a.Equal(after, now.Associated())
 		if after {
 			a.Equal(id, now.Identity())
@@ -56,22 +56,22 @@ func TestV3BrokerSealedSocketLoss(t *testing.T) {
 	}
 }
 
-func TestV3BrokerSameIdentityAfterReopen(t *testing.T) {
+func TestBrokerSameIdentityAfterReopen(t *testing.T) {
 	a := require.New(t)
-	s, path, pass := testV3Writer(t)
-	old, err := newV3Owner(s, nil)
+	s, path, pass := testWriter(t)
+	old, err := newOwner(s, nil)
 	a.NoError(err)
 	id := old.Key.Identity()
 	before, err := old.Pins.Snapshot(t.Context())
 	a.NoError(err)
 	a.NoError(old.Ledger.Claim(old.Key, before.Scope))
-	l := activeBrokerTestV3(t, old.Brokers, 1, 1)
+	l := activeBrokerTest(t, old.Brokers, 1, 1)
 	expiry := uint64(time.Now().Unix() + 600)
 	order, err := old.Brokers.IssueFor(l.owner, l.channel, l.service, expiry)
 	a.NoError(err)
 	defer order.Close()
 	a.NoError(old.Close())
-	fresh, err := V3TestReopen(path, pass)
+	fresh, err := TestReopen(path, pass)
 	a.NoError(err)
 	defer fresh.Close()
 	a.Equal(id, fresh.Key.Identity())
@@ -90,9 +90,9 @@ func TestV3BrokerSameIdentityAfterReopen(t *testing.T) {
 	a.ErrorIs(fresh.Ledger.InspectContact(before, inspect), peerpin.ErrChanged)
 	a.NoError(fresh.Ledger.InspectContact(after, inspect))
 	_, err = fresh.Brokers.IssueFor(l.owner, l.channel, l.service, expiry)
-	a.ErrorIs(err, ErrV3Grant)
-	next := activeBrokerTestV3(t, fresh.Brokers, 1, 2)
+	a.ErrorIs(err, ErrGrant)
+	next := activeBrokerTest(t, fresh.Brokers, 1, 2)
 	_, err = next.owner.Use(next.channel, next.service, order)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.NoError(next.check())
 }

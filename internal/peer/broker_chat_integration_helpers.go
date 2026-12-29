@@ -3,12 +3,12 @@
 package peer
 
 // Compare the verified session without exporting its identifier.
-func (c V3BrokerChat) SameSession(other V3BrokerChat) bool {
+func (c BrokerChat) SameSession(other BrokerChat) bool {
 	return c.id.valid() && c.id == other.id
 }
 
 // A chat-only reader must never consume a pairing action.
-func (c V3BrokerChat) Receive() ([]byte, error) {
+func (c BrokerChat) Receive() ([]byte, error) {
 	if c.r.recordState != nil && c.r.pair != nil {
 		return nil, ErrPairState
 	}

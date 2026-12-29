@@ -9,7 +9,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func v3EventText(e client.V3ChatEvent) (string, string) {
+func eventText(e client.ChatEvent) (string, string) {
 	var text, decline string
 	switch e.Kind {
 	case "deployment_replaced":

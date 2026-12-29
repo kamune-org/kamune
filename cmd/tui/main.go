@@ -29,7 +29,7 @@ func terminal() error {
 	p := prompter{out: os.Stdout, readSecret: func() ([]byte, error) {
 		return term.ReadPassword(int(os.Stdin.Fd()))
 	}}
-	err = runV3Terminal(context.Background(), os.Args[1:], p, os.Stdin, relay)
+	err = runTerminal(context.Background(), os.Args[1:], p, os.Stdin, relay)
 	if err != nil {
 		return errors.New("could not run the v3 client\n" +
 			"Use -mode incognito or -mode create|reopen -db PATH.\n" +

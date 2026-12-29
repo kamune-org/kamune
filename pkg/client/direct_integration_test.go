@@ -44,16 +44,16 @@ func pairTCP(t testing.TB, x, y *managedChat) string {
 	return id
 }
 
-func (m managedChat) udpRequest() client.V3DirectUDPRequest {
-	return client.V3DirectUDPRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
+func (m managedChat) udpRequest() client.DirectUDPRequest {
+	return client.DirectUDPRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
 		Local: "127.0.0.1:0", Peer: "127.0.0.1:9", Listen: true}
 }
 
-func TestV3UDPSelection(t *testing.T) {
+func TestUDPSelection(t *testing.T) {
 	for _, listener := range []bool{false, true} {
 		a := require.New(t)
 		x, y := pairedClients(t)
-		open := func(l, r client.V3DirectUDPRequest) {
+		open := func(l, r client.DirectUDPRequest) {
 			var err error
 			x.h, err = x.c.OpenDirectUDP(l)
 			a.NoError(err)
@@ -64,8 +64,8 @@ func TestV3UDPSelection(t *testing.T) {
 		open(x.udpRequest(), y.udpRequest())
 		x.next(t, "new")
 		y.next(t, "new")
-		a.NoError(x.c.V3TestDropDirect(x.h.ProfileID, x.h.ChatID))
-		a.NoError(y.c.V3TestDropDirect(y.h.ProfileID, y.h.ChatID))
+		a.NoError(x.c.TestDropDirect(x.h.ProfileID, x.h.ChatID))
+		a.NoError(y.c.TestDropDirect(y.h.ProfileID, y.h.ChatID))
 		x.next(t, "interrupted")
 		y.next(t, "interrupted")
 		l, r := x.udpRequest(), y.udpRequest()
@@ -80,7 +80,7 @@ func TestV3UDPSelection(t *testing.T) {
 	}
 }
 
-func TestV3UDPAdmission(t *testing.T) {
+func TestUDPAdmission(t *testing.T) {
 	a := require.New(t)
 	x, _ := pairedClients(t)
 	r := x.udpRequest()
@@ -108,7 +108,7 @@ func TestV3UDPAdmission(t *testing.T) {
 	_, err = x.c.OpenDirectUDP(r)
 	a.Error(err)
 	_, err = x.c.NextChat(t.Context(), h.ProfileID, h.ChatID)
-	a.ErrorIs(err, client.ErrV3Chat)
+	a.ErrorIs(err, client.ErrChat)
 	a.NoError(x.c.Close())
 	free, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp4", h.Address)
 	a.NoError(err)

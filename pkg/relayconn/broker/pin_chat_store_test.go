@@ -21,9 +21,9 @@ func TestPinnedChatReopen(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "client")
 	pass := []byte("test")
-	a.NoError(engine.V3TestCreate(path, pass))
+	a.NoError(engine.TestCreate(path, pass))
 	open := func() chatLocal {
-		store, err := engine.V3TestReopen(path, pass)
+		store, err := engine.TestReopen(path, pass)
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(store.Close()) })
 		return chatOwner(t, store)

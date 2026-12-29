@@ -23,23 +23,23 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-func testV3Service(t *testing.T, ctx context.Context) *v3Session {
+func testService(t *testing.T, ctx context.Context) *session {
 	t.Helper()
 	a := require.New(t)
-	v, err := newV3Service(ctx, relayconn.PublicRelay())
+	v, err := newService(ctx, relayconn.PublicRelay())
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	return v
 }
 
-func TestV3BusStorage(t *testing.T) {
+func TestBusStorage(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "legacy")
 	path := filepath.Join(dir, "store")
 	t.Setenv("KAMUNE_DB_PATH", legacy)
 	a.NoError(os.WriteFile(legacy, []byte("original"), 0600))
-	v := testV3Service(t, t.Context())
+	v := testService(t, t.Context())
 	for _, name := range []string{"", legacy} {
 		_, err := v.Select("reopen", name)
 		a.Error(err)
@@ -50,13 +50,13 @@ func TestV3BusStorage(t *testing.T) {
 	a.NoError(err)
 	v.Cancel(old.ID)
 	_, err = v.Submit(old.ID, "test", false, false)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 	s, err := v.Select("create", path)
 	a.NoError(err)
 	v.Cancel(old.ID)
 	a.Equal(path, s.Path)
 	_, err = v.Submit(s.ID, "", false, false)
-	a.ErrorIs(err, client.ErrV3Passphrase)
+	a.ErrorIs(err, client.ErrPassphrase)
 	_, err = os.Lstat(path)
 	a.ErrorIs(err, os.ErrNotExist)
 	ready, err := v.Submit(s.ID, "test", false, false)
@@ -64,7 +64,7 @@ func TestV3BusStorage(t *testing.T) {
 	a.NotEmpty(ready.OwnFingerprint)
 	a.NoError(v.ServiceShutdown())
 	t.Setenv("KAMUNE_DB_PATH", path)
-	next := testV3Service(t, t.Context())
+	next := testService(t, t.Context())
 	s, err = next.Select("reopen", "")
 	a.NoError(err)
 	a.Equal(path, s.Path)
@@ -77,12 +77,12 @@ func TestV3BusStorage(t *testing.T) {
 	a.Equal("original", string(raw))
 }
 
-func TestV3BusComparisonAndChat(t *testing.T) {
+func TestBusComparisonAndChat(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	open := func(ref byte) (*v3Session, client.V3Ready, *peer.V3Application) {
-		v := testV3Service(t, ctx)
+	open := func(ref byte) (*session, client.Ready, *peer.Application) {
+		v := testService(t, ctx)
 		s, err := v.Select("incognito", "")
 		a.NoError(err)
 		ready, err := v.Submit(s.ID, "", false, false)
@@ -97,19 +97,19 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.NoError(err)
 	addr := ln.Addr().String()
 	type result struct {
-		chat peer.V3BrokerChat
+		chat peer.BrokerChat
 		err  error
 	}
 	x, y := make(chan result, 1), make(chan result, 1)
 	go func() { c, err := listen.Accept(ctx, ln); y <- result{c, err} }()
 	go func() { c, err := dial.Dial(ctx, addr); x <- result{c, err} }()
-	first, err := window.Comparison(left.profiles.Next(ctx))
+	first, err := window.NewComparison(left.profiles.Next(ctx))
 	a.NoError(err)
 	a.Equal("01000000000000000000000000000000", first.Contact)
 	a.Equal(own.OwnFingerprint, first.Own)
 	a.Equal(other.OwnFingerprint, first.Peer)
 	a.NoError(left.AnswerComparison(first.ID, true))
-	second, err := window.Comparison(right.profiles.Next(ctx))
+	second, err := window.NewComparison(right.profiles.Next(ctx))
 	a.NoError(err)
 	a.Equal(first.Peer, second.Own)
 	a.Equal(first.Own, second.Peer)
@@ -127,7 +127,7 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.Len(h.Conversations, 1)
 	a.Equal(own.OwnFingerprint, h.Conversations[0].Peer)
 	a.False(h.Conversations[0].Messages[0].Local)
-	_, err = left.SaveSettings(own.ProfileID, client.V3Settings{Theme: "dark", DisableHistory: true})
+	_, err = left.SaveSettings(own.ProfileID, client.Settings{Theme: "dark", DisableHistory: true})
 	a.NoError(err)
 	a.NoError(l.chat.Send([]byte("not saved locally")))
 	_, err = r.chat.Next()
@@ -144,9 +144,9 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.NoError(err)
 	a.NotEqual(own.OwnFingerprint, fresh.OwnFingerprint)
 	_, err = left.History(own.ProfileID)
-	a.ErrorIs(err, client.ErrV3Selection)
-	_, err = left.SaveSettings(own.ProfileID, client.V3Settings{})
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
+	_, err = left.SaveSettings(own.ProfileID, client.Settings{})
+	a.ErrorIs(err, client.ErrSelection)
 	h, err = left.History(fresh.ProfileID)
 	a.NoError(err)
 	a.Empty(h.Conversations)
@@ -154,34 +154,34 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.Error(left.AnswerComparison(first.ID, true))
 }
 
-func TestV3BusRotate(t *testing.T) {
+func TestBusRotate(t *testing.T) {
 	keyring.MockInit()
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "db")
-	v := testV3Service(t, t.Context())
+	v := testService(t, t.Context())
 	choice, err := v.Select("create", path)
 	a.NoError(err)
 	ready, err := v.Submit(choice.ID, "old", false, true)
 	a.NoError(err)
 	a.True(ready.Saved)
 	result, err := v.ChangePassphrase(ready.ProfileID, "old", "next", true)
-	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrSameFileReopen) {
 		return
 	}
 	a.NoError(err)
-	a.Equal(client.V3Rotation{Changed: true, Keychain: "saved"}, result)
+	a.Equal(client.Rotation{Changed: true, Keychain: "saved"}, result)
 	a.NoError(v.ServiceShutdown())
-	v = testV3Service(t, t.Context())
+	v = testService(t, t.Context())
 	choice, err = v.Select("reopen", path)
 	a.NoError(err)
 	reopened, err := v.Submit(choice.ID, "", true, false)
 	a.NoError(err)
 	a.Equal(ready.OwnFingerprint, reopened.OwnFingerprint)
 	_, err = v.ChangePassphrase(ready.ProfileID, "next", "another", true)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 }
 
-func TestV3BusPairAndReconnect(t *testing.T) {
+func TestBusPairAndReconnect(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -190,7 +190,7 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
-		v, err := newV3Service(ctx, relay.Client)
+		v, err := newService(ctx, relay.Client)
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 		s, err := v.Select("incognito", "")
@@ -207,26 +207,26 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 			a.NoError(v.ConfirmRevocation(ready.ProfileID, q.ID, true))
 			a.Error(v.ConfirmRevocation(ready.ProfileID, q.ID, true))
 		})
-		var selected client.V3ChatHandle
+		var selected client.ChatHandle
 		return clienttest.Adapter{Ready: ready, Contact: contact, Client: v.profiles,
-			Invite: func(req client.V3InvitationRequest, link string) client.V3ChatHandle {
+			Invite: func(req client.InvitationRequest, link string) client.ChatHandle {
 				q, err := v.BeginInvitation(req, link)
 				a.NoError(err)
 				selected, err = v.ConfirmInvitation(req.ProfileID, q.ID, true)
 				a.NoError(err)
 				return selected
 			},
-			Share: func(h client.V3ChatHandle) string {
+			Share: func(h client.ChatHandle) string {
 				link, err := v.ShareInvitation(h.ProfileID, h.ChatID)
 				a.NoError(err)
 				return link
 			},
-			Resume: func(h client.V3ChatHandle) client.V3ChatHandle {
+			Resume: func(h client.ChatHandle) client.ChatHandle {
 				next, err := v.ResumeBroker(h.ProfileID, h.ChatID, true)
 				a.NoError(err)
 				return next
 			},
-			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
+			Open: func(r client.ChatRequest) client.ChatHandle {
 				h, err := v.OpenChat(r)
 				a.NoError(err)
 				selected = h
@@ -238,15 +238,15 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 				a.Equal(contact, q.Contact)
 				a.NoError(v.AnswerComparison(q.ID, true))
 			},
-			Command: func(cmd client.V3ChatCommand) {
+			Command: func(cmd client.ChatCommand) {
 				a.NoError(v.ChatCommand(cmd))
 			},
-			Next: func(h client.V3ChatHandle) client.V3ChatEvent {
+			Next: func(h client.ChatHandle) client.ChatEvent {
 				e, err := v.NextChat(h.ProfileID, h.ChatID)
 				a.NoError(err)
 				return e
 			},
-			History: func() client.V3History {
+			History: func() client.History {
 				h, err := v.History(ready.ProfileID)
 				a.NoError(err)
 				return h
@@ -269,10 +269,10 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	clienttest.BrokerInvitations(t, left, right)
 }
 
-func TestV3EnglishFingerprints(t *testing.T) {
+func TestEnglishFingerprints(t *testing.T) {
 	a := require.New(t)
 	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
-		got, err := window.Comparison(q, nil)
+		got, err := window.NewComparison(q, nil)
 		a.NoError(err)
 		a.Equal(q.Own, got.Own)
 		a.Equal(q.Peer, got.Peer)

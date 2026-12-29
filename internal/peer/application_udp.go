@@ -28,16 +28,16 @@ type directSelection struct {
 	used                atomic.Bool
 }
 
-type V3DirectUDP struct {
+type DirectUDP struct {
 	routingSecret
 	order *directUDP
 }
 
-func (a *V3Application) PrepareUDP(
+func (a *Application) PrepareUDP(
 	ctx context.Context, local, target netip.AddrPort, listen bool,
-	previous *V3BrokerChat,
-) (V3DirectUDP, error) {
-	var zero V3DirectUDP
+	previous *BrokerChat,
+) (DirectUDP, error) {
+	var zero DirectUDP
 	broadcast := netip.AddrFrom4([4]byte{255, 255, 255, 255})
 	ip := target.Addr()
 	if !local.IsValid() || !target.IsValid() || target.Port() == 0 ||
@@ -103,17 +103,17 @@ func (a *V3Application) PrepareUDP(
 			_ = s.order.release()
 		}
 	})
-	return V3DirectUDP{order: d}, nil
+	return DirectUDP{order: d}, nil
 }
 
-func (u V3DirectUDP) Address() string {
+func (u DirectUDP) Address() string {
 	return u.order.selection.socket.LocalAddr().String()
 }
 
-func (u V3DirectUDP) Open(
+func (u DirectUDP) Open(
 	parent context.Context,
-) (_ V3BrokerChat, err error) {
-	var zero V3BrokerChat
+) (_ BrokerChat, err error) {
+	var zero BrokerChat
 	d := u.order
 	if d == nil || !d.selection.used.CompareAndSwap(false, true) {
 		return zero, ErrRouting
@@ -135,8 +135,8 @@ func (u V3DirectUDP) Open(
 
 func (d *directUDP) openSelected(
 	ctx context.Context,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+) (BrokerChat, error) {
+	var zero BrokerChat
 	s := d.selection
 	if !s.listen {
 		return d.dial(ctx, s.target, "")

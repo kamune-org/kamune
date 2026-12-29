@@ -21,20 +21,20 @@ type relayRoute struct {
 	registered   func()
 	cancel       context.CancelFunc
 	local        *relayPeers
-	verify       V3BrokerVerifier
+	verify       BrokerVerifier
 	waiting      chan struct{}
 	results      chan relayResult
 	ctx          context.Context
 	choice       retrySelection
-	create, join engine.V3RelaySelection
+	create, join engine.RelaySelection
 }
 
 type relayDirections struct{ listen, dial bool }
 
 func (b *relayPeers) selectRelay(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3RelayTarget, enable relayDirections,
-	verify V3BrokerVerifier,
+	target engine.RelayTarget, enable relayDirections,
+	verify BrokerVerifier,
 ) (*relayRoute, error) {
 	r, err := b.chooseRelay(ctx, expected, target, enable, verify, true)
 	if err == nil && enable.listen {
@@ -47,8 +47,8 @@ func (b *relayPeers) selectRelay(
 // reconnect listener never accepts unrelated New requests.
 func (b *relayPeers) chooseRelay(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3RelayTarget, enable relayDirections,
-	verify V3BrokerVerifier, allowNew bool,
+	target engine.RelayTarget, enable relayDirections,
+	verify BrokerVerifier, allowNew bool,
 ) (*relayRoute, error) {
 	if _, ok := ctx.Deadline(); !ok || verify == nil ||
 		!enable.listen && !enable.dial {
@@ -88,7 +88,7 @@ func (b *relayPeers) chooseRelay(
 
 func (r *relayRoute) selectDirections(
 	pin peerpin.Revision, expected attest.PublicIdentity,
-	target engine.V3RelayTarget, enable relayDirections,
+	target engine.RelayTarget, enable relayDirections,
 ) error {
 	b := r.local
 	o := b.peers.owner
@@ -238,14 +238,14 @@ func (r *relayRoute) open(
 
 func (r *relayRoute) newChat(
 	ctx context.Context,
-) (_ V3BrokerChat, err error) {
+) (_ BrokerChat, err error) {
 	return r.dialNew(ctx, true)
 }
 
 func (r *relayRoute) dialNew(
 	ctx context.Context, deny bool,
-) (_ V3BrokerChat, err error) {
-	var zero V3BrokerChat
+) (_ BrokerChat, err error) {
+	var zero BrokerChat
 	s, b := r.choice, r.local
 	if !s.enabled(dialer) {
 		return zero, ErrRouting
@@ -395,7 +395,7 @@ func (r *relayRoute) receiveForward(
 
 func (r *relayRoute) attach(
 	x *setup, w relayCarrier, at time.Time,
-) (V3BrokerChat, retryDecision, error) {
+) (BrokerChat, retryDecision, error) {
 	q := brokerPeerOrder{x: x, peers: r.local.peers, expected: x.pin.Identity,
 		verify: r.verify}
 	from := relayJoin
@@ -406,7 +406,7 @@ func (r *relayRoute) attach(
 		wire: w, pool: r.local.pool, from: from, at: at, verify: w.verify(q.compare),
 	})
 	if err != nil {
-		return V3BrokerChat{}, next, err
+		return BrokerChat{}, next, err
 	}
 	return w.chat(result), next, nil
 }

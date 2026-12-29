@@ -19,10 +19,10 @@ type pinRoutePath struct {
 	seat     *pinStandingSeat
 	endpoint *socketEndpoint
 	grant    <-chan struct{}
-	watch    peer.V3BrokerRouteWatch
-	order    peer.V3BrokerPathOrder
-	slot     peer.V3BrokerPairSlot
-	path     peer.V3BrokerPairPath
+	watch    peer.BrokerRouteWatch
+	order    peer.BrokerPathOrder
+	slot     peer.BrokerPairSlot
+	path     peer.BrokerPairPath
 	claimed  atomic.Bool
 }
 
@@ -35,12 +35,12 @@ func (r *pinRoutePath) retire() {
 	r.releaseSingle()
 }
 
-func pinSide(side byte) peer.V3BrokerRole {
+func pinSide(side byte) peer.BrokerRole {
 	switch side {
 	case roleListen:
-		return peer.V3BrokerListen
+		return peer.BrokerListen
 	case roleDial:
-		return peer.V3BrokerDial
+		return peer.BrokerDial
 	}
 	return 0
 }
@@ -52,7 +52,7 @@ func (r *pinRoutePath) reserve(
 		o.role == roleListen != (r.paths != nil) {
 		return time.Time{}, errAssociation
 	}
-	var l peer.V3BrokerListener
+	var l peer.BrokerListener
 	if r.paths != nil {
 		l = r.paths.listener
 	}
@@ -66,7 +66,7 @@ func (r *pinRoutePath) reserve(
 	slot, err := r.order.Reserve(
 		l, pinSide(o.role), o.service, o.c.id, create, check,
 	)
-	r.order = peer.V3BrokerPathOrder{}
+	r.order = peer.BrokerPathOrder{}
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -76,8 +76,8 @@ func (r *pinRoutePath) reserve(
 
 // No invitation, implicit expectation or new deadline can accompany
 // a reusable delivery. The local order supplies every peer constraint.
-func pairedNotice(channel wireID, op operation) peer.V3BrokerMatch {
-	return peer.V3BrokerMatch{
+func pairedNotice(channel wireID, op operation) peer.BrokerMatch {
+	return peer.BrokerMatch{
 		Channel: channel, Role: pinSide(op.role), Create: op.create,
 		Reference: op.ref.value, Match: op.match.value, Instance: op.instance.value,
 	}

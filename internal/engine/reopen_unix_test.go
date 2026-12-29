@@ -15,14 +15,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestV3ReopenPathReplacement(t *testing.T) {
+func TestReopenPathReplacement(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "db")
-	file := testV3File(path)
+	file := testFile(path)
 	saved := filepath.Join(dir, "original")
 	pass := []byte("test")
-	_, err := createV3Store(path, pass)
+	_, err := createStore(path, pass)
 	a.NoError(err)
 	original, err := os.ReadFile(file)
 	a.NoError(err)
@@ -43,17 +43,17 @@ func TestV3ReopenPathReplacement(t *testing.T) {
 						a.NoError(os.Symlink(saved, file))
 					}
 				}
-				c, err := prepareV3(path, pass, func(l *v3Location, f *os.File) (*os.File, error) {
+				c, err := prepare(path, pass, func(l *storeLocation, f *os.File) (*os.File, error) {
 					if stage == "validated" {
 						swap()
 					}
-					w, err := promoteV3(l, f)
+					w, err := promoteFile(l, f)
 					if stage == "validated" {
 						if runtime.GOOS == "linux" {
 							// The procfs descriptor still selects the original.
 							a.NoError(err)
 						} else {
-							a.ErrorIs(err, ErrV3Changed)
+							a.ErrorIs(err, ErrChanged)
 							a.Nil(w)
 						}
 					}
@@ -70,11 +70,11 @@ func TestV3ReopenPathReplacement(t *testing.T) {
 				}
 				if err == nil {
 					db, err := c.finish(pass, time.Second)
-					a.ErrorIs(err, ErrV3Changed)
+					a.ErrorIs(err, ErrChanged)
 					a.Nil(db)
 				} else {
 					a.Nil(c)
-					a.ErrorIs(err, ErrV3Changed)
+					a.ErrorIs(err, ErrChanged)
 				}
 				switch replacement {
 				case "missing":
@@ -100,24 +100,24 @@ func TestV3ReopenPathReplacement(t *testing.T) {
 			})
 		}
 	}
-	db, err := reopenV3(path, pass)
+	db, err := reopen(path, pass)
 	a.NoError(err)
 	a.NoError(db.Close())
 }
 
-func TestV3ReopenLockGap(t *testing.T) {
+func TestReopenLockGap(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "db")
-	file := testV3File(path)
+	file := testFile(path)
 	pass := []byte("test")
-	_, err := createV3Store(path, pass)
+	_, err := createStore(path, pass)
 	a.NoError(err)
 	original, err := os.ReadFile(file)
 	a.NoError(err)
 	for _, change := range []string{"empty", "same size", "oversized"} {
 		t.Run(change, func(t *testing.T) {
 			a := require.New(t)
-			c, err := prepareV3(path, pass, promoteV3)
+			c, err := prepare(path, pass, promoteFile)
 			a.NoError(err)
 			// Simulate another writer winning the non-atomic lock handoff.
 			switch change {
@@ -128,12 +128,12 @@ func TestV3ReopenLockGap(t *testing.T) {
 				changed[len(changed)-1] ^= 1
 				a.NoError(os.WriteFile(file, changed, 0600))
 			case "oversized":
-				a.NoError(os.Truncate(file, v3BootstrapLimit+1))
+				a.NoError(os.Truncate(file, bootstrapLimit+1))
 			}
 			before, err := os.ReadFile(file)
 			a.NoError(err)
 			db, err := c.finish(pass, time.Second)
-			a.ErrorIs(err, ErrV3Changed)
+			a.ErrorIs(err, ErrChanged)
 			a.Nil(db)
 			after, err := os.ReadFile(file)
 			a.NoError(err)
@@ -141,55 +141,55 @@ func TestV3ReopenLockGap(t *testing.T) {
 			a.NoError(os.WriteFile(file, original, 0600))
 		})
 	}
-	db, err := reopenV3(path, pass)
+	db, err := reopen(path, pass)
 	a.NoError(err)
 	a.NoError(db.Close())
 }
 
-func TestV3ReopenLockOwnership(t *testing.T) {
+func TestReopenLockOwnership(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "db")
-	file := testV3File(path)
+	file := testFile(path)
 	pass := []byte("test")
-	_, err := createV3Store(path, pass)
+	_, err := createStore(path, pass)
 	a.NoError(err)
 	reader, err := bolt.Open(file, 0, &bolt.Options{ReadOnly: true})
 	a.NoError(err)
-	c, err := prepareV3(path, pass, promoteV3)
+	c, err := prepare(path, pass, promoteFile)
 	a.NoError(err)
 	db, err := c.finish(pass, time.Millisecond)
 	a.ErrorIs(err, berrors.ErrTimeout)
 	a.Nil(db)
 	a.NoError(reader.Close())
 
-	db, err = reopenV3(path, pass)
+	db, err = reopen(path, pass)
 	a.NoError(err)
 	other, err := bolt.Open(file, 0, &bolt.Options{ReadOnly: true, Timeout: time.Millisecond})
 	a.ErrorIs(err, berrors.ErrTimeout)
 	a.Nil(other)
 	a.NoError(db.Close())
-	next, err := reopenV3(path, pass)
+	next, err := reopen(path, pass)
 	a.NoError(err)
 	a.NoError(next.Close())
 }
 
-func TestV3ReopenUnsafeLeaf(t *testing.T) {
+func TestReopenUnsafeLeaf(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	pass := []byte("test")
 	fifo := filepath.Join(dir, "fifo")
-	a.NoError(unix.Mkfifo(newV3Fixture(t, fifo), 0600))
-	assertNoV3Promotion(t, fifo, pass)
+	a.NoError(unix.Mkfifo(newFixture(t, fifo), 0600))
+	assertNoPromotion(t, fifo, pass)
 	path := filepath.Join(dir, "db")
-	file := testV3File(path)
-	_, err := createV3Store(path, pass)
+	file := testFile(path)
+	_, err := createStore(path, pass)
 	a.NoError(err)
 	link := filepath.Join(dir, "symlink")
-	a.NoError(os.Symlink(file, newV3Fixture(t, link)))
-	assertNoV3Promotion(t, link, pass)
+	a.NoError(os.Symlink(file, newFixture(t, link)))
+	assertNoPromotion(t, link, pass)
 	a.NoError(os.Chmod(file, 0644))
-	db, err := reopenV3(path, pass)
-	a.ErrorIs(err, ErrV3Reopen)
+	db, err := reopen(path, pass)
+	a.ErrorIs(err, ErrSameFileReopen)
 	a.Nil(db)
 	info, err := os.Stat(file)
 	a.NoError(err)

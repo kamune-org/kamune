@@ -35,7 +35,7 @@ func (s heldRegistration) WriteTo(p []byte, dst net.Addr) (int, error) {
 	return s.PacketConn.WriteTo(p, dst)
 }
 
-func TestV3DeploymentAcrossRoles(t *testing.T) {
+func TestDeploymentAcrossRoles(t *testing.T) {
 	a := require.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), 45*time.Second)
 	defer stop()
@@ -62,27 +62,27 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 		return base64.StdEncoding.EncodeToString(raw)
 	}
 	old, fresh := encoded(id), encoded(d.Identity())
-	open := func(mode client.V3Mode, path string) (*client.V3Client, clienttest.Adapter) {
-		c, err := client.NewV3(ctx, client.Bus, r.Client, client.V3Keychain{})
+	open := func(mode client.Mode, path string) (*client.Client, clienttest.Adapter) {
+		c, err := client.New(ctx, client.Bus, r.Client, client.Keychain{})
 		a.NoError(err)
 		t.Cleanup(func() { a.NoError(c.Close()) })
-		ui := selectProfile(t, ctx, c, client.V3StorageRequest{Mode: mode, Path: path})
+		ui := selectProfile(t, ctx, c, client.StorageRequest{Mode: mode, Path: path})
 		pool.Install(c)
 		return c, ui
 	}
 	path := filepath.Join(t.TempDir(), "profile")
-	c, ui := open(client.V3Create, path)
-	req := client.V3InvitationRequest{ProfileID: ui.Ready.ProfileID, ContactID: ui.Contact, Issue: true, Address: address,
+	c, ui := open(client.Create, path)
+	req := client.InvitationRequest{ProfileID: ui.Ready.ProfileID, ContactID: ui.Contact, Issue: true, Address: address,
 		Installation: strings.Repeat("01", 16), Deployment: old, Expires: time.Now().Unix() + 300}
-	rotate := func(addr, identity string) client.V3DeploymentRequest {
-		return client.V3DeploymentRequest{ProfileID: req.ProfileID, ContactID: req.ContactID, Installation: req.Installation,
+	rotate := func(addr, identity string) client.DeploymentRequest {
+		return client.DeploymentRequest{ProfileID: req.ProfileID, ContactID: req.ContactID, Installation: req.Installation,
 			Address: addr, Deployment: identity, Expires: req.Expires}
 	}
 	q, err := c.BeginInvitation(req, "")
 	a.NoError(err)
 	a.True(q.Enrolling)
 	a.Empty(q.Previous)
-	begin := func(addr, identity string) client.V3InvitationQuestion {
+	begin := func(addr, identity string) client.InvitationQuestion {
 		t.Helper()
 		v, err := c.BeginDeploymentReplacement(rotate(addr, identity))
 		a.NoError(err)
@@ -93,7 +93,7 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 		return v
 	}
 	_, err = c.ConfirmDeploymentReplacement(req.ProfileID, q.ID, true)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 	_, err = c.BeginDeploymentReplacement(rotate(address, fresh))
 	a.Error(err)
 	q, err = c.BeginInvitation(req, "")
@@ -115,14 +115,14 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 	a.Equal("broker", v.Service)
 	a.Equal(q.Deployment, v.Previous)
 	_, err = c.ConfirmInvitation(req.ProfileID, v.ID, true)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 	_, err = c.ConfirmDeploymentReplacement(req.ProfileID, v.ID, true)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 	v = begin(udp, fresh)
 	_, err = c.ConfirmDeploymentReplacement(req.ProfileID, v.ID, false)
 	a.NoError(err)
 	_, err = c.ConfirmDeploymentReplacement(req.ProfileID, v.ID, true)
-	a.ErrorIs(err, client.ErrV3Selection)
+	a.ErrorIs(err, client.ErrSelection)
 
 	// A different candidate cannot pass the actual relay proof.
 	bad := begin(address, fresh)
@@ -131,7 +131,7 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 	a.Equal("service_untrusted", ui.Next(failed).Kind)
 	_, err = c.ShareInvitation(req.ProfileID, first.ChatID)
 	a.NoError(err)
-	replace := func(v client.V3InvitationQuestion) client.V3ChatHandle {
+	replace := func(v client.InvitationQuestion) client.ChatHandle {
 		t.Helper()
 		h, err := c.ConfirmDeploymentReplacement(req.ProfileID, v.ID, true)
 		a.NoError(err)
@@ -163,7 +163,7 @@ func TestV3DeploymentAcrossRoles(t *testing.T) {
 	_, err = c.ShareInvitation(req.ProfileID, second.ChatID)
 	a.Error(err)
 	a.NoError(c.Close())
-	c, ui = open(client.V3Reopen, path)
+	c, ui = open(client.Reopen, path)
 	req.ProfileID = ui.Ready.ProfileID
 	req.Address, req.Deployment = udp, ""
 	saved, err := c.BeginInvitation(req, "")

@@ -10,15 +10,15 @@ import (
 
 // The v3 prompt takes an explicit action. A failed reopen never offers
 // to initialize the path, and an empty answer never disables encryption.
-func (p prompter) openV3(
-	c *client.V3Client, request client.V3StorageRequest, given []byte,
-) (*client.V3Profile, error) {
+func (p prompter) open(
+	c *client.Client, request client.StorageRequest, given []byte,
+) (*client.Profile, error) {
 	s, err := c.Select(request)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Cancel()
-	if request.Mode == client.V3Incognito {
+	if request.Mode == client.Incognito {
 		return s.Unlock(nil)
 	}
 	if given != nil {
@@ -28,12 +28,12 @@ func (p prompter) openV3(
 		return nil, err
 	}
 	for range maxPassphraseAttempts {
-		profile, err := p.unlockV3(s, request.Mode == client.V3Create)
+		profile, err := p.unlock(s, request.Mode == client.Create)
 		var message string
 		switch {
-		case errors.Is(err, client.ErrV3Passphrase):
+		case errors.Is(err, client.ErrPassphrase):
 			message = "Enter a nonempty passphrase."
-		case errors.Is(err, client.ErrV3Unlock):
+		case errors.Is(err, client.ErrUnlock):
 			message = "The passphrase did not unlock this database."
 		case errors.Is(err, errNoPassphrase):
 			message = "The passphrases do not match."
@@ -49,7 +49,7 @@ func (p prompter) openV3(
 
 // Never start a secret read if its prompt failed. A display failure
 // after reading also invalidates the answer.
-func (p prompter) secretV3(label string) ([]byte, error) {
+func (p prompter) secret(label string) ([]byte, error) {
 	if _, err := fmt.Fprint(p.out, label); err != nil {
 		return nil, err
 	}
@@ -62,19 +62,19 @@ func (p prompter) secretV3(label string) ([]byte, error) {
 	return pass, nil
 }
 
-func (p prompter) unlockV3(
-	s *client.V3Selection, create bool,
-) (*client.V3Profile, error) {
-	pass, err := p.secretV3("Database passphrase: ")
+func (p prompter) unlock(
+	s *client.Selection, create bool,
+) (*client.Profile, error) {
+	pass, err := p.secret("Database passphrase: ")
 	defer clear(pass)
 	if err != nil {
 		return nil, err
 	}
 	if len(pass) == 0 {
-		return nil, client.ErrV3Passphrase
+		return nil, client.ErrPassphrase
 	}
 	if create {
-		repeat, err := p.secretV3("Repeat passphrase: ")
+		repeat, err := p.secret("Repeat passphrase: ")
 		defer clear(repeat)
 		if err != nil {
 			return nil, err

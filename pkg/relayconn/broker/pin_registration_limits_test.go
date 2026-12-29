@@ -20,7 +20,7 @@ func TestPinnedRegistrationBusy(t *testing.T) {
 		l.start(t, ctx)
 		a.NoError(l.await(ctx, l.h, true))
 		first := l.snapshot(t)
-		p := f.l.openRoute(t, f.listen, engine.V3Listen, "192.0.2.45:7222")
+		p := f.l.openRoute(t, f.listen, engine.Listen, "192.0.2.45:7222")
 		other := &registrationSide{pinned: p, route: p.routeFor(t, f.listen, f.dial)}
 		other.start(t, ctx)
 		a.ErrorIs(<-other.h.settled, errDenied)

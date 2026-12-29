@@ -70,7 +70,7 @@ func privateDeployment(t *testing.T, binary string) (string, string, string) {
 	return address, public, strings.Join(output[:4], "\n")
 }
 
-func TestV3TerminalPrivateDeployment(t *testing.T) {
+func TestTerminalPrivateDeployment(t *testing.T) {
 	a := require.New(t)
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "relay.exe")
@@ -78,7 +78,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 	build.Dir = "../relay"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
-	peer := buildV3Peer(t)
+	peer := buildPeer(t)
 	installation := strings.Repeat("ab", 16)
 	contact := strings.Repeat("cd", 16)
 	var previous, local string
@@ -92,17 +92,17 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 			ui := startTerminal(t, relay, "-mode", mode, "-db", filepath.Join(dir, "terminal"))
 			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 			defer stop()
-			call, read, closePeer := startV3Peer(t, ctx, peer)
+			call, read, closePeer := startPeer(t, ctx, peer)
 			defer closePeer()
 			var sel params
 			call("open_storage", params{"mode": mode, "path": filepath.Join(dir, "daemon")}, &sel)
-			var ready client.V3Ready
+			var ready client.Ready
 			call("submit_passphrase", params{"selection_id": sel["selection_id"], "passphrase": "synthetic secret",
 				"use_keychain": false, "save_to_keychain": false}, &ready)
-			var h client.V3ChatHandle
+			var h client.ChatHandle
 			next := func(kind string) {
 				t.Helper()
-				var e client.V3ChatEvent
+				var e client.ChatEvent
 				read("chat_update", &e)
 				a.Equal(h.ChatID, e.ChatID)
 				a.Equal(kind, e.Kind)
@@ -112,7 +112,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 				call(name, params{"profile_id": ready.ProfileID, "request_id": id, "accepted": true}, &h)
 			}
 			args := installation + " " + public + " " + address + " 5"
-			var q client.V3InvitationQuestion
+			var q client.InvitationQuestion
 			if mode == "create" {
 				ui.line("/new")
 				local = contactFromScreen(t, ui)
@@ -127,7 +127,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 				ui.wait(fingerprint)
 				ui.approve("rotate")
 				ui.wait("Deployment replaced.")
-				call("begin_deployment_replacement", client.V3DeploymentRequest{
+				call("begin_deployment_replacement", client.DeploymentRequest{
 					ProfileID: ready.ProfileID, ContactID: contact, Installation: installation,
 					Address: address, Deployment: public, Expires: time.Now().Unix() + 300}, &q)
 				a.Equal(previous, q.Previous)
@@ -135,7 +135,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 				confirm("confirm_deployment_replacement", q.ID)
 				next("deployment_replaced")
 				next("invitation_ready")
-				call("chat_command", client.V3ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID, Action: "close"}, nil)
+				call("chat_command", client.ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID, Action: "close"}, nil)
 			}
 			ui.wait("Ready to share")
 			ui.line("/share")
@@ -170,7 +170,7 @@ func TestV3TerminalPrivateDeployment(t *testing.T) {
 	}
 }
 
-func contactFromScreen(t *testing.T, ui *v3Terminal) string {
+func contactFromScreen(t *testing.T, ui *testTerminal) string {
 	t.Helper()
 	text := ui.wait("New contact")
 	_, tail, ok := strings.Cut(text, "Contact ")

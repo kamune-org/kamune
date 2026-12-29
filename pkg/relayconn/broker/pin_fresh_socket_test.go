@@ -64,12 +64,12 @@ func TestPinnedFreshDialNative(t *testing.T) {
 	next := netip.MustParseAddrPort("192.0.2.2:2901")
 	pcs := nativePeerSockets(t, next)
 	service := serve(t, pcs[serverAddr])
-	l := newChannel(t, pcs[clientAddr], low, engine.V3Listen).pairedContact(t, low, high)
+	l := newChannel(t, pcs[clientAddr], low, engine.Listen).pairedContact(t, low, high)
 	s := standingStart(t, ctx, l, l.check.verify)
 	standingLease(t, ctx, l, 1)
-	wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+	wait, err := s.wait(ctx, prior.lo.BrokerChat, false)
 	a.NoError(err)
-	target := pinTarget(t, serverAddr, engine.V3Dial)
+	target := pinTarget(t, serverAddr, engine.Dial)
 	target.Automatic = true
 	choice, err := high.peers.SelectBrokerDial(ctx, low.id, target)
 	a.NoError(err)
@@ -93,14 +93,14 @@ func TestPinnedFreshDialNative(t *testing.T) {
 		}
 		return nil, errFlight
 	}}
-	verify := &chatCheck{want: peer.V3BrokerComparison{
+	verify := &chatCheck{want: peer.BrokerComparison{
 		Contact: [16]byte{1},
-		Local:   high.id, Candidate: low.id, Role: peer.V3BrokerDial, Pinned: true,
+		Local:   high.id, Candidate: low.id, Role: peer.BrokerDial, Pinned: true,
 	}}
-	x, report, err := choice.Dial(ctx, prior.hi.V3BrokerChat, true, verify.verify, d.connect)
+	x, report, err := choice.Dial(ctx, prior.hi.BrokerChat, true, verify.verify, d.connect)
 	a.NoError(err)
 	t.Cleanup(x.Interrupt)
-	a.Equal(peer.V3BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
+	a.Equal(peer.BrokerDialReport{Attempts: 2, Transient: 1, Attached: true}, report)
 	a.Equal(2, attempts)
 	a.Equal(3, pcs1.inits)
 	a.Positive(pcs2.inits)
@@ -112,7 +112,7 @@ func TestPinnedFreshDialNative(t *testing.T) {
 	a.NotZero(pcs2.cid)
 	a.True(pcs1.attempt != pcs2.attempt && pcs1.channel != pcs2.channel && pcs1.cid != pcs2.cid)
 	a.False(pcs2.closed.Load())
-	a.True(x.SameSession(prior.hi.V3BrokerChat))
+	a.True(x.SameSession(prior.hi.BrokerChat))
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok)

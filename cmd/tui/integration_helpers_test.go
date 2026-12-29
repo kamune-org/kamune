@@ -11,15 +11,15 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func (p prompter) compareV3(
-	ctx context.Context, profile *client.V3Profile,
+func (p prompter) compare(
+	ctx context.Context, profile *client.Profile,
 ) error {
 	scope := profile.Prompts()
 	q, err := scope.Next(ctx)
 	if err != nil {
 		return err
 	}
-	err = p.displayV3(q)
+	err = p.display(q)
 	if err != nil {
 		return errors.Join(err, scope.Answer(q.ID, false))
 	}
@@ -30,14 +30,14 @@ func (p prompter) compareV3(
 	return scope.Answer(q.ID, answer == "yes")
 }
 
-func (p prompter) displayV3(q peerprompt.Question) error {
-	_, err := fmt.Fprint(p.out, v3ComparisonText(q),
+func (p prompter) display(q peerprompt.Question) error {
+	_, err := fmt.Fprint(p.out, comparisonText(q),
 		"\nType yes only if both comparisons match: ")
 	return err
 }
 
-func (p prompter) replaceV3(
-	ctx context.Context, c *client.V3Client, r client.V3ReplacementRequest,
+func (p prompter) replace(
+	ctx context.Context, c *client.Client, r client.ReplacementRequest,
 ) (bool, error) {
 	q, err := c.BeginReplacement(r)
 	if err != nil {
@@ -59,7 +59,7 @@ func (p prompter) replaceV3(
 }
 
 // Quote user-controlled text before writing it to the terminal.
-func (p prompter) settingsV3(c *client.V3Client, id string) error {
+func (p prompter) settings(c *client.Client, id string) error {
 	s, err := c.Settings(id, nil)
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func (p prompter) settingsV3(c *client.V3Client, id string) error {
 	case "yes", "no":
 		s.DisableHistory = answer == "no"
 	default:
-		return client.ErrV3Request
+		return client.ErrRequest
 	}
 	_, err = c.Settings(id, &s)
 	return err

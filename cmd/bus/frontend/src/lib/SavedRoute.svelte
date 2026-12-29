@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { RouteInfo, RouteService, V3Service } from './storage';
+  import type { RouteInfo, RouteService, Service } from './storage';
 
   let {
     service,
@@ -11,7 +11,7 @@
     suggested,
     start,
   }: {
-    service: V3Service;
+    service: Service;
     profile: string;
     contact: string;
     kind: RouteService;

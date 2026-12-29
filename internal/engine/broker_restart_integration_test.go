@@ -18,25 +18,25 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func (old activeBrokerV3) loss(t testing.TB) V3BrokerRestart {
+func (old activeBroker) loss(t testing.TB) BrokerRestart {
 	t.Helper()
 	a := require.New(t)
 	r, err := old.owner.SignalLoss(old.channel, old.service)
 	a.NoError(err)
-	a.ErrorIs(old.check(), ErrV3Grant)
+	a.ErrorIs(old.check(), ErrGrant)
 	_, err = old.owner.SignalLoss(old.channel, old.service)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	old.grant.Close()
 	return r
 }
 
-func (old activeBrokerV3) restart(t testing.TB, r V3BrokerRestart) activeBrokerV3 {
+func (old activeBroker) restart(t testing.TB, r BrokerRestart) activeBroker {
 	t.Helper()
 	a := require.New(t)
 	setup, err := r.Begin(t.Context(), old.grant)
 	a.NoError(err)
 	defer setup.Cancel()
-	path := old.channel.V3BrokerAttempt
+	path := old.channel.BrokerAttempt
 	path.Attempt[0]++
 	c, ch := brokerTestProof(t, setup, path, old.lost, old.channel.Identity)
 	ch.Channel[0] = old.channel.Channel[0] + 1
@@ -48,21 +48,21 @@ func (old activeBrokerV3) restart(t testing.TB, r V3BrokerRestart) activeBrokerV
 	a.Equal(old.service, id)
 	a.True(auth.active.current == old.owner.active.current)
 	a.True(auth.active.previous == old.owner.active.setup && auth.active.setup != auth.active.previous)
-	return activeBrokerV3{auth, g, ch, id, old.lost}
+	return activeBroker{auth, g, ch, id, old.lost}
 }
 
-func TestV3BrokerRestartBinding(t *testing.T) {
+func TestBrokerRestartBinding(t *testing.T) {
 	for _, what := range []string{"success", "wrong grant", "live grant", "socket lost", "canceled", "replacement", "replacement back", "after issue", "expired", "no grant"} {
 		t.Run(what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				a := require.New(t)
-				b := portV3(t)
-				old := activeBrokerTestV3(t, b, 1, 1)
-				other := activeBrokerTestV3(t, b, 1, 2)
+				b := testBrokerPort(t)
+				old := activeBrokerTest(t, b, 1, 1)
+				other := activeBrokerTest(t, b, 1, 2)
 				changed := old.channel
-				changed.Role = V3Dial
+				changed.Role = Dial
 				_, err := old.owner.SignalLoss(changed, old.service)
-				a.ErrorIs(err, ErrV3Grant)
+				a.ErrorIs(err, ErrGrant)
 				a.NoError(old.check())
 				switch what {
 				case "expired", "no grant":
@@ -72,16 +72,16 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 						old.grant.Close()
 					}
 					_, err = old.owner.SignalLoss(old.channel, old.service)
-					a.ErrorIs(err, ErrV3Grant)
+					a.ErrorIs(err, ErrGrant)
 					return
 				case "live grant":
 					r, err := old.owner.SignalLoss(old.channel, old.service)
 					a.NoError(err)
 					_, err = r.Begin(t.Context(), old.grant)
-					a.ErrorIs(err, ErrV3Grant)
+					a.ErrorIs(err, ErrGrant)
 					old.grant.Close()
 					_, err = r.Begin(t.Context(), old.grant)
-					a.ErrorIs(err, ErrV3Grant)
+					a.ErrorIs(err, ErrGrant)
 					return
 				}
 				r := old.loss(t)
@@ -102,13 +102,13 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 					defer cancel()
 					replace := func() {
 						before := old.owner.active.current
-						now := serviceEditV3(t, b.store, before, servicepin.Replace, syntheticV3Peer(t, 43))
+						now := serviceEdit(t, b.store, before, servicepin.Replace, syntheticPeer(t, 43))
 						if what == "replacement back" {
-							changed := serviceEditV3(t, b.store, now, servicepin.Replace, before.Identity())
+							changed := serviceEdit(t, b.store, now, servicepin.Replace, before.Identity())
 							a.Greater(changed.Number(), before.Number())
 						}
 					}
-					want := ErrV3Grant
+					want := ErrGrant
 					switch what {
 					case "wrong grant":
 						grant = other.grant
@@ -119,23 +119,23 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 						want = context.Canceled
 					case "replacement", "replacement back":
 						replace()
-						want = ErrV3ServiceTrust
+						want = ErrServiceTrust
 					}
 					setup, err := r.Begin(ctx, grant)
 					if what == "after issue" {
 						a.NoError(err)
 						replace()
-						path := old.channel.V3BrokerAttempt
+						path := old.channel.BrokerAttempt
 						path.Attempt[0]++
 						_, err = setup.Claim(path, old.lost)
-						a.ErrorIs(err, ErrV3Request)
+						a.ErrorIs(err, ErrRequest)
 					} else {
 						a.ErrorIs(err, want)
 						a.Zero(setup)
 					}
 				}
 				_, err = r.Begin(t.Context(), old.grant)
-				a.ErrorIs(err, ErrV3Grant)
+				a.ErrorIs(err, ErrGrant)
 				synctest.Wait()
 				a.Empty(b.store.trust.pending)
 			})
@@ -143,15 +143,15 @@ func TestV3BrokerRestartBinding(t *testing.T) {
 	}
 }
 
-func TestV3BrokerRestartConstraints(t *testing.T) {
+func TestBrokerRestartConstraints(t *testing.T) {
 	for _, what := range []string{"socket", "lifetime", "local", "remote", "role", "attempt", "channel", "proof", "wrong role at origin"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			b := portV3(t)
+			b := testBrokerPort(t)
 			if what == "wrong role at origin" {
 				target, path := brokerTestPath(t)
-				target.Role, path.Role = V3Dial, V3Dial
-				id := syntheticV3Peer(t, 24)
+				target.Role, path.Role = Dial, Dial
+				id := syntheticPeer(t, 24)
 				setup, err := b.Begin(t.Context(), target, id)
 				a.NoError(err)
 				permit, ch := brokerTestProof(t, setup, path, make(chan struct{}), id)
@@ -160,16 +160,16 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 				owner, sid, err := grant.Activate(t.Context(), ch)
 				a.NoError(err)
 				_, err = owner.SignalLoss(ch, sid)
-				a.ErrorIs(err, ErrV3Grant)
+				a.ErrorIs(err, ErrGrant)
 				_, err = owner.Decide(ch, sid)
 				a.NoError(err)
 				return
 			}
-			old := activeBrokerTestV3(t, b, 1, 1)
+			old := activeBrokerTest(t, b, 1, 1)
 			setup, err := old.loss(t).Begin(t.Context(), old.grant)
 			a.NoError(err)
 			defer setup.Cancel()
-			path, lost := old.channel.V3BrokerAttempt, old.lost
+			path, lost := old.channel.BrokerAttempt, old.lost
 			path.Attempt[0]++
 			switch what {
 			case "socket":
@@ -181,37 +181,37 @@ func TestV3BrokerRestartConstraints(t *testing.T) {
 			case "remote":
 				path.Remote = netip.MustParseAddrPort("192.0.2.1:9001")
 			case "role":
-				path.Role = V3Dial
+				path.Role = Dial
 			case "attempt":
 				path.Attempt = old.channel.Attempt
 			case "channel":
 				permit, ch := brokerTestProof(t, setup, path, lost, old.channel.Identity)
 				ch.Channel = old.channel.Channel
 				_, err = permit.Ready(ch)
-				a.ErrorIs(err, ErrV3ServiceTrust)
+				a.ErrorIs(err, ErrServiceTrust)
 				return
 			case "proof":
 				x, err := setup.Claim(path, lost)
 				a.NoError(err)
-				c, q, err := x.Proof(path, syntheticV3Peer(t, 17), old.channel.Observed)
+				c, q, err := x.Proof(path, syntheticPeer(t, 17), old.channel.Observed)
 				a.Error(err)
-				a.NotErrorIs(err, ErrV3ApprovalRequired)
+				a.NotErrorIs(err, ErrApprovalRequired)
 				a.Zero(c)
 				a.Zero(q)
 				return
 			}
 			_, err = setup.Claim(path, lost)
-			a.ErrorIs(err, ErrV3ServiceTrust)
+			a.ErrorIs(err, ErrServiceTrust)
 			_, err = setup.Claim(path, lost)
-			a.ErrorIs(err, ErrV3Request)
+			a.ErrorIs(err, ErrRequest)
 		})
 	}
 }
 
-func TestV3BrokerRestartCopies(t *testing.T) {
+func TestBrokerRestartCopies(t *testing.T) {
 	a := require.New(t)
-	old := activeBrokerTestV3(t, portV3(t), 1, 1)
-	results := make(chan V3BrokerRestart, 12)
+	old := activeBrokerTest(t, testBrokerPort(t), 1, 1)
+	results := make(chan BrokerRestart, 12)
 	var wg sync.WaitGroup
 	for range cap(results) {
 		wg.Go(func() {
@@ -225,7 +225,7 @@ func TestV3BrokerRestartCopies(t *testing.T) {
 	a.Len(results, 1)
 	r := <-results
 	old.grant.Close()
-	issued := make(chan V3BrokerSetup, cap(results))
+	issued := make(chan BrokerSetup, cap(results))
 	for range cap(results) {
 		copy := r
 		wg.Go(func() {

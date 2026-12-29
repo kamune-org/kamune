@@ -23,7 +23,7 @@ import (
 // The terminal owns one profile until exit. There is no implicit create,
 // legacy path, unencrypted mode or environment passphrase fallback.
 // The caller owns relay access until the client has fully stopped.
-func runV3Terminal(
+func runTerminal(
 	ctx context.Context, args []string, p prompter, in io.Reader,
 	relay relayconn.Client, opts ...tea.ProgramOption,
 ) (err error) {
@@ -36,20 +36,20 @@ func runV3Terminal(
 	path := flags.String("db", "", "v3 database path")
 	change := flags.Bool("change-passphrase", false, "change passphrase and exit")
 	if flags.Parse(args) != nil || flags.NArg() != 0 ||
-		*change && *mode != string(client.V3Reopen) {
-		return client.ErrV3Request
+		*change && *mode != string(client.Reopen) {
+		return client.ErrRequest
 	}
 	life, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	// Bubble Tea discards renderer errors. Cancel the client before
 	// accepting another input if the terminal stops accepting output.
-	out := v3Writer{p.out, stop}
+	out := terminalWriter{p.out, stop}
 	if f, ok := p.out.(*os.File); ok {
-		p.out = v3TTY{f, out}
+		p.out = tty{f, out}
 	} else {
 		p.out = out
 	}
-	c, err := client.NewV3(life, client.Terminal, relay, client.V3Keychain{})
+	c, err := client.New(life, client.Terminal, relay, client.Keychain{})
 	if err != nil {
 		return err
 	}
@@ -58,15 +58,15 @@ func runV3Terminal(
 		stop(nil)
 		err = errors.Join(err, cause, c.Close())
 	}()
-	request := client.V3StorageRequest{Mode: client.V3Mode(*mode), Path: *path}
-	if request.Mode == client.V3Create {
+	request := client.StorageRequest{Mode: client.Mode(*mode), Path: *path}
+	if request.Mode == client.Create {
 		const notice = "Create a fresh v3 database. " +
 			"Older databases cannot be imported."
 		if _, err = fmt.Fprintln(p.out, notice); err != nil {
 			return err
 		}
 	}
-	profile, err := p.openV3(c, request, nil)
+	profile, err := p.open(c, request, nil)
 	if err != nil {
 		return err
 	}
@@ -75,11 +75,11 @@ func runV3Terminal(
 		return err
 	}
 	if *change {
-		return p.changePassphraseV3(c, ready.ProfileID)
+		return p.changePassphrase(c, ready.ProfileID)
 	}
-	m := &v3Screen{
+	m := &chatScreen{
 		ctx: life, client: c, ready: ready, copyLink: clipboard.WriteAll,
-		incognito: request.Mode == client.V3Incognito,
+		incognito: request.Mode == client.Incognito,
 	}
 	m.contacts()
 	opts = append(opts, tea.WithContext(life), tea.WithInput(in),
@@ -89,12 +89,12 @@ func runV3Terminal(
 	return err
 }
 
-type v3Writer struct {
+type terminalWriter struct {
 	w    io.Writer
 	stop context.CancelCauseFunc
 }
 
-func (w v3Writer) Write(p []byte) (int, error) {
+func (w terminalWriter) Write(p []byte) (int, error) {
 	n, err := w.w.Write(p)
 	if err == nil && n != len(p) {
 		err = io.ErrShortWrite
@@ -106,53 +106,53 @@ func (w v3Writer) Write(p []byte) (int, error) {
 }
 
 // Retain the descriptor for terminal size notifications.
-type v3TTY struct {
+type tty struct {
 	*os.File
-	checked v3Writer
+	checked terminalWriter
 }
 
-func (t v3TTY) WriteString(s string) (int, error) {
+func (t tty) WriteString(s string) (int, error) {
 	return t.checked.Write([]byte(s))
 }
 
-func (t v3TTY) Write(p []byte) (int, error) { return t.checked.Write(p) }
+func (t tty) Write(p []byte) (int, error) { return t.checked.Write(p) }
 
-type v3Screen struct {
+type chatScreen struct {
 	copyLink  func(string) error
 	ctx       context.Context
 	expiry    time.Time
-	client    *client.V3Client
-	question  *v3Decision
-	importing *client.V3InvitationRequest
-	ready     client.V3Ready
-	handle    client.V3ChatHandle
+	client    *client.Client
+	question  *userDecision
+	importing *client.InvitationRequest
+	ready     client.Ready
+	handle    client.ChatHandle
 
 	contact, draft, status, body, share, warning string
 	deploymentNotice                             string
-	route                                        client.V3ChatRequest
+	route                                        client.ChatRequest
 	width, height, scroll                        int
 
 	incognito, live, interrupted, restricted, sending, invalid bool
 }
 
-type v3Decision struct {
+type userDecision struct {
 	decide       func(bool) (tea.Cmd, error)
 	text, answer string
 }
 
-type v3Warning string
+type historyWarning string
 
-func (m *v3Screen) Init() tea.Cmd {
+func (m *chatScreen) Init() tea.Cmd {
 	return func() tea.Msg {
 		code, err := m.client.WaitHistoryWarning(m.ctx, m.ready.ProfileID)
 		if err != nil {
 			return nil
 		}
-		return v3Warning(code)
+		return historyWarning(code)
 	}
 }
 
-func (m *v3Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *chatScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.ctx.Err() != nil {
 		return m, tea.Quit
 	}
@@ -163,13 +163,13 @@ func (m *v3Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.draft = ""
 		}
 		m.scroll = 0
-	case v3Warning:
+	case historyWarning:
 		m.warning = "New messages could not be saved. Saved history is intact."
-	case v3Event:
+	case chatEvent:
 		return m, m.receive(v)
-	case v3Comparison:
+	case comparison:
 		m.compare(v)
-	case v3Sent:
+	case sent:
 		if m.live && v.chat == m.handle.ChatID {
 			if v.text != "" {
 				m.sending = false
@@ -180,7 +180,7 @@ func (m *v3Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.message("You", v.text)
 			}
 		}
-	case v3Hide:
+	case hide:
 		if string(v) == m.handle.ChatID {
 			m.share = ""
 		}
@@ -190,7 +190,7 @@ func (m *v3Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *v3Screen) key(k tea.KeyMsg) tea.Cmd {
+func (m *chatScreen) key(k tea.KeyMsg) tea.Cmd {
 	if k.Type == tea.KeyCtrlC {
 		m.closeChat()
 		return tea.Quit
@@ -271,14 +271,14 @@ func (m *v3Screen) key(k tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-func (m *v3Screen) ask(
+func (m *chatScreen) ask(
 	text, word, id string, decide func(bool) (tea.Cmd, error),
 ) {
 	m.draft, m.share, m.invalid = "", "", false
-	m.question = &v3Decision{decide, text, word + " " + id[:6]}
+	m.question = &userDecision{decide, text, word + " " + id[:6]}
 }
 
-func (m *v3Screen) answer(yes bool) tea.Cmd {
+func (m *chatScreen) answer(yes bool) tea.Cmd {
 	q := m.question
 	m.question = nil
 	m.draft = ""
@@ -293,13 +293,13 @@ func (m *v3Screen) answer(yes bool) tea.Cmd {
 	return cmd
 }
 
-func (m *v3Screen) prompt() string {
+func (m *chatScreen) prompt() string {
 	q := m.question
 	return ansi.Wordwrap(q.text+"\nType "+q.answer+
 		" to approve. Esc declines.", m.width-1, "")
 }
 
-func (m *v3Screen) fits() bool {
+func (m *chatScreen) fits() bool {
 	if m.width < 36 || m.height < 5 {
 		return false
 	}
@@ -312,7 +312,7 @@ func (m *v3Screen) fits() bool {
 	return strings.Count(text, "\n")+2 <= m.height
 }
 
-func (m *v3Screen) View() string {
+func (m *chatScreen) View() string {
 	if m.width < 36 || m.height < 5 {
 		return "Enlarge the terminal."
 	}

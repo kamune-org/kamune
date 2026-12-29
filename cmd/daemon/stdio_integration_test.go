@@ -20,7 +20,7 @@ import (
 // Started only by the Bus interoperability test. The first line links
 // pre-bound test sockets. An empty line simulates loss of the current
 // UDP socket. Neither control is part of the daemon protocol.
-func TestV3StdioPeer(t *testing.T) {
+func TestStdioPeer(t *testing.T) {
 	if os.Getenv("KAMUNE_TEST_STDIO") != "1" {
 		t.Skip("Bus test helper")
 	}
@@ -37,7 +37,7 @@ func TestV3StdioPeer(t *testing.T) {
 	defer access.Close()
 	d := newDaemon(t.Context(), os.Stdout)
 	defer d.cancel()
-	v, err := d.v3Client(relayconn.Client{Access: access})
+	v, err := d.profileClient(relayconn.Client{Access: access})
 	a.NoError(err)
 	defer func() { a.NoError(v.close()) }()
 	var installed bool
@@ -49,7 +49,7 @@ func TestV3StdioPeer(t *testing.T) {
 		if id, ok := strings.CutPrefix(reader.Text(), "drop_direct "); ok {
 			profile, chat, found := strings.Cut(id, " ")
 			a.True(found)
-			a.NoError(v.storage.V3TestDropDirect(profile, chat))
+			a.NoError(v.storage.TestDropDirect(profile, chat))
 			continue
 		}
 		v.handleLine(reader.Bytes())

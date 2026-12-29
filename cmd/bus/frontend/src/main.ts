@@ -1,7 +1,7 @@
 import { mount } from 'svelte';
-import * as api from '../bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service';
+import * as api from '../bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/service';
 import Window from './lib/Window.svelte';
-import type { RouteService, V3Service } from './lib/storage';
+import type { RouteService, Service } from './lib/storage';
 
 function routeInfo(info: Awaited<ReturnType<typeof api.Route>>, kind: RouteService) {
   if (info.route.service !== kind) throw new Error('Unexpected service');
@@ -10,7 +10,7 @@ function routeInfo(info: Awaited<ReturnType<typeof api.Route>>, kind: RouteServi
 
 // Check the entire binding surface against the dialogs. Narrow strings
 // that Wails cannot infer from the Go request and response types.
-const service: V3Service = {
+const service: Service = {
   ...api,
   async Route(profile, contact, kind) {
     return routeInfo(await api.Route(profile, contact, kind), kind);

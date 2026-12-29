@@ -20,23 +20,23 @@ import (
 
 // RFC006 §6.4. Never repair, convert or adopt an existing foreign store.
 const (
-	v3Bucket = "kamune/store/3"
+	storeBucket = "kamune/store/3"
 	// Schema, identity format, identity suite, local layout revision.
-	v3Format   = "\x03\x01\x01\x05"
-	v3Overhead = 24 + 16 // XChaCha20-Poly1305 nonce and tag
+	storeFormat = "\x03\x01\x01\x05"
+	overhead    = 24 + 16 // XChaCha20-Poly1305 nonce and tag
 )
 
 var (
-	ErrV3Format     = errors.New("expected a complete Kamune v3 identity store")
-	ErrV3Identity   = errors.New("inconsistent v3 signing keys")
-	ErrV3Passphrase = errors.New("v3 storage requires a nonempty passphrase")
+	ErrFormat     = errors.New("expected a complete Kamune v3 identity store")
+	ErrIdentity   = errors.New("inconsistent v3 signing keys")
+	ErrPassphrase = errors.New("v3 storage requires a nonempty passphrase")
 )
 
-// createV3Store never adopts an existing file, including an empty one.
+// createStore never adopts an existing file, including an empty one.
 // A failed initialization leaves the file in place for explicit recovery.
-func createV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
-	var bound v3FileBinding
-	err := createV3Bound(path, pass, &bound)
+func createStore(path string, pass []byte) (attest.PublicIdentity, error) {
+	var bound fileBinding
+	err := createBound(path, pass, &bound)
 	if err != nil {
 		return attest.PublicIdentity{}, err
 	}
@@ -45,18 +45,18 @@ func createV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
 
 // Capture the exact committed image and file before releasing the
 // initializing writer. A later open must verify both before promotion.
-func createV3Bound(path string, pass []byte, bound *v3FileBinding) error {
+func createBound(path string, pass []byte, bound *fileBinding) error {
 	if len(pass) == 0 {
-		return ErrV3Passphrase
+		return ErrPassphrase
 	}
-	loc, err := pinV3(path, true)
+	loc, err := pinLocation(path, true)
 	if err != nil {
 		return err
 	}
 	var file *os.File
 	db, err := bolt.Open(loc.path, 0600, &bolt.Options{
 		Timeout: 5 * time.Second,
-		MaxSize: v3BootstrapLimit,
+		MaxSize: bootstrapLimit,
 		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
 			file, err = loc.open(true)
 			return file, err
@@ -66,11 +66,11 @@ func createV3Bound(path string, pass []byte, bound *v3FileBinding) error {
 		return errors.Join(err, loc.close())
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		id, err := initializeV3(tx, pass)
+		id, err := initialize(tx, pass)
 		if err != nil {
 			return err
 		}
-		b := tx.Bucket([]byte(v3Bucket))
+		b := tx.Bucket([]byte(storeBucket))
 		bound.capture(b)
 		bound.state.identity = id
 		return nil
@@ -84,20 +84,20 @@ func createV3Bound(path string, pass []byte, bound *v3FileBinding) error {
 	return errors.Join(err, loc.close())
 }
 
-// readV3Store validates the complete local identity in a read-only snapshot.
+// readStore validates the complete local identity in a read-only snapshot.
 // It never grants permission to reopen path for writing.
-func readV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
+func readStore(path string, pass []byte) (attest.PublicIdentity, error) {
 	var id attest.PublicIdentity
 	if len(pass) == 0 {
-		return id, ErrV3Passphrase
+		return id, ErrPassphrase
 	}
-	loc, err := pinV3(path, false)
+	loc, err := pinLocation(path, false)
 	if err != nil {
 		return id, err
 	}
 	f, err := loc.open(false)
 	if err == nil {
-		id, err = readV3File(f, pass)
+		id, err = readFile(f, pass)
 	}
 	if err = errors.Join(err, loc.close()); err != nil {
 		return attest.PublicIdentity{}, err
@@ -105,13 +105,13 @@ func readV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
 	return id, nil
 }
 
-// readV3File takes ownership of f.
-func readV3File(f *os.File, pass []byte) (attest.PublicIdentity, error) {
-	db, err := openV3Reader(f)
+// readFile takes ownership of f.
+func readFile(f *os.File, pass []byte) (attest.PublicIdentity, error) {
+	db, err := openReader(f)
 	if err != nil {
 		return attest.PublicIdentity{}, err
 	}
-	state, err := inspectV3(db, pass)
+	state, err := inspect(db, pass)
 	if err = errors.Join(err, db.Close()); err != nil {
 		return attest.PublicIdentity{}, err
 	}
@@ -120,11 +120,11 @@ func readV3File(f *os.File, pass []byte) (attest.PublicIdentity, error) {
 
 // Check the handle before handing it to bbolt, which attempts to
 // initialize even a read-only zero-length file.
-func openV3Reader(f *os.File) (*bolt.DB, error) {
+func openReader(f *os.File) (*bolt.DB, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 ||
-		info.Size() > v3BootstrapLimit {
-		return nil, errors.Join(ErrV3Format, err, f.Close())
+		info.Size() > bootstrapLimit {
+		return nil, errors.Join(ErrFormat, err, f.Close())
 	}
 	db, err := bolt.Open(f.Name(), 0, &bolt.Options{
 		ReadOnly: true,
@@ -141,31 +141,31 @@ func openV3Reader(f *os.File) (*bolt.DB, error) {
 
 // The v3 bootstrap has fixed costs and lengths. No stored input selects
 // another KDF, a legacy wrapping or an unbound encryption mode.
-type v3Header struct {
+type storeHeader struct {
 	id, salt []byte
 }
 
-func (h v3Header) wrapCipher(pass []byte) (*enigma.Enigma, error) {
+func (h storeHeader) wrapCipher(pass []byte) (*enigma.Enigma, error) {
 	key := argon2.IDKey(pass, h.salt, 3, 64*1024, 4, 32)
 	defer clear(key)
-	return enigma.NewEnigma(key, h.id, []byte(v3Bucket+"/wrap"))
+	return enigma.NewEnigma(key, h.id, []byte(storeBucket+"/wrap"))
 }
 
-func (h v3Header) dataCipher(secret []byte) (*enigma.Enigma, error) {
-	return enigma.NewEnigma(secret, h.id, []byte(v3Bucket+"/data"))
+func (h storeHeader) dataCipher(secret []byte) (*enigma.Enigma, error) {
+	return enigma.NewEnigma(secret, h.id, []byte(storeBucket+"/data"))
 }
 
 // Bind both private records to the complete local public identity.
 // valueAD v1 length-frames the purpose. All following fields are fixed.
-func (h v3Header) ad(key string, identity []byte) []byte {
-	ad := valueAD([][]byte{[]byte(v3Bucket)}, []byte(key))
-	ad = append(ad, v3Format...)
+func (h storeHeader) ad(key string, identity []byte) []byte {
+	ad := valueAD([][]byte{[]byte(storeBucket)}, []byte(key))
+	ad = append(ad, storeFormat...)
 	ad = append(ad, h.id...)
 	ad = append(ad, h.salt...)
 	return append(ad, identity...)
 }
 
-func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
+func initialize(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	var zero attest.PublicIdentity
 	ed := randomBytes(ed25519.SeedSize)
 	defer clear(ed)
@@ -173,14 +173,14 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	defer clear(ml)
 	key, err := peercred.FromSeeds(ed, ml)
 	if err != nil {
-		return zero, errors.Join(ErrV3Identity, err)
+		return zero, errors.Join(ErrIdentity, err)
 	}
 	defer key.Close()
 	id := key.Identity()
-	snapshot := v3Snapshot{
+	snapshot := storeSnapshot{
 		id: randomBytes(32), ed: ed, ml: ml,
 		ledger: peerstate.NewLedger(id), services: servicepin.New(),
-		client: new(v3ClientData),
+		client: new(clientData),
 	}
 	if err := snapshot.write(tx, pass); err != nil {
 		return zero, err
@@ -190,20 +190,20 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 
 // Creation and rotation use the same writer. Each new file gets its
 // own salt and data key. Only rotation preserves the keychain account.
-type v3Snapshot struct {
+type storeSnapshot struct {
 	ledger     *peerstate.Ledger
-	client     *v3ClientData
+	client     *clientData
 	services   servicepin.Book
-	pins       v3PinTable
+	pins       pinTable
 	id, ed, ml []byte
 }
 
-func (d v3Snapshot) write(tx *bolt.Tx, pass []byte) error {
-	b, err := tx.CreateBucket([]byte(v3Bucket))
+func (d storeSnapshot) write(tx *bolt.Tx, pass []byte) error {
+	b, err := tx.CreateBucket([]byte(storeBucket))
 	if err != nil {
 		return err
 	}
-	h := v3Header{id: d.id, salt: randomBytes(32)}
+	h := storeHeader{id: d.id, salt: randomBytes(32)}
 	wrap, err := h.wrapCipher(pass)
 	if err != nil {
 		return err
@@ -221,7 +221,7 @@ func (d v3Snapshot) write(tx *bolt.Tx, pass []byte) error {
 		return err
 	}
 	for key, value := range map[string][]byte{
-		"format":   []byte(v3Format),
+		"format":   []byte(storeFormat),
 		"id":       h.id,
 		"salt":     h.salt,
 		"wrapped":  wrap.EncryptWithAD(secret, h.ad("wrapped", nil)),
@@ -233,7 +233,7 @@ func (d v3Snapshot) write(tx *bolt.Tx, pass []byte) error {
 			return err
 		}
 	}
-	p := v3PinCipher{cipher: data, ad: h.pinAD(wire)}
+	p := pinCipher{cipher: data, ad: h.pinAD(wire)}
 	if err := p.save(b, d.pins); err != nil {
 		return err
 	}
@@ -253,43 +253,43 @@ func (d v3Snapshot) write(tx *bolt.Tx, pass []byte) error {
 
 // Reject earlier layouts, nested buckets and invalid sizes before the
 // passphrase KDF or writable promotion. Never infer a missing empty table.
-func v3Layout(tx *bolt.Tx) (*bolt.Bucket, error) {
+func storeLayout(tx *bolt.Tx) (*bolt.Bucket, error) {
 	root := tx.Cursor()
 	name, _ := root.First()
-	if string(name) != v3Bucket {
-		return nil, ErrV3Format
+	if string(name) != storeBucket {
+		return nil, ErrFormat
 	}
 	if extra, _ := root.Next(); extra != nil {
-		return nil, ErrV3Format
+		return nil, ErrFormat
 	}
 	b := tx.Bucket(name)
-	if b == nil || string(b.Get([]byte("format"))) != v3Format {
-		return nil, ErrV3Format
+	if b == nil || string(b.Get([]byte("format"))) != storeFormat {
+		return nil, ErrFormat
 	}
 	size := len(b.Get([]byte("pins")))
-	if !validV3PinSize(size) {
-		return nil, ErrV3Format
+	if !validPinSize(size) {
+		return nil, ErrFormat
 	}
 	peers := len(b.Get([]byte("peers")))
-	count := (size - v3Overhead - 1) / v3EntrySize
-	if !peerstate.ValidSize(peers-v3Overhead, count) {
-		return nil, ErrV3Format
+	count := (size - overhead - 1) / entrySize
+	if !peerstate.ValidSize(peers-overhead, count) {
+		return nil, ErrFormat
 	}
 	services := len(b.Get([]byte("services")))
-	if !servicepin.ValidSize(services - v3Overhead) {
-		return nil, ErrV3Format
+	if !servicepin.ValidSize(services - overhead) {
+		return nil, ErrFormat
 	}
 	client := len(b.Get([]byte("client")))
-	if client <= v3Overhead || client > v3Overhead+v3ClientLimit {
-		return nil, ErrV3Format
+	if client <= overhead || client > overhead+clientLimit {
+		return nil, ErrFormat
 	}
 	sizes := map[string]int{
 		"client": client,
-		"format": len(v3Format), "id": 32, "salt": 32,
-		"wrapped":  32 + v3Overhead,
-		"identity": attest.PublicIdentitySize + v3Overhead,
-		"ed25519":  ed25519.SeedSize + v3Overhead,
-		"mldsa65":  mldsa.PrivateKeySize + v3Overhead,
+		"format": len(storeFormat), "id": 32, "salt": 32,
+		"wrapped":  32 + overhead,
+		"identity": attest.PublicIdentitySize + overhead,
+		"ed25519":  ed25519.SeedSize + overhead,
+		"mldsa65":  mldsa.PrivateKeySize + overhead,
 		"pins":     size,
 		"peers":    peers,
 		"services": services,
@@ -297,43 +297,43 @@ func v3Layout(tx *bolt.Tx) (*bolt.Bucket, error) {
 	err := b.ForEach(func(k, v []byte) error {
 		size, ok := sizes[string(k)]
 		if !ok || len(v) != size {
-			return ErrV3Format
+			return ErrFormat
 		}
 		delete(sizes, string(k))
 		return nil
 	})
 	if err != nil || len(sizes) != 0 {
-		return nil, ErrV3Format
+		return nil, ErrFormat
 	}
 	return b, nil
 }
 
-type v3Secrets struct {
-	client   v3ClientData
+type storeSecrets struct {
+	client   clientData
 	services servicepin.Book
 	ledger   *peerstate.Ledger
 	key      peercred.Key
-	pins     v3PinCipher
+	pins     pinCipher
 	image    [32]byte
 }
 
-func (s *v3Secrets) discard() {
+func (s *storeSecrets) discard() {
 	s.client.discard()
 	s.services = servicepin.Book{}
 	s.ledger.Discard()
 	s.ledger = nil
 	s.key.Close()
-	s.pins = v3PinCipher{}
+	s.pins = pinCipher{}
 	s.image = [32]byte{}
 }
 
-func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
-	var zero v3Secrets
-	b, err := v3Layout(tx)
+func validate(tx *bolt.Tx, pass []byte) (storeSecrets, error) {
+	var zero storeSecrets
+	b, err := storeLayout(tx)
 	if err != nil {
 		return zero, err
 	}
-	h := v3Header{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
+	h := storeHeader{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
 	wrap, err := h.wrapCipher(pass)
 	if err != nil {
 		return zero, err
@@ -354,7 +354,7 @@ func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
 	}
 	wire, err := open("identity", nil)
 	if err != nil {
-		return zero, ErrV3Identity
+		return zero, ErrIdentity
 	}
 	id, err := attest.ParsePublicIdentity(wire)
 	if err != nil {
@@ -362,23 +362,23 @@ func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
 	}
 	ed, err := open("ed25519", wire)
 	if err != nil {
-		return zero, ErrV3Identity
+		return zero, ErrIdentity
 	}
 	defer clear(ed)
 	ml, err := open("mldsa65", wire)
 	if err != nil {
-		return zero, ErrV3Identity
+		return zero, ErrIdentity
 	}
 	defer clear(ml)
 	key, err := peercred.FromSeeds(ed, ml)
 	if err != nil {
-		return zero, errors.Join(ErrV3Identity, err)
+		return zero, errors.Join(ErrIdentity, err)
 	}
 	if key.Identity() != id {
 		key.Close()
-		return zero, ErrV3Identity
+		return zero, ErrIdentity
 	}
-	pins := v3PinCipher{cipher: data, ad: h.pinAD(wire)}
+	pins := pinCipher{cipher: data, ad: h.pinAD(wire)}
 	table, err := pins.load(b, id)
 	if err != nil {
 		key.Close()
@@ -400,9 +400,9 @@ func validateV3(tx *bolt.Tx, pass []byte) (v3Secrets, error) {
 		key.Close()
 		return zero, err
 	}
-	return v3Secrets{
+	return storeSecrets{
 		client: client,
 		key:    key, pins: pins, ledger: ledger,
-		services: services, image: v3Image(b),
+		services: services, image: storeImage(b),
 	}, nil
 }

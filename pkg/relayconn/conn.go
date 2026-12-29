@@ -21,7 +21,7 @@ type Conn struct {
 	ctx                           context.Context
 	err                           error
 	records                       relayleg.ServiceRecords
-	grant                         *engine.V3RelayGrant
+	grant                         *engine.RelayGrant
 	cancel                        context.CancelFunc
 	lost                          chan struct{}
 	in                            chan []byte
@@ -35,7 +35,7 @@ type Conn struct {
 }
 
 func newConn(
-	setup context.Context, r relayleg.ServiceRecords, g *engine.V3RelayGrant,
+	setup context.Context, r relayleg.ServiceRecords, g *engine.RelayGrant,
 	lost chan struct{}, ack relaywire.Registered,
 ) *Conn {
 	// The setup context has ended. Only the active grant and the

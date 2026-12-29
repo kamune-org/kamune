@@ -19,7 +19,7 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 5s
 	go test ./pkg/attest -run '^$$' -fuzz '^FuzzPublicIdentity$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
-	go test ./internal/engine -run '^$$' -fuzz '^FuzzV3PinTable$$' \
+	go test ./internal/engine -run '^$$' -fuzz '^FuzzPinTable$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/servicepin -run '^$$' -fuzz '^FuzzDeploymentTable$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s

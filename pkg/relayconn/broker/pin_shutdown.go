@@ -17,7 +17,7 @@ import (
 type pinPaths struct {
 	redacted
 	driver        *pinDriver
-	listener      peer.V3BrokerListener
+	listener      peer.BrokerListener
 	registrations pinListenerBook
 	life          context.Context
 	stop          context.CancelFunc
@@ -27,7 +27,7 @@ type pinPaths struct {
 
 func (p *pinned) listenPaths() (*pinPaths, error) {
 	d := p.driver
-	if d.role != engine.V3Listen {
+	if d.role != engine.Listen {
 		return nil, errAssociation
 	}
 	o := p.owner
@@ -47,7 +47,7 @@ func (p *pinned) listenPaths() (*pinPaths, error) {
 		return nil, errClosed
 	}
 	if d.paths == nil {
-		l, err := peer.V3ListenBroker(d.endpoint.PacketConn())
+		l, err := peer.ListenBroker(d.endpoint.PacketConn())
 		if err != nil {
 			return nil, err
 		}

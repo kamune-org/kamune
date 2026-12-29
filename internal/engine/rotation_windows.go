@@ -16,23 +16,23 @@ import (
 // Allow only a fixed local volume, a non-reparse directory and an
 // owner/DACL that confines access to this user, SYSTEM and admins.
 func rotationParent(h windows.Handle, user *windows.SID) error {
-	return checkV3Local(h, user, true)
+	return checkLocal(h, user, true)
 }
 
 // A private credential file must have just one link and grant access
 // only to its owner. The rotation directory can also admit system ACLs.
-func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
+func checkLocal(h windows.Handle, user *windows.SID, dir bool) error {
 	var path [32768]uint16
 	n, err := windows.GetFinalPathNameByHandle(h, &path[0], uint32(len(path)), 0)
 	if err != nil || n >= uint32(len(path)) {
-		return errors.Join(ErrV3Reopen, err)
+		return errors.Join(ErrSameFileReopen, err)
 	}
 	resolved := strings.TrimPrefix(windows.UTF16ToString(path[:n]), `\\?\`)
 	vol := filepath.VolumeName(resolved)
 	root, err := windows.UTF16PtrFromString(vol + `\`)
 	if err != nil || len(vol) != 2 ||
 		windows.GetDriveType(root) != windows.DRIVE_FIXED {
-		return ErrV3Reopen
+		return ErrSameFileReopen
 	}
 	var st windows.ByHandleFileInformation
 	err = windows.GetFileInformationByHandle(h, &st)
@@ -40,7 +40,7 @@ func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
 	if err != nil || isDir != dir ||
 		!dir && st.NumberOfLinks != 1 ||
 		st.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errors.Join(ErrV3Reopen, err)
+		return errors.Join(ErrSameFileReopen, err)
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
@@ -50,7 +50,7 @@ func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
 	if !dir {
 		control, _, err := sd.Control()
 		if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
-			return ErrV3Reopen
+			return ErrSameFileReopen
 		}
 	}
 	trusted := func(s *windows.SID) bool {
@@ -60,11 +60,11 @@ func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
 	}
 	owner, _, err := sd.Owner()
 	if err != nil || !trusted(owner) {
-		return errors.Join(ErrV3Reopen, err)
+		return errors.Join(ErrSameFileReopen, err)
 	}
 	acl, _, err := sd.DACL()
 	if err != nil || acl == nil {
-		return errors.Join(ErrV3Reopen, err)
+		return errors.Join(ErrSameFileReopen, err)
 	}
 	for i := uint32(0); i < uint32(acl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
@@ -76,7 +76,7 @@ func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
 		}
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
 			!trusted((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
-			return ErrV3Reopen
+			return ErrSameFileReopen
 		}
 	}
 	return nil
@@ -128,7 +128,7 @@ func rotateWindows(
 	}
 	name, err := windows.UTF16FromString(leaf)
 	if err != nil || len(name) > len(info.FileName) {
-		return ErrV3Reopen
+		return ErrSameFileReopen
 	}
 	info.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS |
 		windows.FILE_RENAME_POSIX_SEMANTICS
@@ -141,7 +141,7 @@ func rotateWindows(
 		uint32(unsafe.Sizeof(info)), fileRenameInformationEx)
 }
 
-func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
+func stageRotation(f *File) (*rotationStage, error) {
 	base, leaf := filepath.Split(f.path)
 	// Keep the parent's last component visible to OPEN_REPARSE_POINT.
 	for len(base) > len(filepath.VolumeName(base))+1 &&
@@ -153,7 +153,7 @@ func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 	}
 	if leaf == "" || strings.Contains(leaf, ":") ||
 		strings.TrimRight(leaf, " .") != leaf {
-		return nil, ErrV3Reopen
+		return nil, ErrSameFileReopen
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -188,14 +188,14 @@ func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 		err = windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &st)
 		if err != nil || st.NumberOfLinks != 1 ||
 			st.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return errors.Join(ErrV3Reopen, err)
+			return errors.Join(ErrSameFileReopen, err)
 		}
 		info, err := file.Stat()
 		if err != nil || !os.SameFile(want, info) {
-			return errors.Join(ErrV3Changed, err)
+			return errors.Join(ErrChanged, err)
 		}
 		if name == leaf {
-			return checkV3Path(f.path, want)
+			return checkPath(f.path, want)
 		}
 		return nil
 	}
@@ -238,11 +238,11 @@ func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 			return false, err
 		}
 		if err := rotateWindows(dir, leaf, file); err != nil {
-			return false, errors.Join(ErrV3Reopen, err)
+			return false, errors.Join(ErrSameFileReopen, err)
 		}
 		return true, errors.Join(file.Sync(), check(leaf, info))
 	}
-	return &v3RotationStage{file, info, publish, finish}, nil
+	return &rotationStage{file, info, publish, finish}, nil
 }
 
 func discardRotation(handle windows.Handle) error {

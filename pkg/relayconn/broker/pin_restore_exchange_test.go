@@ -100,7 +100,7 @@ func TestPinnedRestoreLease(t *testing.T) {
 				a.Error(err)
 				s.stop()
 				_, err = l.route.Order(ctx)
-				a.ErrorIs(err, engine.ErrV3Grant)
+				a.ErrorIs(err, engine.ErrGrant)
 				_, err = f.l.service.pc.WriteTo(oldAck, net.UDPAddrFromAddrPort(p.channel.Local))
 				a.NoError(err)
 				synctest.Wait()
@@ -143,7 +143,7 @@ func TestPinnedRestoreNew(t *testing.T) {
 	defer cancel()
 	var calls, kicks atomic.Int32
 	entered, resume := make(chan struct{}), make(chan struct{})
-	verify := func(ctx context.Context, c peer.V3BrokerComparison) error {
+	verify := func(ctx context.Context, c peer.BrokerComparison) error {
 		if c != l.check.want {
 			return peer.ErrVerification
 		}
@@ -234,7 +234,7 @@ func TestPinnedRestoreNew(t *testing.T) {
 	a.Zero(f.l.service.counts().waiting)
 	a.Zero(l.local.state(t).Peers[d.local.id].Markers)
 	a.Zero(d.local.state(t).Peers[l.local.id].Markers)
-	newTraffic(t, ctx, prior.lo.V3BrokerChat, prior.hi.V3BrokerChat)
+	newTraffic(t, ctx, prior.lo.BrokerChat, prior.hi.BrokerChat)
 	newTraffic(t, ctx, x.chat, y.chat)
 }
 

@@ -14,19 +14,19 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3ReplacementTransaction(t *testing.T) {
+func TestReplacementTransaction(t *testing.T) {
 	a := require.New(t)
 	ctx := t.Context()
-	p := pairForBrokerV3(t, brokerOwnerV3(t))
+	p := pairForBroker(t, brokerOwner(t))
 	before, done, err := p.Ledger.CaptureDirectPair(ctx, p.pin)
 	a.NoError(err)
 	_, other, err := p.Ledger.ForContact(peerpin.Contact{2})
 	a.NoError(err)
-	id := syntheticV3Peer(t, 14)
+	id := syntheticPeer(t, 14)
 	_, err = other.Commit(ctx, pinSnapshot(t, other), id)
 	a.NoError(err)
 	a.ErrorIs(p.Ledger.Replace(ctx, p.pin, before, id), peerpin.ErrChanged)
-	next := syntheticV3Peer(t, 15)
+	next := syntheticPeer(t, 15)
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	a.ErrorIs(p.Ledger.Replace(canceled, p.pin, before, next), context.Canceled)
@@ -54,24 +54,24 @@ func TestV3ReplacementTransaction(t *testing.T) {
 	a.ErrorIs(p.Ledger.Replace(ctx, last, empty, next), peerpin.ErrChanged)
 }
 
-func TestV3ReplacementUncertain(t *testing.T) {
+func TestReplacementUncertain(t *testing.T) {
 	for _, abort := range []bool{false, true} {
 		a := require.New(t)
-		s, path, pass := testV3Writer(t)
-		o, err := newV3Owner(s, nil)
+		s, path, pass := testWriter(t)
+		o, err := newOwner(s, nil)
 		a.NoError(err)
-		p := pairForBrokerV3(t, o)
+		p := pairForBroker(t, o)
 		before, _, err := p.Ledger.CaptureDirectPair(t.Context(), p.pin)
 		a.NoError(err)
-		tx := pinTransaction{v3Database: s.db, errorAfterCommit: io.ErrUnexpectedEOF}
+		tx := pinTransaction{database: s.db, errorAfterCommit: io.ErrUnexpectedEOF}
 		if abort {
 			tx.abort = io.ErrUnexpectedEOF
 		}
 		s.db = tx
-		next := syntheticV3Peer(t, 40)
-		a.ErrorIs(p.Ledger.Replace(t.Context(), p.pin, before, next), ErrV3Uncertain)
-		a.ErrorIs(p.CheckBrokerOwner(), ErrV3Closed)
-		fresh, err := V3TestReopen(path, pass)
+		next := syntheticPeer(t, 40)
+		a.ErrorIs(p.Ledger.Replace(t.Context(), p.pin, before, next), ErrUncertain)
+		a.ErrorIs(p.CheckBrokerOwner(), ErrClosed)
+		fresh, err := TestReopen(path, pass)
 		a.NoError(err)
 		got := pinSnapshot(t, fresh.Pins)
 		if abort {

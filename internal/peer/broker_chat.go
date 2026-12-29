@@ -19,26 +19,26 @@ import (
 
 // Check ownership before taking a published result from the broker.
 // Bind repeats the decision on the consumed immutable match.
-func (o V3PeerOrder) Check(
-	attempt invitation.Attempt, side V3BrokerRole,
+func (o PeerOrder) Check(
+	attempt invitation.Attempt, side BrokerRole,
 ) error {
 	q := o.q
 	if q == nil || q.used.Load() || q.attempt != attempt ||
-		attempt == (invitation.Attempt{}) || V3BrokerRole(q.x.side) != side {
+		attempt == (invitation.Attempt{}) || BrokerRole(q.x.side) != side {
 		return ErrAssociation
 	}
 	return q.check(q.x.ctx, q.expected)
 }
 
-func (o V3PeerOrder) bind(
-	m V3BrokerMatch, side role,
-) (V3BrokerMatch, error) {
-	var zero V3BrokerMatch
-	if err := o.Check(m.Attempt, V3BrokerRole(side)); err != nil {
+func (o PeerOrder) bind(
+	m BrokerMatch, side role,
+) (BrokerMatch, error) {
+	var zero BrokerMatch
+	if err := o.Check(m.Attempt, BrokerRole(side)); err != nil {
 		return zero, err
 	}
 	q := o.q
-	if m.owner != nil || m.Role != V3BrokerRole(side) ||
+	if m.owner != nil || m.Role != BrokerRole(side) ||
 		m.Inviter != q.inviter || m.HasInviter != (side == dialer) ||
 		side == dialer && m.Expected != q.expected ||
 		side == listener && m.Expected != (attest.PublicIdentity{}) {
@@ -58,7 +58,7 @@ func (o V3PeerOrder) bind(
 	return m, nil
 }
 
-type V3BrokerChat struct {
+type BrokerChat struct {
 	routingSecret
 	r         records
 	id        sessionID
@@ -69,11 +69,11 @@ type V3BrokerChat struct {
 // Dial spends this order even if path setup fails. The broker callback
 // owns only dispatch and handoff. Release all broker jobs and locks
 // before entering the verifier or waiting for a peer response.
-func (o V3PeerOrder) Dial(
-	m V3BrokerMatch, target netip.AddrPort,
-	open func(context.Context, V3BrokerMatch) (V3BrokerStream, error),
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+func (o PeerOrder) Dial(
+	m BrokerMatch, target netip.AddrPort,
+	open func(context.Context, BrokerMatch) (BrokerStream, error),
+) (BrokerChat, error) {
+	var zero BrokerChat
 	if open == nil || !target.Addr().Is4() || target.Port() == 0 {
 		return zero, ErrAssociation
 	}
@@ -100,7 +100,7 @@ func (o V3PeerOrder) Dial(
 	return q.dial(*s.stream)
 }
 
-func (q *brokerPeerOrder) dial(s brokerStream) (V3BrokerChat, error) {
+func (q *brokerPeerOrder) dial(s brokerStream) (BrokerChat, error) {
 	x, w := q.x, s.wire
 	end, _ := x.ctx.Deadline()
 	closed := make(chan struct{})
@@ -125,9 +125,9 @@ func (q *brokerPeerOrder) dial(s brokerStream) (V3BrokerChat, error) {
 		} else {
 			_ = w.Close()
 		}
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
-	return V3BrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
+	return BrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
 }
 
 func (q *brokerPeerOrder) handshake(
@@ -149,12 +149,12 @@ func (q *brokerPeerOrder) handshake(
 
 // Register the waiter before installation and the single NAT kick.
 // No per-attempt goroutine calls the shared listener's Accept.
-func (o V3PeerOrder) Accept(
-	l V3BrokerListener, m V3BrokerMatch,
+func (o PeerOrder) Accept(
+	l BrokerListener, m BrokerMatch,
 	peer netip.AddrPort, end time.Time,
-	install func(context.Context, V3BrokerMatch) (udppath.BrokerSlot, error),
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+	install func(context.Context, BrokerMatch) (udppath.BrokerSlot, error),
+) (BrokerChat, error) {
+	var zero BrokerChat
 	if install == nil || end.IsZero() || !time.Now().Before(end) {
 		return zero, ErrAssociation
 	}
@@ -183,13 +183,13 @@ func (o V3PeerOrder) Accept(
 
 func (q *brokerPeerOrder) accept(
 	pool *admission, s brokerStream,
-) (V3BrokerChat, error) {
+) (BrokerChat, error) {
 	x := q.x
 	slot, err := pool.enter(x.ctx, incoming{
 		wire: s.wire, start: s.start, policy: q.policy(s.path),
 	})
 	if err != nil {
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
 	r, err := x.acceptPeer(slot, x.checkOptions())
 	// Only a fully written terminal Confirm returns Busy or Stop.
@@ -208,9 +208,9 @@ func (q *brokerPeerOrder) accept(
 		if r.recordState != nil {
 			r.interrupt()
 		}
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
-	return V3BrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
+	return BrokerChat{r: r.records, id: r.id, reading: new(atomic.Bool)}, nil
 }
 
 func (s *brokerStream) linger(slot *slot) {
@@ -244,14 +244,14 @@ func (s *slot) lingerRefusal(srtt int32) {
 	}
 }
 
-func (c V3BrokerChat) Send(data []byte) error {
+func (c BrokerChat) Send(data []byte) error {
 	if c.r.recordState == nil {
 		return ErrRetired
 	}
 	return c.r.send(chat, data)
 }
 
-func (c V3BrokerChat) Interrupt() {
+func (c BrokerChat) Interrupt() {
 	if c.r.recordState != nil {
 		c.r.interrupt()
 	}

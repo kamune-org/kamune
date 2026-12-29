@@ -9,11 +9,11 @@ import (
 
 // Test-only mutation without a winning channel. It must still retire
 // conflicting approvals and existing channels under this same lock.
-func (s *v3Store) commitService(
-	ctx context.Context, before v3ServiceRevision,
+func (s *profileStore) commitService(
+	ctx context.Context, before serviceRevision,
 	action servicepin.Action, id attest.PublicIdentity,
-) (v3ServiceRevision, error) {
+) (serviceRevision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.commitServiceLocked(ctx, before, action, id, &v3Decision{})
+	return s.commitServiceLocked(ctx, before, action, id, &serviceDecision{})
 }

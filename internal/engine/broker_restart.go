@@ -14,43 +14,43 @@ import (
 // protocol owner holds its channel lock across this call and retirement.
 // No received packet, uncertain operation or closed grant can mint it.
 // Possession permits one attempt at setup, never a registration.
-type V3BrokerRestart struct {
-	v3BrokerSecret
-	request *v3BrokerRestart
+type BrokerRestart struct {
+	brokerSecret
+	request *brokerRestart
 }
 
-type v3BrokerRestart struct {
-	old  *v3BrokerAuthority
+type brokerRestart struct {
+	old  *brokerAuthority
 	used atomic.Bool
 }
 
-func (a V3BrokerAuthority) SignalLoss(
-	ch V3BrokerChannel, id [32]byte,
-) (V3BrokerRestart, error) {
-	var zero V3BrokerRestart
+func (a BrokerAuthority) SignalLoss(
+	ch BrokerChannel, id [32]byte,
+) (BrokerRestart, error) {
+	var zero BrokerRestart
 	if _, err := a.Decide(ch, id); err != nil {
 		return zero, err
 	}
 	b := a.active
-	if ch.Role != V3Listen || !b.current.Associated() ||
+	if ch.Role != Listen || !b.current.Associated() ||
 		!b.restarting.CompareAndSwap(false, true) {
-		return zero, ErrV3Grant
+		return zero, ErrGrant
 	}
-	return V3BrokerRestart{request: &v3BrokerRestart{old: b}}, nil
+	return BrokerRestart{request: &brokerRestart{old: b}}, nil
 }
 
 // A new channel inherits no credentials or counters. Remember only
 // constraints on the socket, setup and channel identities. Retain no
 // chain of past activations.
-type v3BrokerPredecessor struct {
-	setup   *v3Ticket
+type brokerPredecessor struct {
+	setup   *serviceTicket
 	lost    <-chan struct{}
-	attempt V3BrokerAttempt
+	attempt BrokerAttempt
 	channel [16]byte
 }
 
-func (p *v3BrokerPredecessor) accepts(
-	next V3BrokerAttempt, lost <-chan struct{},
+func (p *brokerPredecessor) accepts(
+	next BrokerAttempt, lost <-chan struct{},
 ) bool {
 	if p == nil {
 		return true
@@ -65,14 +65,14 @@ func (p *v3BrokerPredecessor) accepts(
 // identity alone. Compare the original post-adoption pin, revision,
 // installation, endpoint association and open lifetime inside the
 // same transaction that issues the new automatic setup.
-func (r V3BrokerRestart) Begin(
-	ctx context.Context, retired V3BrokerGrant,
-) (V3BrokerSetup, error) {
-	var zero V3BrokerSetup
+func (r BrokerRestart) Begin(
+	ctx context.Context, retired BrokerGrant,
+) (BrokerSetup, error) {
+	var zero BrokerSetup
 	at := time.Now()
 	q, b := r.request, retired.binding
 	if q == nil || !q.used.CompareAndSwap(false, true) || b == nil {
-		return zero, ErrV3Grant
+		return zero, ErrGrant
 	}
 	old, s := q.old, b.store
 	s.mu.Lock()
@@ -80,7 +80,7 @@ func (r V3BrokerRestart) Begin(
 	if !b.activated || old.gate != &s.trust.gate ||
 		old.revoked != b.grant.done || old.channel != b.channel ||
 		!servicePathLost(old.revoked) || servicePathLost(old.lost) {
-		return zero, ErrV3Grant
+		return zero, ErrGrant
 	}
 	target := old.target
 	target.automatic = true
@@ -89,21 +89,21 @@ func (r V3BrokerRestart) Begin(
 		return zero, err
 	}
 	if p.before != old.current || p.before.Identity() != old.channel.Identity {
-		return zero, ErrV3ServiceTrust
+		return zero, ErrServiceTrust
 	}
-	if err = p.want.add(v3Expectation{pin: p.before.Identity()}); err != nil {
+	if err = p.want.add(expectation{pin: p.before.Identity()}); err != nil {
 		return zero, err
 	}
 	p.action = servicepin.Use
-	t, err := s.issue(ctx, p, v3Handshake, at)
+	t, err := s.issue(ctx, p, handshake, at)
 	if err != nil {
 		return zero, err
 	}
-	return V3BrokerSetup{
+	return BrokerSetup{
 		store: s, ticket: t,
-		restart: &v3BrokerPredecessor{
+		restart: &brokerPredecessor{
 			setup: old.setup, lost: old.lost,
-			attempt: old.channel.V3BrokerAttempt, channel: old.channel.Channel,
+			attempt: old.channel.BrokerAttempt, channel: old.channel.Channel,
 		},
 	}, nil
 }

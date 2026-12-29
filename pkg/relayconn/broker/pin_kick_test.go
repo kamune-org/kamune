@@ -35,10 +35,10 @@ func pinKickListener(t testing.TB) (inviting, *blocked) {
 	n := udptest.New()
 	s := serve(t, testSocket(t, n, serverAddr))
 	pc := &blocked{PacketConn: testSocket(t, n, clientAddr), allow: make(chan struct{}, 1), closed: make(chan struct{}), wake: make(chan struct{})}
-	owner, err := engine.V3TestMemory()
+	owner, err := engine.TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(owner.Close()) })
-	goal := pinTarget(t, s.local, engine.V3Listen)
+	goal := pinTarget(t, s.local, engine.Listen)
 	d := pinEndpoint(t, pinKickSocket{pc}, s.local, goal.Role)
 	p := pinOpen(t, d, pinBegin(t, owner.Brokers, goal, s.signer.Identity()))
 	a.NoError(p.automate())

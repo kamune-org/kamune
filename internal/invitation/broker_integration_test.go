@@ -37,13 +37,13 @@ func brokerDeployment(t testing.TB) (attest.PublicIdentity, [32]byte, serviceadd
 	return dep, id, endpoint
 }
 
-func TestV3PreviewOneUse(t *testing.T) {
+func TestPreviewOneUse(t *testing.T) {
 	a := require.New(t)
 	now := testTime().start
 	for _, id := range []string{"invite.tcp", "invite.udp"} {
 		var v example
 		a.NoError(json.Unmarshal(source(t, "invitations.json", id), &v))
-		preview, summary, err := V3Inspect(v.Expected.Link, now)
+		preview, summary, err := Inspect(v.Expected.Link, now)
 		a.NoError(err)
 		a.Equal(v.Expected.Expiry, summary.Expires)
 		a.Equal(v.Input.Endpoint, summary.Endpoint.String())
@@ -55,7 +55,7 @@ func TestV3PreviewOneUse(t *testing.T) {
 		_, _, err = imported(ctx, "", now)
 		a.ErrorIs(err, ErrLink)
 		for _, decline := range []bool{true, false} {
-			p, info, err := V3Inspect(v.Expected.Link, now)
+			p, info, err := Inspect(v.Expected.Link, now)
 			a.NoError(err)
 			if decline {
 				p.Discard()
@@ -66,7 +66,7 @@ func TestV3PreviewOneUse(t *testing.T) {
 	}
 }
 
-func TestV3BrokerInvitationInputs(t *testing.T) {
+func TestBrokerInvitationInputs(t *testing.T) {
 	a := require.New(t)
 	dep, id, endpoint := brokerDeployment(t)
 	now := testTime().start
@@ -75,14 +75,14 @@ func TestV3BrokerInvitationInputs(t *testing.T) {
 	// deployment and the earlier component token.
 	var udp example
 	a.NoError(json.Unmarshal(source(t, "invitations.json", "invite.udp"), &udp))
-	link, err := V3TestParseBroker(udp.Expected.Link, now)
+	link, err := TestParseBroker(udp.Expected.Link, now)
 	a.NoError(err)
 	target, err := link.Destination(now)
 	a.NoError(err)
 	a.Equal(endpoint, target.Endpoint)
 	a.Equal(unhex(t, udp.Input.Inviter, 32), target.Inviter[:])
 	a.Equal(int64(udp.Expected.Expiry), target.Until.Unix())
-	same, err := V3TestParseBroker(udp.Expected.Link, now)
+	same, err := TestParseBroker(udp.Expected.Link, now)
 	a.NoError(err)
 	defer same.Discard()
 	a.False(same.Attempt() == link.Attempt())
@@ -109,7 +109,7 @@ func TestV3BrokerInvitationInputs(t *testing.T) {
 	text, err := p.link()
 	p.discard()
 	a.NoError(err)
-	link, err = V3TestParseBroker(text, now)
+	link, err = TestParseBroker(text, now)
 	a.NoError(err)
 	got, err = link.Register(now, false, endpoint, dep, id)
 	a.NoError(err)
@@ -123,18 +123,18 @@ func TestV3BrokerInvitationInputs(t *testing.T) {
 	}
 }
 
-func TestV3BrokerShare(t *testing.T) {
+func TestBrokerShare(t *testing.T) {
 	a := require.New(t)
 	dep, id, endpoint := brokerDeployment(t)
 	now := testTime().start.Add(800 * time.Millisecond)
 	hard := now.Add(3599 * time.Second)
 	for _, expiry := range []uint64{0, epoch, epoch + 86401, ^uint64(0)} {
-		_, err := V3IssueBroker(now, hard, expiry, endpoint, [32]byte{})
+		_, err := IssueBroker(now, hard, expiry, endpoint, [32]byte{})
 		a.ErrorIs(err, ErrLifetime)
 	}
-	_, err := V3IssueBroker(now, now.Add(100*time.Millisecond), epoch+100, endpoint, [32]byte{})
+	_, err := IssueBroker(now, now.Add(100*time.Millisecond), epoch+100, endpoint, [32]byte{})
 	a.ErrorIs(err, ErrExpired)
-	offer, err := V3IssueBroker(now, hard, epoch+86400, endpoint, [32]byte{})
+	offer, err := IssueBroker(now, hard, epoch+86400, endpoint, [32]byte{})
 	a.NoError(err)
 	copyOfOffer := offer
 	defer offer.Discard()
@@ -172,7 +172,7 @@ func TestV3BrokerShare(t *testing.T) {
 	again, err := copyOfOffer.Share(now.Add(time.Second), sent.Clock, instance, expiry)
 	a.NoError(err)
 	a.True(raw == again)
-	copied, err := V3TestParseBroker(raw, now)
+	copied, err := TestParseBroker(raw, now)
 	a.NoError(err)
 	dial := copied
 	goal, err := dial.Destination(now)
@@ -197,7 +197,7 @@ func TestV3BrokerShare(t *testing.T) {
 	a.ErrorIs(err, ErrExpired)
 }
 
-func TestV3BrokerInvitationFailure(t *testing.T) {
+func TestBrokerInvitationFailure(t *testing.T) {
 	a := require.New(t)
 	now := testTime().start
 	dep, id, endpoint := brokerDeployment(t)
@@ -205,9 +205,9 @@ func TestV3BrokerInvitationFailure(t *testing.T) {
 	relay := testPayload(t, "tls://relay:443")
 	s, err := relay.link()
 	a.NoError(err)
-	_, err = V3TestParseBroker(s, now)
+	_, err = TestParseBroker(s, now)
 	a.ErrorIs(err, ErrLink)
-	_, err = V3IssueBroker(now, now.Add(time.Minute), epoch+120, relay.endpoint, [32]byte{})
+	_, err = IssueBroker(now, now.Add(time.Minute), epoch+120, relay.endpoint, [32]byte{})
 	a.ErrorIs(err, ErrLink)
 	link := testPayload(t, "udp://broker.example:2555")
 	s, err = link.link()
@@ -229,7 +229,7 @@ func TestV3BrokerInvitationFailure(t *testing.T) {
 		{now.Add(600 * time.Second), false, endpoint, dep, id, ErrExpired},
 		{now.Add(-time.Millisecond), false, endpoint, dep, id, ErrClock},
 	} {
-		imported, err := V3TestParseBroker(s, now)
+		imported, err := TestParseBroker(s, now)
 		a.NoError(err)
 		v, err := imported.Register(bad.at, bad.issue, bad.addr, bad.dep, bad.service)
 		a.ErrorIs(err, bad.cause)

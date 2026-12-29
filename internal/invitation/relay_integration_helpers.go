@@ -9,8 +9,8 @@ import (
 
 // Parse once before setup. Do not expose the credential to endpoint
 // selection or use either fingerprint as approval.
-func V3TestParseRelay(
+func TestParseRelay(
 	text string, now time.Time,
-) (V3RelayLink, V3RelayDestination, error) {
-	return V3ImportRelay(context.Background(), text, now)
+) (RelayLink, RelayDestination, error) {
+	return ImportRelay(context.Background(), text, now)
 }

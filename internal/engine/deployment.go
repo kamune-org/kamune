@@ -12,27 +12,27 @@ import (
 
 // Carry the application's exact approval across asynchronous scheduling.
 // A reviewed installation is never reconstructed from its latest revision.
-type V3ServiceReview struct {
-	store     *v3Store
-	ticket    atomic.Pointer[v3Ticket]
+type ServiceReview struct {
+	store     *profileStore
+	ticket    atomic.Pointer[serviceTicket]
 	candidate attest.PublicIdentity
 	before    servicepin.Snapshot
 	replace   bool
 }
 
-func (o V3Owner) ReviewService(
+func (o Owner) ReviewService(
 	before servicepin.Snapshot, candidate attest.PublicIdentity, replace bool,
-) (*V3ServiceReview, error) {
+) (*ServiceReview, error) {
 	if err := o.CheckBrokerOwner(); err != nil {
 		return nil, err
 	}
-	return &V3ServiceReview{store: o.Brokers.store, before: before,
+	return &ServiceReview{store: o.Brokers.store, before: before,
 		candidate: candidate, replace: replace}, nil
 }
 
 // Bind before DNS, dialing or releasing a credential. The engine then
 // rechecks this same snapshot through adoption under the store lock.
-func (r *V3ServiceReview) bind(s *v3Store, t *v3Ticket) error {
+func (r *ServiceReview) bind(s *profileStore, t *serviceTicket) error {
 	if r == nil {
 		return nil
 	}
@@ -44,38 +44,38 @@ func (r *V3ServiceReview) bind(s *v3Store, t *v3Ticket) error {
 		r.replace != (p.action == servicepin.Replace) ||
 		!r.ticket.CompareAndSwap(nil, t) {
 		s.retireRequest(t)
-		return ErrV3ServiceTrust
+		return ErrServiceTrust
 	}
 	return nil
 }
 
 // A broker can commit at Ready even if invitation registration then fails.
-func (r *V3ServiceReview) Committed() bool {
+func (r *ServiceReview) Committed() bool {
 	t := r.ticket.Load()
 	return t != nil && t.committed.Load()
 }
 
 // Only an explicitly selected new listening operation can replace a pin.
 // Keep the approved setup for the winning channel and its first RID.
-func (b V3Brokers) Issue(
-	ctx context.Context, t V3BrokerTarget, id attest.PublicIdentity,
-) (V3BrokerSetup, error) {
-	if t.Role != V3Listen || t.Automatic {
-		return V3BrokerSetup{}, ErrV3ServiceTrust
+func (b Brokers) Issue(
+	ctx context.Context, t BrokerTarget, id attest.PublicIdentity,
+) (BrokerSetup, error) {
+	if t.Role != Listen || t.Automatic {
+		return BrokerSetup{}, ErrServiceTrust
 	}
 	if t.Review == nil || !t.Review.replace {
 		return b.Begin(ctx, t, id)
 	}
 	q, err := b.Replace(ctx, t, id)
 	if err != nil {
-		return V3BrokerSetup{}, err
+		return BrokerSetup{}, err
 	}
 	setup, err := b.Approve(q, id)
 	if err == nil {
 		err = t.Review.bind(b.store, setup.ticket)
 	}
 	if err != nil {
-		return V3BrokerSetup{}, err
+		return BrokerSetup{}, err
 	}
 	return setup, nil
 }

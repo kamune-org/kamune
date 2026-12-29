@@ -40,7 +40,7 @@ func TestPinnedPairSignalingLoss(t *testing.T) {
 		a.ErrorIs(p.store.Ledger.Read(nil, func(*peerstate.Ledger) error {
 			t.Fatal("closed incognito store was readable")
 			return nil
-		}), engine.ErrV3Closed)
+		}), engine.ErrClosed)
 		fresh := pairingOwner(t, newChatStore(t))
 		a.False(fresh.id == p.id)
 		a.Zero(fresh.pin(t))
@@ -63,7 +63,7 @@ func TestPinnedPairRefusal(t *testing.T) {
 			a.True(yes.transfer(t, yes.decide(t, true), no).SameAttempt(no.step))
 			refusal := no.decide(t, false)
 			a.False(refusal.HasAttempt())
-			a.Equal(peer.V3PairDeclined, no.transfer(t, refusal, yes).Result())
+			a.Equal(peer.PairDeclined, no.transfer(t, refusal, yes).Result())
 			for _, s := range []*pairingSide{yes, no} {
 				a.Error(s.CommitPair(s.step))
 				_, err := s.AskToPair()

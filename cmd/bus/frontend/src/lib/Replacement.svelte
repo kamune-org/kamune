@@ -1,7 +1,7 @@
 <script lang="ts">
   import Fingerprint from './Fingerprint.svelte';
   import { onDestroy } from 'svelte';
-  import type { Replacement, V3Service } from './storage';
+  import type { Replacement, Service } from './storage';
 
   let {
     service,
@@ -9,7 +9,7 @@
     contact,
     done,
   }: {
-    service: V3Service;
+    service: Service;
     profile: string;
     contact: string;
     done: (replaced: boolean) => void;

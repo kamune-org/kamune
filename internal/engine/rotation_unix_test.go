@@ -12,17 +12,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3RotationProcessExit(t *testing.T) {
+func TestRotationProcessExit(t *testing.T) {
 	a := require.New(t)
 	old, next := []byte("before"), []byte("after")
 	const stopped = 42
 	if args := flag.Args(); len(args) == 3 && args[0] == "rotate" {
-		f, err := InspectV3File(args[2])
+		f, err := InspectFile(args[2])
 		a.NoError(err)
 		o, err := f.Open(old)
 		a.NoError(err)
-		_, err = f.rotate(t.Context(), &o, old, next, func(f *V3File) (*v3RotationStage, error) {
-			st, err := stageV3Rotation(f)
+		_, err = f.rotate(t.Context(), &o, old, next, func(f *File) (*rotationStage, error) {
+			st, err := stageRotation(f)
 			if err != nil {
 				return nil, err
 			}
@@ -44,9 +44,9 @@ func TestV3RotationProcessExit(t *testing.T) {
 	a.NoError(err)
 	for _, step := range []string{"staged", "published"} {
 		path := filepath.Join(t.TempDir(), "db")
-		id, err := createV3Store(path, old)
+		id, err := createStore(path, old)
 		a.NoError(err)
-		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestV3RotationProcessExit$", "--", "rotate", step, path)
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestRotationProcessExit$", "--", "rotate", step, path)
 		out, err := cmd.CombinedOutput()
 		var exit *exec.ExitError
 		a.ErrorAs(err, &exit, "%s", out)
@@ -55,23 +55,23 @@ func TestV3RotationProcessExit(t *testing.T) {
 		if step == "published" {
 			current, wrong = next, old
 		}
-		_, err = V3TestReopen(path, wrong)
+		_, err = TestReopen(path, wrong)
 		a.ErrorIs(err, ErrWrongPassphrase)
-		fresh, err := V3TestReopen(path, current)
+		fresh, err := TestReopen(path, current)
 		a.NoError(err)
 		a.Equal(id, fresh.Key.Identity())
 		a.NoError(fresh.Close())
 	}
 }
 
-func TestV3RotationRejectsLeafChange(t *testing.T) {
+func TestRotationRejectsLeafChange(t *testing.T) {
 	for _, target := range []string{"original", "staged"} {
 		a := require.New(t)
-		f, o, old := rotationV3Owner(t)
-		path := testV3File(f.path)
+		f, o, old := rotationOwner(t)
+		path := testFile(f.path)
 		var replaced string
-		_, err := f.rotate(t.Context(), &o, old, []byte("next"), func(f *V3File) (*v3RotationStage, error) {
-			st, err := stageV3Rotation(f)
+		_, err := f.rotate(t.Context(), &o, old, []byte("next"), func(f *File) (*rotationStage, error) {
+			st, err := stageRotation(f)
 			if err != nil {
 				return nil, err
 			}
@@ -87,7 +87,7 @@ func TestV3RotationRejectsLeafChange(t *testing.T) {
 			}
 			return st, nil
 		})
-		a.ErrorIs(err, ErrV3Changed)
+		a.ErrorIs(err, ErrChanged)
 		raw, err := os.ReadFile(replaced)
 		a.NoError(err)
 		a.Equal("untouched", string(raw))

@@ -15,49 +15,49 @@ import (
 
 // The sealed table reveals a count through its length. Slots are never reused.
 const (
-	v3MaxPins     = 32
-	v3ContactSize = len(peerpin.Contact{})
-	v3EntrySize   = v3ContactSize + 8 + attest.PublicIdentitySize
+	maxPins     = 32
+	contactSize = len(peerpin.Contact{})
+	entrySize   = contactSize + 8 + attest.PublicIdentitySize
 )
 
 var (
-	ErrV3Pins     = errors.New("invalid v3 peer pin table")
-	ErrV3PinLimit = errors.New("v3 peer pin table full")
+	ErrPins     = errors.New("invalid v3 peer pin table")
+	ErrPinLimit = errors.New("v3 peer pin table full")
 )
 
-func validV3PinSize(n int) bool {
-	const minSize = v3Overhead + 1
-	return n >= minSize && n <= minSize+v3MaxPins*v3EntrySize &&
-		(n-minSize)%v3EntrySize == 0
+func validPinSize(n int) bool {
+	const minSize = overhead + 1
+	return n >= minSize && n <= minSize+maxPins*entrySize &&
+		(n-minSize)%entrySize == 0
 }
 
-func (h v3Header) pinAD(local []byte) []byte {
+func (h storeHeader) pinAD(local []byte) []byte {
 	// ad builds a fresh buffer. No Bolt-backed slices survive the view.
 	return append(h.ad("pins", local), 1)
 }
 
-type v3PinCipher struct {
+type pinCipher struct {
 	cipher *enigma.Enigma
 	ad     []byte
 }
 
-type v3Pin struct {
+type peerPin struct {
 	identity attest.PublicIdentity
 	contact  peerpin.Contact
 	number   uint64
 }
 
-type v3PinTable []v3Pin
+type pinTable []peerPin
 
-func (t v3PinTable) find(c peerpin.Contact) (int, bool) {
-	return slices.BinarySearchFunc(t, c, func(p v3Pin, c peerpin.Contact) int {
+func (t pinTable) find(c peerpin.Contact) (int, bool) {
+	return slices.BinarySearchFunc(t, c, func(p peerPin, c peerpin.Contact) int {
 		return bytes.Compare(p.contact[:], c[:])
 	})
 }
 
 // Session and pairing rights follow the full identity. No two local
 // contacts may address the same relationship.
-func (t v3PinTable) contains(id attest.PublicIdentity) bool {
+func (t pinTable) contains(id attest.PublicIdentity) bool {
 	for i := range t {
 		if t[i].identity == id {
 			return true
@@ -68,67 +68,67 @@ func (t v3PinTable) contains(id attest.PublicIdentity) bool {
 
 // Stage in a new slice. In particular, an aborted incognito enrollment
 // must not move elements of the currently committed table.
-func (t v3PinTable) insert(pin v3Pin) (v3PinTable, error) {
+func (t pinTable) insert(pin peerPin) (pinTable, error) {
 	at, ok := t.find(pin.contact)
 	if ok || t.contains(pin.identity) {
 		return nil, peerpin.ErrChanged
 	}
-	if len(t) >= v3MaxPins {
-		return nil, ErrV3PinLimit
+	if len(t) >= maxPins {
+		return nil, ErrPinLimit
 	}
-	result := make(v3PinTable, len(t)+1)
+	result := make(pinTable, len(t)+1)
 	copy(result, t[:at])
 	result[at] = pin
 	copy(result[at+1:], t[at:])
 	return result, nil
 }
 
-func (p v3PinCipher) load(
+func (p pinCipher) load(
 	b *bolt.Bucket, local attest.PublicIdentity,
-) (v3PinTable, error) {
+) (pinTable, error) {
 	wire, err := local.MarshalBinary()
 	if err != nil {
-		return nil, ErrV3Pins
+		return nil, ErrPins
 	}
-	h := v3Header{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
+	h := storeHeader{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
 	if !bytes.Equal(p.ad, h.pinAD(wire)) {
-		return nil, ErrV3Pins
+		return nil, ErrPins
 	}
 	raw, err := p.cipher.DecryptWithAD(b.Get([]byte("pins")), p.ad)
 	if err != nil {
-		return nil, ErrV3Pins
+		return nil, ErrPins
 	}
 	defer clear(raw)
-	return parseV3Pins(raw, local)
+	return parsePins(raw, local)
 }
 
-func parseV3Pins(raw []byte, local attest.PublicIdentity) (v3PinTable, error) {
-	if len(raw) == 0 || raw[0] > v3MaxPins ||
-		len(raw) != 1+int(raw[0])*v3EntrySize {
-		return nil, ErrV3Pins
+func parsePins(raw []byte, local attest.PublicIdentity) (pinTable, error) {
+	if len(raw) == 0 || raw[0] > maxPins ||
+		len(raw) != 1+int(raw[0])*entrySize {
+		return nil, ErrPins
 	}
-	table := make(v3PinTable, int(raw[0]))
+	table := make(pinTable, int(raw[0]))
 	raw = raw[1:]
 	var previous peerpin.Contact
 	for i := range table {
-		contact := peerpin.Contact(raw[:v3ContactSize])
-		revision := binary.BigEndian.Uint64(raw[v3ContactSize:])
+		contact := peerpin.Contact(raw[:contactSize])
+		revision := binary.BigEndian.Uint64(raw[contactSize:])
 		if bytes.Compare(previous[:], contact[:]) >= 0 || revision == 0 {
-			return nil, ErrV3Pins
+			return nil, ErrPins
 		}
-		id, err := attest.ParsePublicIdentity(raw[v3ContactSize+8 : v3EntrySize])
+		id, err := attest.ParsePublicIdentity(raw[contactSize+8 : entrySize])
 		if err != nil || id == local || table[:i].contains(id) {
-			return nil, ErrV3Pins
+			return nil, ErrPins
 		}
-		table[i] = v3Pin{identity: id, contact: contact, number: revision}
+		table[i] = peerPin{identity: id, contact: contact, number: revision}
 		previous = contact
-		raw = raw[v3EntrySize:]
+		raw = raw[entrySize:]
 	}
 	return table, nil
 }
 
-func (p v3PinCipher) save(b *bolt.Bucket, table v3PinTable) error {
-	raw := make([]byte, 1+len(table)*v3EntrySize)
+func (p pinCipher) save(b *bolt.Bucket, table pinTable) error {
+	raw := make([]byte, 1+len(table)*entrySize)
 	defer clear(raw)
 	raw[0] = byte(len(table))
 	dst := raw[1:]
@@ -138,9 +138,9 @@ func (p v3PinCipher) save(b *bolt.Bucket, table v3PinTable) error {
 			return err
 		}
 		copy(dst, entry.contact[:])
-		binary.BigEndian.PutUint64(dst[v3ContactSize:], entry.number)
-		copy(dst[v3ContactSize+8:], wire)
-		dst = dst[v3EntrySize:]
+		binary.BigEndian.PutUint64(dst[contactSize:], entry.number)
+		copy(dst[contactSize+8:], wire)
+		dst = dst[entrySize:]
 	}
 	sealed := p.cipher.EncryptWithAD(raw, p.ad)
 	return b.Put([]byte("pins"), sealed)

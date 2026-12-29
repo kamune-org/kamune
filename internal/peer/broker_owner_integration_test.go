@@ -23,8 +23,8 @@ import (
 )
 
 type brokerPeerFixture struct {
-	V3BrokerPeers
-	store engine.V3Owner
+	BrokerPeers
+	store engine.Owner
 	id    attest.PublicIdentity
 }
 
@@ -41,18 +41,18 @@ func brokerPeerWithPairing(t testing.TB, pairing bool) brokerPeerFixture {
 func brokerPeerExpecting(t testing.TB, pairing bool, fault error) brokerPeerFixture {
 	t.Helper()
 	a := require.New(t)
-	s, err := engine.V3TestMemory()
+	s, err := engine.TestMemory()
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(s.Close()) })
 	return storedBrokerPeer(t, s, pairing, fault)
 }
 
-func storedBrokerPeer(t testing.TB, s engine.V3Owner, pairing bool, fault error) brokerPeerFixture {
+func storedBrokerPeer(t testing.TB, s engine.Owner, pairing bool, fault error) brokerPeerFixture {
 	t.Helper()
 	a := require.New(t)
-	open := V3TestOpenBrokerPeers
+	open := TestOpenBrokerPeers
 	if pairing {
-		open = V3OpenPairingBrokerPeers
+		open = OpenPairingBrokerPeers
 	}
 	owner, err := open(t.Context(), s)
 	a.NoError(err)
@@ -92,7 +92,7 @@ func brokerWitness(t testing.TB) invitation.Attempt {
 	endpoint, err := addr.Shared([32]byte{1})
 	a.NoError(err)
 	now := time.Now()
-	link, err := invitation.V3IssueBroker(now, now.Add(time.Minute), uint64(now.Unix()+30), endpoint, [32]byte{})
+	link, err := invitation.IssueBroker(now, now.Add(time.Minute), uint64(now.Unix()+30), endpoint, [32]byte{})
 	a.NoError(err)
 	defer link.Discard()
 	return link.Attempt()
@@ -100,16 +100,16 @@ func brokerWitness(t testing.TB) invitation.Attempt {
 
 func (p brokerPeerFixture) ticket(
 	t testing.TB, ctx context.Context, side role, want attest.PublicIdentity,
-	verifier V3BrokerVerifier,
-) (V3PeerOrder, V3BrokerMatch) {
+	verifier BrokerVerifier,
+) (PeerOrder, BrokerMatch) {
 	t.Helper()
 	a := require.New(t)
 	q, err := p.begin(ctx, side, want, verifier)
 	a.NoError(err)
-	o := V3PeerOrder{q: q}
+	o := PeerOrder{q: q}
 	t.Cleanup(o.Cancel)
 	q.attempt = brokerWitness(t)
-	m := brokerMatchExample(V3BrokerRole(side))
+	m := brokerMatchExample(BrokerRole(side))
 	m.Attempt = q.attempt
 	if side == dialer {
 		q.inviter, err = q.expected.PeerFingerprint()
@@ -120,14 +120,14 @@ func (p brokerPeerFixture) ticket(
 	return o, m
 }
 
-func refuseBrokerPeer(context.Context, V3BrokerComparison) error {
+func refuseBrokerPeer(context.Context, BrokerComparison) error {
 	return ErrVerification
 }
 
 func TestBrokerPeerOrderBinding(t *testing.T) {
 	a := require.New(t)
 	p := openBrokerFixture(t)
-	_, err := V3TestOpenBrokerPeers(t.Context(), p.store)
+	_, err := TestOpenBrokerPeers(t.Context(), p.store)
 	a.ErrorIs(err, ErrPinChanged)
 	ctx := brokerPeerCtx(t)
 	other := freshKey(t).Identity()
@@ -145,13 +145,13 @@ func TestBrokerPeerOrderBinding(t *testing.T) {
 		a.NoError(pending.Err())
 		a.ErrorIs(o.Check(wrong.Attempt, m.Role), ErrAssociation)
 		a.ErrorIs(alias.Check(m.Attempt, m.Role), ErrAssociation)
-		for _, edit := range []func(*V3BrokerMatch){
-			func(v *V3BrokerMatch) { v.HasInviter = !v.HasInviter },
-			func(v *V3BrokerMatch) { v.Inviter[0]++ },
-			func(v *V3BrokerMatch) { v.Role = 0 },
-			func(v *V3BrokerMatch) { v.Expected = p.id },
-			func(v *V3BrokerMatch) { v.Attempt = wrong.Attempt },
-			func(v *V3BrokerMatch) { v.owner = p.peers.mark },
+		for _, edit := range []func(*BrokerMatch){
+			func(v *BrokerMatch) { v.HasInviter = !v.HasInviter },
+			func(v *BrokerMatch) { v.Inviter[0]++ },
+			func(v *BrokerMatch) { v.Role = 0 },
+			func(v *BrokerMatch) { v.Expected = p.id },
+			func(v *BrokerMatch) { v.Attempt = wrong.Attempt },
+			func(v *BrokerMatch) { v.owner = p.peers.mark },
 		} {
 			bad := m
 			edit(&bad)
@@ -175,7 +175,7 @@ func TestBrokerPeerOrderBinding(t *testing.T) {
 		_, err = o.PendingContext()
 		a.ErrorIs(err, ErrAssociation)
 		alias.Cancel()
-		for _, v := range []any{p.V3BrokerPeers, o, o.q, m, V3BrokerComparison{Candidate: other}, V3BrokerChat{}} {
+		for _, v := range []any{p.BrokerPeers, o, o.q, m, BrokerComparison{Candidate: other}, BrokerChat{}} {
 			a.Equal("[redacted]", fmt.Sprintf("%#v", v))
 			a.Equal("[redacted]", slog.AnyValue(v).Resolve().String())
 			raw, err := json.Marshal(v)
@@ -225,13 +225,13 @@ func TestBrokerPeerCapacityAndShutdown(t *testing.T) {
 	ctx := brokerPeerCtx(t)
 	p := openBrokerFixture(t)
 	var zero attest.PublicIdentity
-	var first V3PeerOrder
+	var first PeerOrder
 	for i := range maxBrokerSetups {
 		q, err := p.begin(ctx, listener, zero, refuseBrokerPeer)
 		a.NoError(err)
 		q.drainOnCancel()
 		if i == 0 {
-			first = V3PeerOrder{q: q}
+			first = PeerOrder{q: q}
 		}
 	}
 	_, err := p.begin(ctx, listener, zero, refuseBrokerPeer)

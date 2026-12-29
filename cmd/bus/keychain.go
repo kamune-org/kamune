@@ -8,8 +8,8 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func v3Keys() client.V3Keychain {
-	return client.V3Keychain{
+func keys() client.Keychain {
+	return client.Keychain{
 		Get: keyring.Get, Set: keyring.Set,
 		Delete: func(service, account string) error {
 			err := keyring.Delete(service, account)

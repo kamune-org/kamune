@@ -13,7 +13,7 @@ import (
 	"github.com/kamune-org/kamune/internal/legacytest"
 )
 
-func storageBoundary(t *testing.T) *V3Profile {
+func storageBoundary(t *testing.T) *Profile {
 	t.Helper()
 	a := require.New(t)
 	home := t.TempDir()
@@ -28,40 +28,40 @@ func storageBoundary(t *testing.T) *V3Profile {
 	a.NoError(err)
 	stat, err := os.Stat(legacy)
 	a.NoError(err)
-	c := newClient(t, V3Keychain{
+	c := newClient(t, Keychain{
 		Get: func(string, string) (string, error) { t.Fatal("keychain lookup"); return "", nil },
 		Set: func(string, string, string) error { t.Fatal("keychain write"); return nil },
 	})
 	t.Setenv("KAMUNE_DB_PATH", legacy)
 	for _, path := range []string{"", legacy} {
-		for _, mode := range []V3Mode{V3Reopen, V3Create} {
-			_, err := c.Select(V3StorageRequest{Mode: mode, Path: path})
+		for _, mode := range []Mode{Reopen, Create} {
+			_, err := c.Select(StorageRequest{Mode: mode, Path: path})
 			a.Error(err)
 		}
 	}
 	// A method call on this injected backend would panic.
-	_, err = c.Select(V3StorageRequest{Backend: struct{ io.Closer }{}, Mode: V3Incognito})
-	a.ErrorIs(err, ErrV3Backend)
-	s, err := c.Select(V3StorageRequest{Mode: V3Incognito})
+	_, err = c.Select(StorageRequest{Backend: struct{ io.Closer }{}, Mode: Incognito})
+	a.ErrorIs(err, ErrBackend)
+	s, err := c.Select(StorageRequest{Mode: Incognito})
 	a.NoError(err)
 	a.Empty(s.Path())
 	first, err := s.Unlock(nil)
 	a.NoError(err)
-	s, err = c.Select(V3StorageRequest{Mode: V3Incognito})
+	s, err = c.Select(StorageRequest{Mode: Incognito})
 	a.NoError(err)
 	second, err := s.Unlock(nil)
 	a.NoError(err)
 	a.NotEqual(first.Identity(), second.Identity())
-	a.ErrorIs(c.Remember(second, []byte("pass")), ErrV3Selection)
+	a.ErrorIs(c.Remember(second, []byte("pass")), ErrSelection)
 	t.Setenv("KAMUNE_DB_PATH", "")
-	_, err = c.Select(V3StorageRequest{Mode: V3Reopen})
+	_, err = c.Select(StorageRequest{Mode: Reopen})
 	a.ErrorIs(err, os.ErrNotExist)
 	a.Same(second, c.Active())
-	s, err = c.Select(V3StorageRequest{Mode: V3Create})
+	s, err = c.Select(StorageRequest{Mode: Create})
 	a.NoError(err)
 	a.Equal(filepath.Join(home, ".config", "kamune-v3", "db"), s.Path())
 	_, err = s.Unlock(nil)
-	a.ErrorIs(err, ErrV3Passphrase)
+	a.ErrorIs(err, ErrPassphrase)
 	a.NoDirExists(filepath.Dir(s.Path()))
 	fresh, err := s.Unlock([]byte("synthetic"))
 	a.NoError(err)
@@ -77,11 +77,11 @@ func storageBoundary(t *testing.T) *V3Profile {
 	return fresh
 }
 
-func TestV3ClientExclusiveCreation(t *testing.T) {
+func TestClientExclusiveCreation(t *testing.T) {
 	a := require.New(t)
-	c := newClient(t, V3Keychain{})
+	c := newClient(t, Keychain{})
 	path := filepath.Join(t.TempDir(), "db")
-	s, err := c.Select(V3StorageRequest{Mode: V3Create, Path: path})
+	s, err := c.Select(StorageRequest{Mode: Create, Path: path})
 	a.NoError(err)
 	a.NoError(os.WriteFile(path, []byte("occupied"), 0600))
 	_, err = s.Unlock([]byte("synthetic"))
@@ -92,28 +92,28 @@ func TestV3ClientExclusiveCreation(t *testing.T) {
 	a.Nil(c.Active())
 }
 
-func TestV3KeychainFailureLeavesStoreOpen(t *testing.T) {
+func TestKeychainFailureLeavesStoreOpen(t *testing.T) {
 	a := require.New(t)
 	calls := 0
-	c := newClient(t, V3Keychain{
+	c := newClient(t, Keychain{
 		Set: func(string, string, string) error { calls++; return os.ErrPermission },
 		Get: func(string, string) (string, error) { return "wrong", nil },
 	})
 	path := filepath.Join(t.TempDir(), "saved")
-	s, err := c.Select(V3StorageRequest{Mode: V3Create, Path: path})
+	s, err := c.Select(StorageRequest{Mode: Create, Path: path})
 	a.NoError(err)
 	_, err = c.Submit(s.ID(), nil, true, false)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	ready, err := c.Submit(s.ID(), []byte("synthetic"), false, true)
 	a.NoError(err)
 	a.False(ready.Saved)
 	a.Equal(1, calls)
 	p := c.Active()
 	a.NotNil(p)
-	again, err := c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	again, err := c.Select(StorageRequest{Mode: Reopen, Path: path})
 	a.NoError(err)
 	_, err = c.Submit(again.ID(), nil, true, false)
-	a.ErrorIs(err, ErrV3Unlock)
+	a.ErrorIs(err, ErrUnlock)
 	a.Same(p, c.Active())
 	a.Equal(1, calls)
 	got, err := c.Submit(again.ID(), []byte("synthetic"), false, false)

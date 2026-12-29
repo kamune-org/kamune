@@ -19,24 +19,24 @@ import (
 // Prototype limits for the separate local client leaf. Reserve space
 // for settings even when no more whole messages fit.
 const (
-	v3HistoryLimit = 256 << 10
-	v3ClientLimit  = v3HistoryLimit + 8192 + v3RoutesLimit
-	v3MessageLimit = 1024
+	historyLimit = 256 << 10
+	clientLimit  = historyLimit + 8192 + routesLimit
+	messageLimit = 1024
 )
 
 var (
-	ErrV3Client      = errors.New("invalid v3 client data")
-	ErrV3HistoryFull = errors.New("history full, message not saved")
+	ErrClient      = errors.New("invalid v3 client data")
+	ErrHistoryFull = errors.New("history full, message not saved")
 )
 
-type V3Settings struct {
+type Settings struct {
 	LocalName      string `json:"local_name"`
 	Theme          string `json:"theme"`
 	LogLevel       string `json:"log_level"`
 	DisableHistory bool   `json:"disable_history"`
 }
 
-func (v V3Settings) Valid() bool {
+func (v Settings) Valid() bool {
 	if len(v.LocalName) > 128 || !utf8.ValidString(v.LocalName) {
 		return false
 	}
@@ -59,7 +59,7 @@ func (v V3Settings) Valid() bool {
 
 // The order of this slice is authoritative, even if a clock goes
 // backwards. The remote timestamp is for presentation only.
-type V3Message struct {
+type Message struct {
 	Stored time.Time `json:"stored"`
 	Sent   time.Time `json:"sent"`
 	Data   []byte    `json:"data"`
@@ -67,65 +67,65 @@ type V3Message struct {
 	Local  bool      `json:"local"`
 }
 
-type v3Thread struct {
+type thread struct {
 	ID       peerstate.ID
 	Identity []byte
-	Messages []V3Message
+	Messages []Message
 	Contact  peerpin.Contact
 	Revision uint64
 	Created  int64
 }
 
-type v3ClientData struct {
-	History  []v3Thread
-	Routes   []v3RoutePreference `json:",omitempty"`
-	Settings [3]V3Settings
+type clientData struct {
+	History  []thread
+	Routes   []routePreference `json:",omitempty"`
+	Settings [3]Settings
 }
 
-func (d *v3ClientData) discard() {
+func (d *clientData) discard() {
 	for _, thread := range d.History {
 		for _, m := range thread.Messages {
 			clear(m.Data)
 		}
 	}
-	*d = v3ClientData{}
+	*d = clientData{}
 }
 
-func (d *v3ClientData) encode() ([]byte, error) {
+func (d *clientData) encode() ([]byte, error) {
 	// Reserve the same space for settings regardless of current values.
 	body, err := json.Marshal(d.History)
 	if err != nil {
 		return nil, err
 	}
 	clear(body)
-	if len(body) > v3HistoryLimit {
-		return nil, ErrV3HistoryFull
+	if len(body) > historyLimit {
+		return nil, ErrHistoryFull
 	}
 	return json.Marshal(d)
 }
 
-func (h v3Header) clientAD(wire []byte) []byte {
+func (h storeHeader) clientAD(wire []byte) []byte {
 	return append(h.ad("client", wire), 1)
 }
 
-func (p v3PinCipher) loadClient(
+func (p pinCipher) loadClient(
 	b *bolt.Bucket, ad []byte, local attest.PublicIdentity,
-) (v3ClientData, error) {
-	var d v3ClientData
+) (clientData, error) {
+	var d clientData
 	raw, err := p.cipher.DecryptWithAD(b.Get([]byte("client")), ad)
 	if err != nil {
-		return d, ErrV3Client
+		return d, ErrClient
 	}
 	defer clear(raw)
 	err = json.Unmarshal(raw, &d, json.RejectUnknownMembers(true))
 	if err != nil || !d.valid(local, raw) {
 		d.discard()
-		return d, ErrV3Client
+		return d, ErrClient
 	}
 	return d, nil
 }
 
-func (d *v3ClientData) valid(local attest.PublicIdentity, raw []byte) bool {
+func (d *clientData) valid(local attest.PublicIdentity, raw []byte) bool {
 	if !validRoutes(d.Routes) {
 		return false
 	}
@@ -150,7 +150,7 @@ func (d *v3ClientData) valid(local attest.PublicIdentity, raw []byte) bool {
 			owner = m.Owner
 		}
 	}
-	if n > v3MessageLimit {
+	if n > messageLimit {
 		return false
 	}
 	encoded, err := d.encode()
@@ -158,23 +158,23 @@ func (d *v3ClientData) valid(local attest.PublicIdentity, raw []byte) bool {
 	return err == nil && bytes.Equal(encoded, raw)
 }
 
-func (p v3PinCipher) saveClient(
+func (p pinCipher) saveClient(
 	b *bolt.Bucket, local attest.PublicIdentity, raw []byte,
 ) error {
 	wire, err := local.MarshalBinary()
 	if err != nil {
 		return err
 	}
-	h := v3Header{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
+	h := storeHeader{id: b.Get([]byte("id")), salt: b.Get([]byte("salt"))}
 	return b.Put([]byte("client"), p.cipher.EncryptWithAD(raw, h.clientAD(wire)))
 }
 
 // Never mutate a published slice when staging an append.
-func (d *v3ClientData) appendChat(
-	pin peerpin.Revision, s *peerstate.Entry, m V3Message,
+func (d *clientData) appendChat(
+	pin peerpin.Revision, s *peerstate.Entry, m Message,
 ) error {
-	if len(m.Data) > v3HistoryLimit {
-		return ErrV3HistoryFull
+	if len(m.Data) > historyLimit {
+		return ErrHistoryFull
 	}
 	id, err := pin.Identity.MarshalBinary()
 	if err != nil {
@@ -188,16 +188,16 @@ func (d *v3ClientData) appendChat(
 			index = i
 		}
 	}
-	if n >= v3MessageLimit {
-		return ErrV3HistoryFull
+	if n >= messageLimit {
+		return ErrHistoryFull
 	}
 	m.Owner = s.Owner
 	m.Data = append([]byte{}, m.Data...)
 	d.History = slices.Clone(d.History)
 	if index < 0 {
-		d.History = append(d.History, v3Thread{
+		d.History = append(d.History, thread{
 			Identity: id, Contact: pin.Contact, Revision: pin.Number,
-			ID: s.ID, Created: s.Created.UTC(), Messages: []V3Message{m},
+			ID: s.ID, Created: s.Created.UTC(), Messages: []Message{m},
 		})
 	} else {
 		t := &d.History[index]
@@ -208,14 +208,14 @@ func (d *v3ClientData) appendChat(
 
 // Hold the same writer lock as ledger transitions. The client image
 // has no authority over the ledger, service book or pin revisions.
-func (s *v3Context) saveClient(next v3ClientData) error {
+func (s *storeContext) saveClient(next clientData) error {
 	raw, err := next.encode()
 	if err != nil {
 		return err
 	}
 	defer clear(raw)
-	if len(raw) > v3ClientLimit {
-		return ErrV3HistoryFull
+	if len(raw) > clientLimit {
+		return ErrHistoryFull
 	}
 	if s.db != nil {
 		var image [32]byte
@@ -229,13 +229,13 @@ func (s *v3Context) saveClient(next v3ClientData) error {
 			if err = s.pins.saveClient(b, s.key.Identity(), raw); err != nil {
 				return err
 			}
-			image = v3Image(b)
+			image = storeImage(b)
 			committing = true
 			return nil
 		})
 		if err != nil {
 			if committing {
-				return errors.Join(ErrV3Uncertain, err, s.closeLocked())
+				return errors.Join(ErrUncertain, err, s.closeLocked())
 			}
 			return err
 		}

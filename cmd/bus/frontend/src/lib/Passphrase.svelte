@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { V3Service } from './storage';
+  import type { Service } from './storage';
 
-  let { service, profile, reopen }: { service: V3Service; profile: string; reopen: () => void } =
+  let { service, profile, reopen }: { service: Service; profile: string; reopen: () => void } =
     $props();
   let pending = $state(false);
   let locked = $state(false);

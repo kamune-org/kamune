@@ -13,7 +13,7 @@ import (
 // An original selection waiting for an explicitly requested fresh
 // setup. The broker must separately establish that the old standing
 // registration was live at local signaling loss. No RID or order.
-type V3BrokerRestore struct {
+type BrokerRestore struct {
 	routingSecret
 	request *brokerRestore
 }
@@ -21,14 +21,14 @@ type V3BrokerRestore struct {
 type brokerRestore struct {
 	routingSecret
 	choice *brokerRouteChoice
-	watch  V3BrokerRouteWatch
+	watch  BrokerRouteWatch
 	spent  atomic.Bool
 }
 
-func (r V3BrokerRoute) PrepareRestore(
-	ctx context.Context, local V3BrokerPeers, loss engine.V3BrokerRestart,
-) (V3BrokerRestore, error) {
-	var zero V3BrokerRestore
+func (r BrokerRoute) PrepareRestore(
+	ctx context.Context, local BrokerPeers, loss engine.BrokerRestart,
+) (BrokerRestore, error) {
+	var zero BrokerRestore
 	c := r.choice
 	end, ok := ctx.Deadline()
 	if !ok || c == nil || local.peers == nil || c.peers != local.peers {
@@ -55,12 +55,12 @@ func (r V3BrokerRoute) PrepareRestore(
 	if err := w.CheckAt(time.Now()); err != nil {
 		return zero, err
 	}
-	return V3BrokerRestore{request: &brokerRestore{choice: c, watch: w}}, nil
+	return BrokerRestore{request: &brokerRestore{choice: c, watch: w}}, nil
 }
 
-func (r V3BrokerRestore) Watch() V3BrokerRouteWatch {
+func (r BrokerRestore) Watch() BrokerRouteWatch {
 	if r.request == nil {
-		return V3BrokerRouteWatch{}
+		return BrokerRouteWatch{}
 	}
 	return r.request.watch
 }
@@ -68,11 +68,11 @@ func (r V3BrokerRestore) Watch() V3BrokerRouteWatch {
 // Spend once, including on failure. Only the original owner and caller
 // can take the new choice. Keep its activation independent of the old
 // grant while sharing the original local preference.
-func (r V3BrokerRestore) Rebind(
-	ctx context.Context, local V3BrokerPeers, a engine.V3BrokerAuthority,
-	ch engine.V3BrokerChannel, id [32]byte,
-) (V3BrokerRoute, error) {
-	var zero V3BrokerRoute
+func (r BrokerRestore) Rebind(
+	ctx context.Context, local BrokerPeers, a engine.BrokerAuthority,
+	ch engine.BrokerChannel, id [32]byte,
+) (BrokerRoute, error) {
+	var zero BrokerRoute
 	q := r.request
 	if q == nil || !q.spent.CompareAndSwap(false, true) {
 		return zero, ErrAssociation
@@ -102,7 +102,7 @@ func (r V3BrokerRestore) Rebind(
 	if err := q.watch.CheckAt(time.Now()); err != nil {
 		return zero, err
 	}
-	return V3BrokerRoute{choice: &brokerRouteChoice{
+	return BrokerRoute{choice: &brokerRouteChoice{
 		peers: c.peers, ownerDone: c.ownerDone, brokerPreference: c.brokerPreference,
 		pin: c.pin, pair: pair, deployment: c.deployment, role: c.role,
 	}}, nil

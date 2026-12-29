@@ -15,52 +15,52 @@ import (
 
 // Race a local acceptance with another commit before the asynchronous
 // worker obtains its wire ticket. No later revision can borrow approval.
-func TestV3ReviewedDeployment(t *testing.T) {
+func TestReviewedDeployment(t *testing.T) {
 	a := require.New(t)
-	o, err := V3TestMemory()
+	o, err := TestMemory()
 	a.NoError(err)
 	defer func() { a.NoError(o.Close()) }()
 	s := o.Brokers.store
 	ctx := t.Context()
 	ref := servicepin.Installation{1}
-	rt := V3RelayTarget{Address: targetV3(t, serviceaddr.Relay).address,
+	rt := RelayTarget{Address: testTarget(t, serviceaddr.Relay).address,
 		Installation: ref, Mode: relaywire.Create}
-	bt := V3BrokerTarget{Address: targetV3(t, serviceaddr.Broker).address,
-		Installation: ref, Role: V3Listen}
+	bt := BrokerTarget{Address: testTarget(t, serviceaddr.Broker).address,
+		Installation: ref, Role: Listen}
 	until := uint64(time.Now().Unix() + 120)
-	one, two, three := syntheticV3Peer(t, 14), syntheticV3Peer(t, 15), syntheticV3Peer(t, 16)
-	before := serviceReadV3(t, s, ref, rt.Address.Key())
+	one, two, three := syntheticPeer(t, 14), syntheticPeer(t, 15), syntheticPeer(t, 16)
+	before := serviceRead(t, s, ref, rt.Address.Key())
 	rt.Review, err = o.ReviewService(before.Snapshot, one, false)
 	a.NoError(err)
-	first := serviceEditV3(t, s, before, servicepin.Enroll, one)
+	first := serviceEdit(t, s, before, servicepin.Enroll, one)
 	_, err = o.Relays().Issue(ctx, rt, one, until)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	a.False(rt.Review.Committed())
 
-	view := serviceReadV3(t, s, ref, bt.Address.Key())
+	view := serviceRead(t, s, ref, bt.Address.Key())
 	a.False(view.Associated())
 	bt.Review, err = o.ReviewService(view.Snapshot, two, true)
 	a.NoError(err)
 	rt.Review, err = o.ReviewService(first.Snapshot, two, true)
 	a.NoError(err)
-	second := serviceEditV3(t, s, first, servicepin.Replace, three)
-	serviceEditV3(t, s, second, servicepin.Replace, one)
+	second := serviceEdit(t, s, first, servicepin.Replace, three)
+	serviceEdit(t, s, second, servicepin.Replace, one)
 	for range 2 {
 		_, err = o.Relays().Issue(ctx, rt, two, until)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		_, err = o.Brokers.Issue(ctx, bt, two)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 	}
 	a.False(rt.Review.Committed())
 	a.False(bt.Review.Committed())
-	fresh := serviceReadV3(t, s, ref, bt.Address.Key())
+	fresh := serviceRead(t, s, ref, bt.Address.Key())
 	bt.Review, err = o.ReviewService(fresh.Snapshot, two, true)
 	a.NoError(err)
 	firstAttempt, err := o.Brokers.Issue(ctx, bt, two)
 	a.NoError(err)
 	firstAttempt.Cancel()
 	_, err = o.Brokers.Issue(ctx, bt, two)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	a.False(bt.Review.Committed())
 	a.Empty(s.trust.pending)
 }

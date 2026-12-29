@@ -22,7 +22,7 @@ func (m *managedChat) revoke(t testing.TB) {
 func openCheck(t testing.TB, x, y *managedChat, left, right string) {
 	t.Helper()
 	request := func(m *managedChat, purpose, addr string, listen bool) {
-		m.h = m.ui.Open(client.V3ChatRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
+		m.h = m.ui.Open(client.ChatRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
 			Listen: listen, Address: addr, Pairing: purpose})
 	}
 	request(x, left, "127.0.0.1:0", true)
@@ -35,13 +35,13 @@ func (m *managedChat) approveRecovery(t *testing.T) {
 	a := require.New(t)
 	q := m.next(t, "recovery_request")
 	a.NotEmpty(q.Peer)
-	a.ErrorIs(m.command("approve_pair", q.RequestID), client.ErrV3Chat)
-	a.ErrorIs(m.command("approve_recheck", q.RequestID), client.ErrV3Selection)
+	a.ErrorIs(m.command("approve_pair", q.RequestID), client.ErrChat)
+	a.ErrorIs(m.command("approve_recheck", q.RequestID), client.ErrSelection)
 	a.NoError(m.command("approve_recovery", q.RequestID))
-	a.ErrorIs(m.command("approve_recovery", q.RequestID), client.ErrV3Selection)
+	a.ErrorIs(m.command("approve_recovery", q.RequestID), client.ErrSelection)
 }
 
-func TestV3Recovery(t *testing.T) {
+func TestRecovery(t *testing.T) {
 	for _, reverse := range []bool{true, false} {
 		a := require.New(t)
 		x, y := pairedClients(t)
@@ -60,7 +60,7 @@ func TestV3Recovery(t *testing.T) {
 		a.NoError(x.command("replace_pair", ""))
 		for _, m := range []managedChat{x, y} {
 			q := m.next(t, "replace_request")
-			a.ErrorIs(m.command("approve_pair", q.RequestID), client.ErrV3Selection)
+			a.ErrorIs(m.command("approve_pair", q.RequestID), client.ErrSelection)
 			a.NoError(m.command("approve_replace", q.RequestID))
 		}
 		x.next(t, "paired")
@@ -78,7 +78,7 @@ func TestV3Recovery(t *testing.T) {
 	}
 }
 
-func TestV3RecoveryRestrictions(t *testing.T) {
+func TestRecoveryRestrictions(t *testing.T) {
 	t.Run("wrong request", func(t *testing.T) {
 		x, y := pairedClients(t)
 		openCheck(t, &x, &y, "recovery", "")
@@ -120,34 +120,34 @@ func TestV3RecoveryRestrictions(t *testing.T) {
 		y.approveRecovery(t)
 		x.ui.Verify()
 		fresh := x.next(t, "recovery_request")
-		a.ErrorIs(x.command("approve_recovery", q.RequestID), client.ErrV3Selection)
+		a.ErrorIs(x.command("approve_recovery", q.RequestID), client.ErrSelection)
 		x.revoke(t)
-		a.ErrorIs(x.command("approve_recovery", fresh.RequestID), client.ErrV3Chat)
+		a.ErrorIs(x.command("approve_recovery", fresh.RequestID), client.ErrChat)
 	})
 	t.Run("no prior or discovery", func(t *testing.T) {
 		a := require.New(t)
 		x, _ := pairedClients(t)
-		r := client.V3ChatRequest{ProfileID: x.h.ProfileID, ContactID: x.h.ContactID, Pairing: "recovery", Listen: true, Address: "127.0.0.1:0"}
+		r := client.ChatRequest{ProfileID: x.h.ProfileID, ContactID: x.h.ContactID, Pairing: "recovery", Listen: true, Address: "127.0.0.1:0"}
 		r.Previous = x.h.ChatID
 		_, err := x.c.StartChat(r)
-		a.ErrorIs(err, client.ErrV3Request)
+		a.ErrorIs(err, client.ErrRequest)
 		r.Previous, r.RelayInstallation = "", x.h.ContactID
 		_, err = x.c.StartChat(r)
-		a.ErrorIs(err, client.ErrV3Request)
+		a.ErrorIs(err, client.ErrRequest)
 		r.RelayInstallation, r.Pairing = "", "automatic"
 		_, err = x.c.StartChat(r)
-		a.ErrorIs(err, client.ErrV3Request)
+		a.ErrorIs(err, client.ErrRequest)
 		r.Pairing, r.ContactID = "recovery", "10101010101010101010101010101010"
 		_, err = x.c.StartChat(r)
 		a.Error(err)
 	})
 }
 
-func TestV3RecoveryInterruptedBeforeReplacement(t *testing.T) {
+func TestRecoveryInterruptedBeforeReplacement(t *testing.T) {
 	a := require.New(t)
 	x, y := pairedClients(t)
 	x.revoke(t)
-	r := client.V3ChatRequest{ProfileID: x.h.ProfileID, ContactID: x.h.ContactID, Pairing: "recovery", Listen: true, Address: "127.0.0.1:0"}
+	r := client.ChatRequest{ProfileID: x.h.ProfileID, ContactID: x.h.ContactID, Pairing: "recovery", Listen: true, Address: "127.0.0.1:0"}
 	x.h = x.ui.Open(r)
 	addr, cut := clienttest.Forward(t, t.Context(), x.h.Address)
 	r.ProfileID, r.ContactID, r.Address, r.Listen = y.h.ProfileID, y.h.ContactID, addr, false
@@ -172,13 +172,13 @@ func TestV3RecoveryInterruptedBeforeReplacement(t *testing.T) {
 	x.next(t, "closed")
 	y.next(t, "closed")
 	for _, m := range []managedChat{x, y} {
-		_, err := m.c.StartChat(client.V3ChatRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
+		_, err := m.c.StartChat(client.ChatRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,
 			Previous: m.h.ChatID, Address: "127.0.0.1:0", Listen: true})
-		a.ErrorIs(err, client.ErrV3Chat)
+		a.ErrorIs(err, client.ErrChat)
 	}
 }
 
-func TestV3MatchingRecheck(t *testing.T) {
+func TestMatchingRecheck(t *testing.T) {
 	a := require.New(t)
 	x, y := pairedClients(t)
 	client.LosePairCheck(t, x.c.Active(), x.h.ContactID)
@@ -186,7 +186,7 @@ func TestV3MatchingRecheck(t *testing.T) {
 		openCheck(t, &x, &y, "recheck", "recheck")
 		x.ui.Verify()
 		q := x.next(t, "recheck_request")
-		a.ErrorIs(x.command("approve_recovery", q.RequestID), client.ErrV3Selection)
+		a.ErrorIs(x.command("approve_recovery", q.RequestID), client.ErrSelection)
 		if approve {
 			a.NoError(x.command("approve_recheck", q.RequestID))
 			a.True(x.next(t, "new").Paired)

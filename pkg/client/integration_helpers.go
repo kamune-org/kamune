@@ -7,8 +7,8 @@ import (
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
 
-func (p *V3Profile) Prompts() *peerprompt.Scope { return p.app.Prompts() }
+func (p *Profile) Prompts() *peerprompt.Scope { return p.app.Prompts() }
 
-func (p *V3Profile) ForContact(ref [16]byte) (*peer.V3Application, error) {
+func (p *Profile) ForContact(ref [16]byte) (*peer.Application, error) {
 	return p.app.ForContact(ref)
 }

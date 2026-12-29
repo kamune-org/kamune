@@ -20,10 +20,10 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-//go:embed frontend/tests/dist/profile-bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service.ts
+//go:embed frontend/tests/dist/profile-bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/service.ts
 var offlineBindings string
 
-func TestV3ProfileWindow(t *testing.T) {
+func TestProfileWindow(t *testing.T) {
 	a := require.New(t)
 	daemon := clienttest.ProfileBinary(t, "daemon")
 	old := clienttest.LegacyProfile(t)
@@ -36,7 +36,7 @@ func TestV3ProfileWindow(t *testing.T) {
 	a.NoError(err)
 	a.Len(opts.Services, 1)
 	service := opts.Services[0]
-	v := service.Instance().(*window.V3Service)
+	v := service.Instance().(*window.Service)
 	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
 	application.New(opts)
 	page := httptest.NewRecorder()
@@ -53,7 +53,7 @@ func TestV3ProfileWindow(t *testing.T) {
 		a.NoError(err)
 		method := bindings.GetByID(uint32(id))
 		a.NotNil(method)
-		a.Equal(reflect.TypeOf(v).Elem().PkgPath()+".V3Service."+m[1], method.FQN)
+		a.Equal(reflect.TypeOf(v).Elem().PkgPath()+".Service."+m[1], method.FQN)
 		calls[m[1]] = method
 	}
 	a.Len(calls, 3)
@@ -80,7 +80,7 @@ func TestV3ProfileWindow(t *testing.T) {
 	selectDB := func() string {
 		value, err := call("Select", "reopen", path)
 		a.NoError(err)
-		return value.(window.V3Choice).ID
+		return value.(window.Choice).ID
 	}
 	id := selectDB()
 	_, err = call("Cancel", id)
@@ -92,7 +92,7 @@ func TestV3ProfileWindow(t *testing.T) {
 	a.Error(err)
 	value, err := call("Submit", id, pass, false, false)
 	a.NoError(err)
-	ready := value.(client.V3Ready)
+	ready := value.(client.Ready)
 	a.NotEqual(first.ProfileID, ready.ProfileID)
 	a.Equal(first.OwnFingerprint, ready.OwnFingerprint)
 	a.NoError(v.ServiceShutdown())

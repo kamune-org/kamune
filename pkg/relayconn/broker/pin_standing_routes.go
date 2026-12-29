@@ -15,16 +15,16 @@ import (
 // separately. Never acquire a channel, path or peer lock under mu.
 type pinListenerBook struct {
 	redacted
-	standing map[peer.V3BrokerListenerKey]*pinStandingSeat
-	singles  map[*pinRoutePath]peer.V3BrokerListenerKey
+	standing map[peer.BrokerListenerKey]*pinStandingSeat
+	singles  map[*pinRoutePath]peer.BrokerListenerKey
 	credits  chan struct{}
 	mu       sync.Mutex
 }
 
 func newListenerBook() pinListenerBook {
 	return pinListenerBook{
-		standing: make(map[peer.V3BrokerListenerKey]*pinStandingSeat),
-		singles:  make(map[*pinRoutePath]peer.V3BrokerListenerKey),
+		standing: make(map[peer.BrokerListenerKey]*pinStandingSeat),
+		singles:  make(map[*pinRoutePath]peer.BrokerListenerKey),
 		credits:  make(chan struct{}, handleLimit),
 	}
 }
@@ -37,8 +37,8 @@ type pinStandingSeat struct {
 	control *pinStandingControl
 	stopped chan struct{}
 	lost    chan struct{}
-	watch   peer.V3BrokerRouteWatch
-	key     peer.V3BrokerListenerKey
+	watch   peer.BrokerRouteWatch
+	key     peer.BrokerListenerKey
 }
 
 func (s *pinStandingSeat) check() error {
@@ -56,7 +56,7 @@ func (s *pinStandingSeat) check() error {
 // Wait only between successive orders. The first preparation and
 // individual registrations retain the original nonblocking API.
 func (s *pinStandingSeat) reserve(p *pinned) (*pinRoutePrep, error) {
-	if s == nil || s.key == (peer.V3BrokerListenerKey{}) {
+	if s == nil || s.key == (peer.BrokerListenerKey{}) {
 		return p.reserveRoute()
 	}
 	c := p.owner.c
@@ -105,7 +105,7 @@ func (b *pinListenerBook) claim(path *pinRoutePath) error {
 	if s.book != b || s.watch != path.watch {
 		return errAssociation
 	}
-	if s.key != (peer.V3BrokerListenerKey{}) {
+	if s.key != (peer.BrokerListenerKey{}) {
 		if s.key != key || current != s {
 			return errAssociation
 		}

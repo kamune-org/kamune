@@ -2,13 +2,13 @@
   import Fingerprint from './Fingerprint.svelte';
   import Chat from './Chat.svelte';
   import Replacement from './Replacement.svelte';
-  import type { Contact, V3Service } from './storage';
+  import type { Contact, Service } from './storage';
 
   let {
     service,
     profile,
     onReturn,
-  }: { service: V3Service; profile: string; onReturn: () => void } = $props();
+  }: { service: Service; profile: string; onReturn: () => void } = $props();
   let selected = $state<{ id: string; replace: boolean }>();
 
   function showContacts() {

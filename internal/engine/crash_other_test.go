@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func checkV3ExitMetadata(t *testing.T, path string) func(bool) {
+func checkExitMetadata(t *testing.T, path string) func(bool) {
 	t.Helper()
 	return func(bool) {
 		t.Helper()

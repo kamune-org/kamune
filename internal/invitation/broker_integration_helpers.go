@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// V3TestParseBroker starts the redemption clock before any setup.
-func V3TestParseBroker(text string, now time.Time) (V3BrokerLink, error) {
-	return V3ImportBroker(context.Background(), text, now)
+// TestParseBroker starts the redemption clock before any setup.
+func TestParseBroker(text string, now time.Time) (BrokerLink, error) {
+	return ImportBroker(context.Background(), text, now)
 }

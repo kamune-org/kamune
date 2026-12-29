@@ -12,7 +12,7 @@ import (
 
 // Leave exactly the durable marker that survives loss of a setup
 // owner. There is deliberately no application command for doing so.
-func LosePairCheck(t *testing.T, p *V3Profile, contact string) {
+func LosePairCheck(t *testing.T, p *Profile, contact string) {
 	t.Helper()
 	a := require.New(t)
 	ref, err := contactRef(contact)

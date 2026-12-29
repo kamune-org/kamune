@@ -14,7 +14,7 @@ import (
 )
 
 // Only packaged assets may request passphrases and trust decisions.
-func v3Window(
+func windowOptions(
 	ctx context.Context, bundle fs.FS, relay relayconn.Client,
 ) (application.Options, error) {
 	if os.Getenv("FRONTEND_DEVSERVER_URL") != "" {
@@ -23,14 +23,14 @@ func v3Window(
 	if err := relay.Check(); err != nil {
 		return application.Options{}, err
 	}
-	service, err := newV3Service(ctx, relay)
+	service, err := newService(ctx, relay)
 	if err != nil {
 		return application.Options{}, err
 	}
 	return application.Options{
 		Name: "Bus",
 		Services: []application.Service{
-			application.NewService(service.V3Service),
+			application.NewService(service.Service),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(bundle),

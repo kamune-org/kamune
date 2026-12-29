@@ -12,20 +12,20 @@ import (
 
 // Keep UDP orders on the same contact view, prompt scope and owner
 // as all other transports.
-func (a *V3Application) Broker() (
-	V3BrokerPeers, engine.V3Brokers, V3BrokerVerifier,
+func (a *Application) Broker() (
+	BrokerPeers, engine.Brokers, BrokerVerifier,
 ) {
-	return a.relay.V3BrokerPeers, a.relay.peers.brokers, a.verify
+	return a.relay.BrokerPeers, a.relay.peers.brokers, a.verify
 }
 
 // The interrupted attachment selects the peer. Its complete identity
 // determines the stable direction regardless of who sent the invite.
-func (a *V3Application) ResumeBroker(
-	ctx context.Context, previous V3BrokerChat,
-	origin engine.V3BrokerOrigin, deny bool,
-	listen, dial V3BrokerConnect,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+func (a *Application) ResumeBroker(
+	ctx context.Context, previous BrokerChat,
+	origin engine.BrokerOrigin, deny bool,
+	listen, dial BrokerConnect,
+) (BrokerChat, error) {
+	var zero BrokerChat
 	if previous.directUDP {
 		return zero, ErrRouting
 	}
@@ -40,7 +40,7 @@ func (a *V3Application) ResumeBroker(
 		return zero, ErrRouting
 	}
 	r, err := a.relay.brokerChoice(ctx, pin.Identity,
-		engine.V3BrokerTarget{}, &origin, pos == pairLo)
+		engine.BrokerTarget{}, &origin, pos == pairLo)
 	if err != nil {
 		return zero, err
 	}
@@ -60,10 +60,10 @@ func (a *V3Application) ResumeBroker(
 // attempts. The phase deadline limits service acquisition. A timely
 // ClientHello can finish under the independent peer deadline.
 func (c *brokerDialChoice) resumeListener(
-	parent context.Context, previous V3BrokerChat, deny bool,
-	verify V3BrokerVerifier, connect V3BrokerConnect,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+	parent context.Context, previous BrokerChat, deny bool,
+	verify BrokerVerifier, connect BrokerConnect,
+) (BrokerChat, error) {
+	var zero BrokerChat
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if err := c.local.acquire(ctx, verify); err != nil {

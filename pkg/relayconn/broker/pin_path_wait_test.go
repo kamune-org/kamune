@@ -16,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/internal/udppath"
 )
 
-func (l inviting) replaceGrant(t testing.TB, port engine.V3Brokers, role engine.V3BrokerRole) {
+func (l inviting) replaceGrant(t testing.TB, port engine.Brokers, role engine.BrokerRole) {
 	t.Helper()
 	a := require.New(t)
 	service := otherDeployment(t)

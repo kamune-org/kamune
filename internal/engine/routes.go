@@ -9,11 +9,11 @@ import (
 // Each of Bus and daemon can select one relay and one broker per
 // contact. Reserve space independently of history and local settings.
 const (
-	v3RouteCount  = 2 * 2 * v3MaxPins
-	v3RoutesLimit = v3RouteCount * (serviceaddr.MaxAddress + 512)
+	routeCount  = 2 * 2 * maxPins
+	routesLimit = routeCount * (serviceaddr.MaxAddress + 512)
 )
 
-type v3RouteKey struct {
+type routeKey struct {
 	Contact peerpin.Contact
 	App     uint8
 	Role    serviceaddr.Role
@@ -21,19 +21,19 @@ type v3RouteKey struct {
 
 // These revisions advance on every replacement, revocation or change
 // of authority. No generation, credential or prior session is copied.
-type v3RoutePreference struct {
+type routePreference struct {
 	Address                        string
 	Peer, Pair, Authority, Service uint64
-	Key                            v3RouteKey
+	Key                            routeKey
 	Installation                   servicepin.Installation
 	AllowPrivatePeers              bool
 }
 
-func validRoutes(routes []v3RoutePreference) bool {
-	if len(routes) > v3RouteCount {
+func validRoutes(routes []routePreference) bool {
+	if len(routes) > routeCount {
 		return false
 	}
-	seen := make(map[v3RouteKey]bool, len(routes))
+	seen := make(map[routeKey]bool, len(routes))
 	for _, r := range routes {
 		k := r.Key
 		if k.App < 2 || k.App > 3 || k.Contact == (peerpin.Contact{}) ||

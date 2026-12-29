@@ -10,12 +10,12 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func TestV3RediscoveryAfterReopen(t *testing.T) {
+func TestRediscoveryAfterReopen(t *testing.T) {
 	a := require.New(t)
-	reopen := v3Owners(t, true)
+	reopen := owners(t, true)
 	store := reopen()
 	dial := openTestOwner(t, store)
-	listen := openTestOwner(t, v3Owners(t, false)())
+	listen := openTestOwner(t, owners(t, false)())
 	x, y := directChat(t, dial, listen, "")
 	id := x.attached.id
 	pairDirect(t, x, y, establishPair)

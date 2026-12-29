@@ -15,7 +15,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-const v3Help = `/new · /contacts · /select CONTACT · /identity
+const help = `/new · /contacts · /select CONTACT · /identity
 /listen IP:PORT [recovery|recheck] · /dial IP:PORT [recovery|recheck]
 /relay-listen INSTALLATION URL · /relay-dial INSTALLATION URL
 /invite INSTALLATION IDENTITY URL MINUTES [recovery|recheck]
@@ -31,7 +31,7 @@ For a verified installation use - in place of the identity.
 /history · /save-history yes|no · /name NAME · /quit
 PgUp and PgDn scroll. Esc declines or clears the input.`
 
-func (m *v3Screen) contacts() {
+func (m *chatScreen) contacts() {
 	list, err := m.client.Contacts(m.ready.ProfileID)
 	if err != nil {
 		m.status = "Cannot load verified contacts."
@@ -52,7 +52,7 @@ func (m *v3Screen) contacts() {
 	m.body = b.String()
 }
 
-func (m *v3Screen) selectContact(id string) error {
+func (m *chatScreen) selectContact(id string) error {
 	list, err := m.client.Contacts(m.ready.ProfileID)
 	if err != nil {
 		return err
@@ -65,7 +65,7 @@ func (m *v3Screen) selectContact(id string) error {
 				return nil
 			}
 		}
-		return client.ErrV3Request
+		return client.ErrRequest
 	}
 	for {
 		var ref [16]byte
@@ -89,8 +89,8 @@ func (m *v3Screen) selectContact(id string) error {
 	return nil
 }
 
-func (m *v3Screen) submit(line string) (tea.Cmd, error) {
-	bad := client.ErrV3Request
+func (m *chatScreen) submit(line string) (tea.Cmd, error) {
+	bad := client.ErrRequest
 	if r := m.importing; r != nil {
 		m.importing = nil
 		return nil, m.reviewInvitation(*r, line)
@@ -113,7 +113,7 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 			m.status = "/close · /pair · /cancel-pair · /replace-pair · /share" +
 				"\n/reconnect dial|listen IP:PORT or /reconnect for relay"
 		} else {
-			m.body = v3Help
+			m.body = help
 		}
 		return nil, nil
 	case "/share":
@@ -123,7 +123,7 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 		}
 		m.share = link
 		return tea.Tick(time.Until(m.expiry), func(time.Time) tea.Msg {
-			return v3Hide(h.ChatID)
+			return hide(h.ChatID)
 		}), nil
 	}
 	if m.interrupted {
@@ -163,7 +163,7 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 		return nil, m.selectContact("")
 	case "/history":
 		var b strings.Builder
-		if err := (prompter{out: &b}).historyV3(m.client, profile); err != nil {
+		if err := (prompter{out: &b}).history(m.client, profile); err != nil {
 			return nil, err
 		}
 		m.body = sanitizeText(b.String())
@@ -222,7 +222,7 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 		if len(args) != 2 {
 			return nil, bad
 		}
-		q, err := m.client.BeginReplacement(client.V3ReplacementRequest{
+		q, err := m.client.BeginReplacement(client.ReplacementRequest{
 			ProfileID: profile, ContactID: m.contact, Identity: args[1],
 		})
 		if err != nil {
@@ -244,9 +244,9 @@ func (m *v3Screen) submit(line string) (tea.Cmd, error) {
 	return m.connect(args)
 }
 
-type v3Hide string
+type hide string
 
-func (m *v3Screen) invitation(args []string) error {
+func (m *chatScreen) invitation(args []string) error {
 	replace := args[0] == "/replace-deployment"
 	issue := args[0] == "/invite" || replace
 	want := 3
@@ -254,9 +254,9 @@ func (m *v3Screen) invitation(args []string) error {
 		want = 5
 	}
 	if len(args) < want || len(args) > want+1 || replace && len(args) != want {
-		return client.ErrV3Request
+		return client.ErrRequest
 	}
-	r := client.V3InvitationRequest{ProfileID: m.ready.ProfileID,
+	r := client.InvitationRequest{ProfileID: m.ready.ProfileID,
 		ContactID: m.contact, Installation: args[1], Issue: issue}
 	if args[2] != "-" {
 		r.Deployment = args[2]
@@ -270,12 +270,12 @@ func (m *v3Screen) invitation(args []string) error {
 	}
 	minutes, err := strconv.Atoi(args[4])
 	if err != nil || minutes < 1 || minutes > 1440 {
-		return client.ErrV3Request
+		return client.ErrRequest
 	}
 	r.Address = args[3]
 	r.Expires = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
 	if replace {
-		q, err := m.client.BeginDeploymentReplacement(client.V3DeploymentRequest{
+		q, err := m.client.BeginDeploymentReplacement(client.DeploymentRequest{
 			ProfileID: r.ProfileID, ContactID: r.ContactID,
 			Installation: r.Installation, Deployment: r.Deployment,
 			Address: r.Address, Expires: r.Expires,
@@ -289,8 +289,8 @@ func (m *v3Screen) invitation(args []string) error {
 	return m.reviewInvitation(r, "")
 }
 
-func (m *v3Screen) reviewInvitation(
-	r client.V3InvitationRequest, link string,
+func (m *chatScreen) reviewInvitation(
+	r client.InvitationRequest, link string,
 ) error {
 	q, err := m.client.BeginInvitation(r, link)
 	if err != nil {
@@ -300,7 +300,7 @@ func (m *v3Screen) reviewInvitation(
 	return nil
 }
 
-func (m *v3Screen) presentInvitation(q client.V3InvitationQuestion) {
+func (m *chatScreen) presentInvitation(q client.InvitationQuestion) {
 	action := "Join"
 	if q.Issue {
 		action = "Create"
@@ -333,7 +333,7 @@ func (m *v3Screen) presentInvitation(q client.V3InvitationQuestion) {
 		if err != nil || !ok {
 			return nil, err
 		}
-		return m.attach(h, client.V3ChatRequest{
+		return m.attach(h, client.ChatRequest{
 			ProfileID: h.ProfileID, ContactID: h.ContactID, Address: h.Address,
 			RelayInstallation: q.Installation, Listen: q.Issue, DenyFallback: true,
 		}), nil

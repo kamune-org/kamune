@@ -17,7 +17,7 @@ const standingWindow = 4
 
 type pinStandingResult struct {
 	redacted
-	chat      peer.V3BrokerChat
+	chat      peer.BrokerChat
 	err       error
 	transport bool
 }
@@ -76,9 +76,9 @@ func (s *pinStanding) next(ctx context.Context) (pinStandingResult, error) {
 type pinStandingChoice struct {
 	redacted
 	caller context.Context
-	route  peer.V3BrokerRoute
-	local  peer.V3BrokerPeers
-	verify peer.V3BrokerVerifier
+	route  peer.BrokerRoute
+	local  peer.BrokerPeers
+	verify peer.BrokerVerifier
 	peer   *pinStandingPeer
 }
 
@@ -98,8 +98,8 @@ type pinStandingRun struct {
 // The first Register is synchronous. No implicit channel restoration,
 // discovery phase, replacement pin or background service selection.
 func (p *pinned) startStanding(
-	caller context.Context, route peer.V3BrokerRoute,
-	local peer.V3BrokerPeers, verify peer.V3BrokerVerifier,
+	caller context.Context, route peer.BrokerRoute,
+	local peer.BrokerPeers, verify peer.BrokerVerifier,
 ) (*pinStanding, error) {
 	if p.owner.role != roleListen || verify == nil {
 		return nil, errAssociation

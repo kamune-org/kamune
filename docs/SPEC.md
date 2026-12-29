@@ -2,7 +2,7 @@
 
 **Experimental.** Bus, the terminal client and the daemon use peer
 version `0x03`. The Go application entry point is
-[client.NewV3](../pkg/client/client.go). The v2 root API, peer
+[client.New](../pkg/client/client.go). The v2 root API, peer
 resumption secrets and automatic database upgrades have been removed.
 
 [RFC006](rfc/RFC006_protocol-rework.md) defines the shared contracts.

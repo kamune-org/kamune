@@ -33,14 +33,14 @@ func TestBrokerFreshDialScope(t *testing.T) {
 			defer cancel()
 			a.NoError(b.l.wire.SetReadDeadline(time.Now().Add(5 * time.Second)))
 			cleanup := errors.New("cleanup failed")
-			var lateBind V3BrokerBind
-			var lateOpen V3BrokerConsume
-			var issued V3BrokerRouteOrder
-			var trial engine.V3BrokerSetup
+			var lateBind BrokerBind
+			var lateOpen BrokerConsume
+			var issued BrokerRouteOrder
+			var trial engine.BrokerSetup
 			var started bool
 			finished := make(chan error, 1)
 			attempts := 0
-			chat, report, err := c.Dial(ctx, b.dial, false, d.verify, func(s context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, consume V3BrokerConsume) error {
+			chat, report, err := c.Dial(ctx, b.dial, false, d.verify, func(s context.Context, setup engine.BrokerSetup, bind BrokerBind, consume BrokerConsume) error {
 				attempts++
 				if attempts != 1 {
 					return ErrState
@@ -54,7 +54,7 @@ func TestBrokerFreshDialScope(t *testing.T) {
 					return ErrBrokerTransient
 				case "wrong grant":
 					_, err := bind(wrong.a, wrong.ch, wrong.id)
-					a.ErrorIs(err, engine.ErrV3Grant)
+					a.ErrorIs(err, engine.ErrGrant)
 					return ErrBrokerTransient
 				}
 				issued = b.trial(t, s, setup, bind, 20)
@@ -83,25 +83,25 @@ func TestBrokerFreshDialScope(t *testing.T) {
 					a.ErrorIs(consume(d.path, nil), ErrAssociation)
 					return ErrBrokerTransient
 				case "opened and error":
-					return consume(d.path, func(ctx context.Context) (V3BrokerStream, error) {
+					return consume(d.path, func(ctx context.Context) (BrokerStream, error) {
 						stream, err := d.open(ctx)
 						a.NoError(err)
 						return stream, ErrBrokerTransient
 					})
 				case "reenter":
-					return consume(d.path, func(ctx context.Context) (V3BrokerStream, error) {
+					return consume(d.path, func(ctx context.Context) (BrokerStream, error) {
 						a.ErrorIs(consume(d.path, d.open), ErrAssociation)
 						a.ErrorIs(ctx.Err(), context.Canceled)
-						return V3BrokerStream{}, ErrBrokerTransient
+						return BrokerStream{}, ErrBrokerTransient
 					})
 				case "overlap", "abandoned open":
 					entered := make(chan struct{})
 					started = true
 					go func() {
-						finished <- consume(d.path, func(ctx context.Context) (V3BrokerStream, error) {
+						finished <- consume(d.path, func(ctx context.Context) (BrokerStream, error) {
 							close(entered)
 							<-ctx.Done()
-							return V3BrokerStream{}, ErrBrokerTransient
+							return BrokerStream{}, ErrBrokerTransient
 						})
 					}()
 					<-entered
@@ -123,12 +123,12 @@ func TestBrokerFreshDialScope(t *testing.T) {
 			a.Error(err)
 			a.Zero(chat)
 			a.Equal(1, attempts)
-			a.Equal(V3BrokerDialReport{Attempts: 1}, report)
+			a.Equal(BrokerDialReport{Attempts: 1}, report)
 			if started {
 				a.ErrorIs(<-finished, ErrBrokerTransient)
 			}
 			if what == "wrong grant" {
-				a.ErrorIs(err, engine.ErrV3Grant)
+				a.ErrorIs(err, engine.ErrGrant)
 			}
 			if what == "cleanup failed" || what == "canceled" {
 				a.ErrorIs(err, cleanup)
@@ -137,8 +137,8 @@ func TestBrokerFreshDialScope(t *testing.T) {
 				_, err = b.l.wire.Read(make([]byte, 1))
 				a.ErrorIs(err, io.EOF)
 			}
-			_, err = trial.Claim(wrong.ch.V3BrokerAttempt, wrong.lost)
-			a.ErrorIs(err, engine.ErrV3Request)
+			_, err = trial.Claim(wrong.ch.BrokerAttempt, wrong.lost)
+			a.ErrorIs(err, engine.ErrRequest)
 			_, err = lateBind(wrong.a, wrong.ch, wrong.id)
 			a.ErrorIs(err, ErrAssociation)
 			a.ErrorIs(lateOpen(d.path, d.open), ErrAssociation)
@@ -176,7 +176,7 @@ func TestBrokerFreshDialStop(t *testing.T) {
 					start := time.Now()
 					done := make(chan error, 1)
 					go func() {
-						_, _, err := c.Dial(ctx, prior, false, d.verify, func(service context.Context, _ engine.V3BrokerSetup, _ V3BrokerBind, _ V3BrokerConsume) error {
+						_, _, err := c.Dial(ctx, prior, false, d.verify, func(service context.Context, _ engine.BrokerSetup, _ BrokerBind, _ BrokerConsume) error {
 							calls++
 							if phase == "setup" {
 								<-service.Done()
@@ -241,7 +241,7 @@ func TestBrokerFreshDialBudget(t *testing.T) {
 				start := time.Now()
 				deadline := start.Add(min(budget, stableBudget))
 				entered := 0
-				_, report, err := r.Dial(ctx, b.dial, true, d.verify, func(s context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, consume V3BrokerConsume) error {
+				_, report, err := r.Dial(ctx, b.dial, true, d.verify, func(s context.Context, setup engine.BrokerSetup, bind BrokerBind, consume BrokerConsume) error {
 					entered++
 					end, ok := s.Deadline()
 					a.True(ok)
@@ -291,11 +291,11 @@ func TestBrokerFreshDialDisableDuringBind(t *testing.T) {
 	b := losingBrokerChat(t)
 	d := b.d
 	r := b.freshDial(t)
-	_, report, err := r.Dial(d.ctx, b.dial, false, d.verify, func(ctx context.Context, setup engine.V3BrokerSetup, bind V3BrokerBind, _ V3BrokerConsume) error {
+	_, report, err := r.Dial(d.ctx, b.dial, false, d.verify, func(ctx context.Context, setup engine.BrokerSetup, bind BrokerBind, _ BrokerConsume) error {
 		g := d.freshGrant(t, ctx, setup, 30)
 		defer g.grant.Close()
 		p := d.local.peers
-		var issued V3BrokerRouteOrder
+		var issued BrokerRouteOrder
 		var done <-chan error
 		err := p.ledger.Read(&r.choice.route.pin, func(*peerstate.Ledger) error {
 			done = asyncSend(func() error {
@@ -319,6 +319,6 @@ func TestBrokerFreshDialDisableDuringBind(t *testing.T) {
 		return ErrBrokerTransient
 	})
 	a.ErrorIs(err, ErrRouting)
-	a.Equal(V3BrokerDialReport{Attempts: 1}, report)
+	a.Equal(BrokerDialReport{Attempts: 1}, report)
 	d.idle(t)
 }

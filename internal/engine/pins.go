@@ -15,13 +15,13 @@ import (
 )
 
 var (
-	ErrV3Closed    = errors.New("v3 identity context is closed")
-	ErrV3Uncertain = errors.New("uncertain v3 commit, reopen required")
+	ErrClosed    = errors.New("v3 identity context is closed")
+	ErrUncertain = errors.New("uncertain v3 commit, reopen required")
 )
 
 // Only the validated writer uses this interface. Never accept an injected
 // client backend here. Tests exercise failures around real transactions.
-type v3Database interface {
+type database interface {
 	View(func(*bolt.Tx) error) error
 	Update(func(*bolt.Tx) error) error
 	IsReadOnly() bool
@@ -29,53 +29,53 @@ type v3Database interface {
 }
 
 // Every handle, including a copy, shares a single owner lifetime.
-type v3Store struct{ *v3Context }
+type profileStore struct{ *storeContext }
 
-type v3Context struct {
-	db      v3Database
+type storeContext struct {
+	db      database
 	notice  chan struct{}
 	warning string
 	scope   *peerpin.Scope
-	pairUse map[peerpin.Contact]*v3PairEpoch
-	memory  v3PinTable
-	trust   v3Trust
-	v3Secrets
+	pairUse map[peerpin.Contact]*pairEpoch
+	memory  pinTable
+	trust   trust
+	storeSecrets
 	mu     sync.Mutex
 	app    uint8
 	closed bool
 }
 
-func newV3Store(db *bolt.DB, secrets v3Secrets) *v3Store {
+func newStore(db *bolt.DB, secrets storeSecrets) *profileStore {
 	// Preserve the authenticated source image separately. Any active
 	// row is unclean in this run. A later update persists that fact.
 	secrets.ledger.Restart()
-	return &v3Store{&v3Context{
-		db: db, scope: peerpin.NewScope(secrets.key), v3Secrets: secrets,
+	return &profileStore{&storeContext{
+		db: db, scope: peerpin.NewScope(secrets.key), storeSecrets: secrets,
 	}}
 }
 
 // Only an explicit incognito context creates memory-only state. No path,
 // passphrase, persistent contact or previous signing key is consulted.
-func newV3Memory() (*v3Store, error) {
+func newMemory() (*profileStore, error) {
 	key, err := peercred.Generate()
 	if err != nil {
 		return nil, err
 	}
-	return &v3Store{&v3Context{
-		scope: peerpin.NewScope(key), v3Secrets: v3Secrets{
+	return &profileStore{&storeContext{
+		scope: peerpin.NewScope(key), storeSecrets: storeSecrets{
 			key: key, ledger: peerstate.NewLedger(key.Identity()),
 			services: servicepin.New(),
 		},
 	}}, nil
 }
 
-func (s *v3Store) Close() error {
+func (s *profileStore) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closeLocked()
 }
 
-func (s *v3Context) closeLocked() error {
+func (s *storeContext) closeLocked() error {
 	if s.closed {
 		return nil
 	}
@@ -95,19 +95,19 @@ func (s *v3Context) closeLocked() error {
 	return nil
 }
 
-type v3Contact struct {
-	store *v3Context
+type contact struct {
+	store *storeContext
 	ref   peerpin.Contact
 }
 
-func (s *v3Store) pinsFor(ref peerpin.Contact) peerpin.Owner {
-	return v3Contact{store: s.v3Context, ref: ref}
+func (s *profileStore) pinsFor(ref peerpin.Contact) peerpin.Owner {
+	return contact{store: s.storeContext, ref: ref}
 }
 
-func (p v3Contact) check(ctx context.Context) error {
+func (p contact) check(ctx context.Context) error {
 	s := p.store
 	if s.closed || !s.key.SameActive(s.key) {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	if p.ref == (peerpin.Contact{}) {
 		return peerpin.ErrChanged
@@ -115,7 +115,7 @@ func (p v3Contact) check(ctx context.Context) error {
 	return peerpin.CheckContext(ctx)
 }
 
-func (p v3Contact) Snapshot(ctx context.Context) (peerpin.Revision, error) {
+func (p contact) Snapshot(ctx context.Context) (peerpin.Revision, error) {
 	p.store.mu.Lock()
 	defer p.store.mu.Unlock()
 	if err := p.check(ctx); err != nil {
@@ -124,8 +124,8 @@ func (p v3Contact) Snapshot(ctx context.Context) (peerpin.Revision, error) {
 	return p.snapshotLocked(ctx)
 }
 
-func (s *v3Context) load(tx *bolt.Tx) (*bolt.Bucket, v3PinTable, error) {
-	b, err := v3Layout(tx)
+func (s *storeContext) load(tx *bolt.Tx) (*bolt.Bucket, pinTable, error) {
+	b, err := storeLayout(tx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -141,15 +141,15 @@ func (s *v3Context) load(tx *bolt.Tx) (*bolt.Bucket, v3PinTable, error) {
 	l.Discard()
 	// This includes the entire sealed deployment table authenticated
 	// at unlock or committed by this writer. Its live value is immutable.
-	if v3Image(b) != s.image {
-		return nil, nil, ErrV3Changed
+	if storeImage(b) != s.image {
+		return nil, nil, ErrChanged
 	}
 	return b, table, nil
 }
 
 // A failed image read cannot leave an earlier automatic-use witness
 // live. Hold the store lock through all decisions based on this table.
-func (s *v3Context) pinTableLocked() (v3PinTable, error) {
+func (s *storeContext) pinTableLocked() (pinTable, error) {
 	table := s.memory
 	if s.db != nil {
 		err := s.db.View(func(tx *bolt.Tx) error {
@@ -165,7 +165,7 @@ func (s *v3Context) pinTableLocked() (v3PinTable, error) {
 	return table, nil
 }
 
-func (p v3Contact) snapshotLocked(
+func (p contact) snapshotLocked(
 	ctx context.Context,
 ) (peerpin.Revision, error) {
 	s := p.store
@@ -184,7 +184,7 @@ func (p v3Contact) snapshotLocked(
 	return r, nil
 }
 
-func (p v3Contact) Commit(
+func (p contact) Commit(
 	ctx context.Context, before peerpin.Revision, id attest.PublicIdentity,
 ) (peerpin.Revision, error) {
 	s := p.store
@@ -212,7 +212,7 @@ func (p v3Contact) Commit(
 		}
 		return current, nil
 	}
-	pin := v3Pin{contact: p.ref, identity: id, number: 1}
+	pin := peerPin{contact: p.ref, identity: id, number: 1}
 	if err := p.enrollLocked(ctx, pin); err != nil {
 		return zero, err
 	}
@@ -224,6 +224,6 @@ func (p v3Contact) Commit(
 	return after, nil
 }
 
-func (p v3Contact) enrollLocked(ctx context.Context, pin v3Pin) error {
-	return p.store.updateLocked(ctx, v3Change{enroll: &pin})
+func (p contact) enrollLocked(ctx context.Context, pin peerPin) error {
+	return p.store.updateLocked(ctx, storeChange{enroll: &pin})
 }

@@ -14,7 +14,7 @@ import (
 
 // One explicitly enabled stable dial direction. This preference holds
 // neither a service grant nor a right to start a search on its own.
-type V3BrokerDialChoice struct {
+type BrokerDialChoice struct {
 	routingSecret
 	choice *brokerDialChoice
 }
@@ -22,24 +22,24 @@ type V3BrokerDialChoice struct {
 type brokerDialChoice struct {
 	routingSecret
 	*brokerPreference
-	local V3BrokerPeers
-	pref  engine.V3BrokerPreference
+	local BrokerPeers
+	pref  engine.BrokerPreference
 	route retrySelection
 }
 
-func (p V3BrokerPeers) SelectBrokerDial(
+func (p BrokerPeers) SelectBrokerDial(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3BrokerTarget,
-) (V3BrokerDialChoice, error) {
+	target engine.BrokerTarget,
+) (BrokerDialChoice, error) {
 	return p.brokerChoice(ctx, expected, target, nil, false)
 }
 
-func (p V3BrokerPeers) brokerChoice(
+func (p BrokerPeers) brokerChoice(
 	ctx context.Context, expected attest.PublicIdentity,
-	target engine.V3BrokerTarget, origin *engine.V3BrokerOrigin,
+	target engine.BrokerTarget, origin *engine.BrokerOrigin,
 	listen bool,
-) (V3BrokerDialChoice, error) {
-	var zero V3BrokerDialChoice
+) (BrokerDialChoice, error) {
+	var zero BrokerDialChoice
 	b := p.peers
 	if b == nil || !b.pairing ||
 		expected == (attest.PublicIdentity{}) {
@@ -55,9 +55,9 @@ func (p V3BrokerPeers) brokerChoice(
 	if err := o.checkBrokerPin(pin, expected); err != nil {
 		return zero, err
 	}
-	var pref engine.V3BrokerPreference
+	var pref engine.BrokerPreference
 	if origin == nil && listen {
-		if target.Role != engine.V3Listen {
+		if target.Role != engine.Listen {
 			return zero, ErrRouting
 		}
 		pref, err = b.ledger.SelectPairedBroker(ctx, b.brokers, pin, target)
@@ -83,19 +83,19 @@ func (p V3BrokerPeers) brokerChoice(
 	if listen {
 		s.listen, s.dial = enabled.disabled, nil
 	}
-	return V3BrokerDialChoice{choice: &brokerDialChoice{
+	return BrokerDialChoice{choice: &brokerDialChoice{
 		brokerPreference: enabled, local: p, pref: pref, route: s,
 	}}, nil
 }
 
-func (r V3BrokerDialChoice) Close() {
+func (r BrokerDialChoice) Close() {
 	if c := r.choice; c != nil {
 		c.stop.Do(func() { close(c.disabled) })
 	}
 }
 
 // Counts describe the finished search. They cannot restart it.
-type V3BrokerDialReport struct {
+type BrokerDialReport struct {
 	Attempts, Busy, Transient int
 	Attached                  bool
 }
@@ -121,12 +121,12 @@ func (c *brokerDialChoice) enter(ctx context.Context, side role) error {
 
 // Only the peer owner retains the interrupted session, historical
 // role and fallback choice. Every service attempt gets a fresh setup.
-func (r V3BrokerDialChoice) Dial(
-	ctx context.Context, previous V3BrokerChat, deny bool,
-	verify V3BrokerVerifier, connect V3BrokerConnect,
-) (V3BrokerChat, V3BrokerDialReport, error) {
-	var zero V3BrokerChat
-	var report V3BrokerDialReport
+func (r BrokerDialChoice) Dial(
+	ctx context.Context, previous BrokerChat, deny bool,
+	verify BrokerVerifier, connect BrokerConnect,
+) (BrokerChat, BrokerDialReport, error) {
+	var zero BrokerChat
+	var report BrokerDialReport
 	c := r.choice
 	if c == nil || connect == nil {
 		return zero, report, ErrAssociation
@@ -172,7 +172,7 @@ func (r V3BrokerDialChoice) Dial(
 		}
 		report.Attempts++
 		driver := brokerReconnect{x: x, local: c.local, verify: verify}
-		var chat V3BrokerChat
+		var chat BrokerChat
 		chat, d, err = driver.run(func(ctx context.Context) (reconnectPath, error) {
 			return driver.trial(ctx, c, cutoff, connect)
 		})

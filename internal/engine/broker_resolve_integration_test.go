@@ -13,12 +13,12 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func TestV3BrokerFrozenDestination(t *testing.T) {
+func TestBrokerFrozenDestination(t *testing.T) {
 	a := require.New(t)
-	b := portV3(t)
+	b := testBrokerPort(t)
 	target, path := brokerTestPath(t)
-	id := syntheticV3Peer(t, 71)
-	begin := func() V3BrokerSetup {
+	id := syntheticPeer(t, 71)
+	begin := func() BrokerSetup {
 		x, err := b.Begin(t.Context(), target, id)
 		a.NoError(err)
 		t.Cleanup(x.Cancel)
@@ -34,11 +34,11 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	unknown, err := b.Begin(t.Context(), target, attest.PublicIdentity{})
 	a.NoError(err)
 	_, err = unknown.resolve(nil)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	unknown.Cancel()
 	x := begin()
 	_, err = x.Claim(path, make(chan struct{}))
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	lookup := func(ctx context.Context, network, name string) ([]netip.Addr, error) {
 		_, ok := ctx.Deadline()
 		a.True(ok)
@@ -56,9 +56,9 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	_, err = failed.resolve(func(context.Context, string, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.IPv6Loopback()}, nil
 	})
-	a.ErrorIs(err, ErrV3BrokerAddress)
+	a.ErrorIs(err, ErrBrokerAddress)
 	_, err = failed.resolve(lookup)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	z := begin()
 	copyOf := z
 	ip, err = z.resolve(lookup)
@@ -70,7 +70,7 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	wrong := path
 	wrong.Remote = netip.MustParseAddrPort("192.0.2.8:9000")
 	_, err = copyOf.Claim(wrong, make(chan struct{}))
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	fresh := begin()
 	_, err = fresh.resolve(lookup)
 	a.NoError(err)
@@ -81,7 +81,7 @@ func TestV3BrokerFrozenDestination(t *testing.T) {
 	_, _, err = g.Activate(t.Context(), ch)
 	a.NoError(err)
 	alias, _ := brokerTestPath(t)
-	for _, tt := range []V3BrokerTarget{target, alias} {
+	for _, tt := range []BrokerTarget{target, alias} {
 		view, err := b.store.servicePin(t.Context(), tt.Installation, tt.Address.Key())
 		a.NoError(err)
 		a.Equal(tt == target, view.Associated())

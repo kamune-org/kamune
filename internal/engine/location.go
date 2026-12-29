@@ -10,26 +10,26 @@ import (
 )
 
 // Platforms with handle-based promotion use the database file directly.
-type v3Location struct {
+type storeLocation struct {
 	path string
 }
 
-func pinV3(path string, _ bool) (*v3Location, error) {
-	return &v3Location{path: path}, nil
+func pinLocation(path string, _ bool) (*storeLocation, error) {
+	return &storeLocation{path: path}, nil
 }
 
-func (l *v3Location) open(create bool) (*os.File, error) {
+func (l *storeLocation) open(create bool) (*os.File, error) {
 	if create {
 		return os.OpenFile(l.path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	}
-	return openV3Input(l.path)
+	return openInput(l.path)
 }
 
-func (l *v3Location) check(info os.FileInfo) error {
-	return checkV3Path(l.path, info)
+func (l *storeLocation) check(info os.FileInfo) error {
+	return checkPath(l.path, info)
 }
 
-func (l *v3Location) sync() error {
+func (l *storeLocation) sync() error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -40,4 +40,4 @@ func (l *v3Location) sync() error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func (*v3Location) close() error { return nil }
+func (*storeLocation) close() error { return nil }

@@ -20,7 +20,7 @@ type pinChat struct {
 	redacted
 	p              *pinned
 	h              *registrationHandle
-	q              peer.V3PeerOrder
+	q              peer.PeerOrder
 	ctx            context.Context
 	terminal       error // written only by the watcher, read after watched closes
 	begin, watched chan struct{}
@@ -28,8 +28,8 @@ type pinChat struct {
 }
 
 func (p *pinned) issueChat(
-	ctx context.Context, peers peer.V3BrokerPeers, expiry uint64,
-	expected attest.PublicIdentity, verify peer.V3BrokerVerifier,
+	ctx context.Context, peers peer.BrokerPeers, expiry uint64,
+	expected attest.PublicIdentity, verify peer.BrokerVerifier,
 ) (*pinChat, error) {
 	o := p.owner
 	o.c.mu.Lock()
@@ -50,14 +50,15 @@ func (p *pinned) issueChat(
 		return nil, err
 	}
 	defer order.Close()
-	return p.registerChat(ctx, q, order, peer.V3BrokerListen)
+	return p.registerChat(ctx, q, order, peer.BrokerListen)
 }
 
 func (d *pinDriver) redeemChat(
-	ctx context.Context, peers peer.V3BrokerPeers, target engine.V3BrokerTarget,
-	deployment, expected attest.PublicIdentity, link string, verify peer.V3BrokerVerifier,
+	ctx context.Context, peers peer.BrokerPeers, target engine.BrokerTarget,
+	deployment, expected attest.PublicIdentity, link string,
+	verify peer.BrokerVerifier,
 ) (*pinChat, error) {
-	if d.role != engine.V3Dial || target.Role != d.role {
+	if d.role != engine.Dial || target.Role != d.role {
 		return nil, errAssociation
 	}
 	q, setup, order, err := peers.Redeem(ctx, target, deployment, expected, link, verify)
@@ -69,8 +70,8 @@ func (d *pinDriver) redeemChat(
 }
 
 func (d *pinDriver) redeemOrder(
-	ctx context.Context, q peer.V3PeerOrder,
-	setup engine.V3BrokerSetup, order engine.V3BrokerOrder,
+	ctx context.Context, q peer.PeerOrder,
+	setup engine.BrokerSetup, order engine.BrokerOrder,
 ) (*pinChat, error) {
 	p, question, err := d.connect(ctx, setup)
 	if err != nil {
@@ -80,7 +81,7 @@ func (d *pinDriver) redeemOrder(
 	}
 	var chat *pinChat
 	if err = p.automate(); err == nil {
-		chat, err = p.registerChat(ctx, q, order, peer.V3BrokerDial)
+		chat, err = p.registerChat(ctx, q, order, peer.BrokerDial)
 	}
 	if err != nil {
 		q.Cancel()
@@ -92,7 +93,8 @@ func (d *pinDriver) redeemOrder(
 }
 
 func (p *pinned) registerChat(
-	caller context.Context, q peer.V3PeerOrder, order engine.V3BrokerOrder, role peer.V3BrokerRole,
+	caller context.Context, q peer.PeerOrder,
+	order engine.BrokerOrder, role peer.BrokerRole,
 ) (*pinChat, error) {
 	ref, _ := order.Attempt()
 	if err := q.Check(ref, role); err != nil {
@@ -134,7 +136,7 @@ func (p *pinned) registerChat(
 
 // The setup child also cancels a registration blocked in the writer
 // when its local peer owner shuts down.
-func (k *pinChat) start(order engine.V3BrokerOrder) error {
+func (k *pinChat) start(order engine.BrokerOrder) error {
 	ref, _ := order.Attempt()
 	h, err := k.p.startOrder(k.ctx, &order, 0, ref)
 	k.h = h
@@ -177,7 +179,7 @@ func (k *pinChat) watch() {
 func (k *pinChat) drop() {
 	k.q.Cancel()
 	_ = k.p.owner.cancel(k.h)
-	if k.p.driver.role == engine.V3Dial {
+	if k.p.driver.role == engine.Dial {
 		_ = k.p.driver.endpoint.Close()
 	}
 }
@@ -188,14 +190,14 @@ func (k *pinChat) cancel() {
 }
 
 func (k *pinChat) share() (string, uint64, error) {
-	if err := k.q.Check(k.h.peerOrder, peer.V3BrokerListen); err != nil {
+	if err := k.q.Check(k.h.peerOrder, peer.BrokerListen); err != nil {
 		return "", 0, err
 	}
 	return k.p.share(k.h)
 }
 
-func (k *pinChat) launch(side byte) (*pinLaunch, peer.V3BrokerMatch, error) {
-	var zero peer.V3BrokerMatch
+func (k *pinChat) launch(side byte) (*pinLaunch, peer.BrokerMatch, error) {
+	var zero peer.BrokerMatch
 	if !k.claimed.CompareAndSwap(false, true) {
 		<-k.watched
 		if k.terminal != nil {
@@ -209,9 +211,9 @@ func (k *pinChat) launch(side byte) (*pinLaunch, peer.V3BrokerMatch, error) {
 		k.drop()
 		return nil, zero, err
 	}
-	role := peer.V3BrokerListen
+	role := peer.BrokerListen
 	if side == roleDial {
-		role = peer.V3BrokerDial
+		role = peer.BrokerDial
 	}
 	if err := k.q.Check(k.h.peerOrder, role); err != nil {
 		k.drop()
@@ -231,28 +233,30 @@ func (k *pinChat) launch(side byte) (*pinLaunch, peer.V3BrokerMatch, error) {
 	return a, m, nil
 }
 
-func (k *pinChat) accept(paths *pinPaths) (peer.V3BrokerChat, error) {
+func (k *pinChat) accept(paths *pinPaths) (peer.BrokerChat, error) {
 	if !paths.owns(k.p) {
-		return peer.V3BrokerChat{}, errAssociation
+		return peer.BrokerChat{}, errAssociation
 	}
 	a, m, err := k.launch(roleListen)
 	if err != nil {
-		return peer.V3BrokerChat{}, err
+		return peer.BrokerChat{}, err
 	}
 	release := sync.OnceFunc(a.done)
 	defer release()
 	defer k.q.Cancel()
 	start := time.Now()
-	install := func(ctx context.Context, bound peer.V3BrokerMatch) (udppath.BrokerSlot, error) {
+	install := func(
+		ctx context.Context, bound peer.BrokerMatch,
+	) (udppath.BrokerSlot, error) {
 		defer release()
 		return paths.kick(ctx, a, bound, start)
 	}
 	return k.q.Accept(paths.listener, m, a.v.response.peer, a.v.until, install)
 }
 
-func (k *pinChat) dial() (peer.V3BrokerChat, error) {
-	var zero peer.V3BrokerChat
-	if k.p.driver.role != engine.V3Dial {
+func (k *pinChat) dial() (peer.BrokerChat, error) {
+	var zero peer.BrokerChat
+	if k.p.driver.role != engine.Dial {
 		return zero, errAssociation
 	}
 	a, m, err := k.launch(roleDial)
@@ -262,11 +266,13 @@ func (k *pinChat) dial() (peer.V3BrokerChat, error) {
 	release := sync.OnceFunc(a.done)
 	defer release()
 	defer k.q.Cancel()
-	open := func(ctx context.Context, bound peer.V3BrokerMatch) (peer.V3BrokerStream, error) {
+	open := func(
+		ctx context.Context, bound peer.BrokerMatch,
+	) (peer.BrokerStream, error) {
 		defer release()
 		handoff, err := a.dialTo(ctx, bound)
 		if err != nil {
-			return peer.V3BrokerStream{}, err
+			return peer.BrokerStream{}, err
 		}
 		return handoff.open()
 	}

@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3RotationWindowsCleanupAfterFailedOpen(t *testing.T) {
+func TestRotationWindowsCleanupAfterFailedOpen(t *testing.T) {
 	a := require.New(t)
-	f, o, pass := rotationV3Owner(t)
-	stage, err := stageV3Rotation(f)
-	if errors.Is(err, ErrV3Reopen) {
+	f, o, pass := rotationOwner(t)
+	stage, err := stageRotation(f)
+	if errors.Is(err, ErrSameFileReopen) {
 		a.NoError(f.CheckUnlock(o, pass))
 		t.Log("directory does not permit private staging")
 		return

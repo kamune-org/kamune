@@ -15,19 +15,19 @@ import (
 // One lazy witness per active contact in this store.
 // No root, token or ownership rights. Only the store closes done.
 // An old reader can never follow the store to a newer witness.
-type v3PairEpoch struct {
+type pairEpoch struct {
 	done   chan struct{}
 	pin    peerpin.Revision
 	before peerstate.PairRevision
 }
 
-func (s *v3Context) stopPairUse() {
+func (s *storeContext) stopPairUse() {
 	for ref := range s.pairUse {
 		s.stopContact(ref)
 	}
 }
 
-func (s *v3Context) stopContact(ref peerpin.Contact) {
+func (s *storeContext) stopContact(ref peerpin.Contact) {
 	close(s.pairUse[ref].done)
 	delete(s.pairUse, ref)
 }
@@ -35,7 +35,7 @@ func (s *v3Context) stopContact(ref peerpin.Contact) {
 // Check even a failed edit before validation, persistence or publication.
 // An orphaned check can block the same revision. Ordinary checkpoints
 // and active checks leave a confirmed pair's authority unchanged.
-func (s *v3Context) checkPairUse(table v3PinTable, next *peerstate.Ledger) {
+func (s *storeContext) checkPairUse(table pinTable, next *peerstate.Ledger) {
 	for ref, live := range s.pairUse {
 		id := live.pin.Identity
 		old, after := s.ledger.Peers[id], next.Peers[id]
@@ -50,23 +50,23 @@ func (s *v3Context) checkPairUse(table v3PinTable, next *peerstate.Ledger) {
 // Only trusted internal transitions may stage ledger edits. Pin approval
 // commits earlier and independently. A new pin and the unchanged ledger
 // must be resealed together because the peer AD includes sealed pins.
-type v3Change struct {
-	enroll  *v3Pin
-	replace *v3Pin
+type storeChange struct {
+	enroll  *peerPin
+	replace *peerPin
 	pin     *peerpin.Revision
 	apply   func(*peerstate.Ledger) error
 }
 
-func (s *v3Context) matches(
-	table v3PinTable, pin peerpin.Revision,
+func (s *storeContext) matches(
+	table pinTable, pin peerpin.Revision,
 ) bool {
 	i, ok := table.find(pin.Contact)
 	return ok && pin.Scope == s.scope && pin.ValidFor(s.key) &&
 		table[i].identity == pin.Identity && pin.Number == table[i].number
 }
 
-func (s *v3Context) checkLedger(
-	table v3PinTable, l *peerstate.Ledger,
+func (s *storeContext) checkLedger(
+	table pinTable, l *peerstate.Ledger,
 ) error {
 	if err := l.Validate(); err != nil {
 		s.stopPairUse()
@@ -74,7 +74,7 @@ func (s *v3Context) checkLedger(
 	}
 	if l.Local != s.key.Identity() || !table.covers(l) {
 		s.stopPairUse()
-		return ErrV3Peers
+		return ErrPeers
 	}
 	return nil
 }
@@ -82,19 +82,21 @@ func (s *v3Context) checkLedger(
 // Hold the context lock across validation, staging and publication.
 // No callback may reenter the store or perform network I/O. Staging
 // borrows are invalid after return, including on a successful commit.
-func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
+func (s *storeContext) updateLocked(
+	ctx context.Context, change storeChange,
+) error {
 	if s.closed || !s.key.SameActive(s.key) {
-		return ErrV3Closed
+		return ErrClosed
 	}
 	if err := peerpin.CheckContext(ctx); err != nil {
 		return err
 	}
 	var next *peerstate.Ledger
 	defer func() { next.Discard() }()
-	var pins v3PinTable
+	var pins pinTable
 	var image [32]byte
 	committing := false
-	stage := func(b *bolt.Bucket, table v3PinTable) error {
+	stage := func(b *bolt.Bucket, table pinTable) error {
 		if err := s.checkLedger(table, s.ledger); err != nil {
 			return err
 		}
@@ -133,7 +135,7 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 				return err
 			}
 		case change.apply == nil:
-			return ErrV3Peers
+			return ErrPeers
 		case change.pin != nil && !s.matches(table, *change.pin):
 			return peerpin.ErrChanged
 		}
@@ -163,7 +165,7 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 			if err := s.pins.savePeers(b, next); err != nil {
 				return err
 			}
-			image = v3Image(b)
+			image = storeImage(b)
 		}
 		if err := peerpin.CheckContext(ctx); err != nil {
 			return err
@@ -191,7 +193,7 @@ func (s *v3Context) updateLocked(ctx context.Context, change v3Change) error {
 		})
 		if err != nil {
 			if committing {
-				return errors.Join(ErrV3Uncertain, err, s.closeLocked())
+				return errors.Join(ErrUncertain, err, s.closeLocked())
 			}
 			return err
 		}

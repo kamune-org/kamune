@@ -13,7 +13,7 @@ import (
 func TestRelayPeerRestore(t *testing.T) {
 	a := require.New(t)
 	r := startLiveRelay(t)
-	open := v3Owners(t, true)
+	open := owners(t, true)
 	l, d := r.open(t, open()), r.user(t)
 	x, y := r.pair(t, l, d)
 	prior := relaySession(t, l, x)

@@ -56,7 +56,7 @@ func TestPinnedPairBusy(t *testing.T) {
 			before := f.listen.state(t)
 			a.Len(before.Sessions, 1)
 			y := f.connect(t, netip.MustParseAddrPort("192.0.2.40:5151"))
-			a.False(x.lo.SameSession(y.lo.V3BrokerChat))
+			a.False(x.lo.SameSession(y.lo.BrokerChat))
 			winner, other := x, y
 			if first == "proposal" {
 				winner, other = y, x
@@ -72,11 +72,11 @@ func TestPinnedPairBusy(t *testing.T) {
 				hi.step = hi.read(t)
 			}
 			busy := other.lo.read(t)
-			a.Equal(peer.V3PairBusy, busy.Result())
+			a.Equal(peer.PairBusy, busy.Result())
 			a.False(busy.HasAttempt())
 			a.ErrorIs(lo.SendPair(busy), peer.ErrPairState)
 			result := other.lo.transfer(t, busy, other.hi)
-			a.Equal(peer.V3PairBusy, result.Result())
+			a.Equal(peer.PairBusy, result.Result())
 			a.False(result.HasAttempt() || result.HasWrite())
 			if first == "busy" {
 				hi.step = hi.read(t)
@@ -134,11 +134,11 @@ func TestPinnedPairCrossedWithdrawal(t *testing.T) {
 				a.True(still.SameAttempt(lo.step))
 			}
 			decline := hi.read(t)
-			a.Equal(peer.V3PairDeclined, decline.Result())
+			a.Equal(peer.PairDeclined, decline.Result())
 			a.False(decline.HasAttempt())
 			a.ErrorIs(hi.SendPair(cancel), peer.ErrPairStale)
 			got := hi.transfer(t, decline, lo)
-			a.Equal(peer.V3PairDeclined, got.Result())
+			a.Equal(peer.PairDeclined, got.Result())
 			_, err = lo.PairPrompt(lo.step)
 			a.ErrorIs(err, peer.ErrPairRefused)
 			c.unpaired(t)
@@ -159,7 +159,7 @@ func TestPinnedPairFreshAttempt(t *testing.T) {
 	a.NoError(err)
 	canceled, err := x.lo.CancelPair(x.lo.step)
 	a.NoError(err)
-	a.Equal(peer.V3PairCanceled, x.lo.transfer(t, canceled, x.hi).Result())
+	a.Equal(peer.PairCanceled, x.lo.transfer(t, canceled, x.hi).Result())
 	_, err = y.lo.Next()
 	a.ErrorIs(err, peer.ErrPairStale)
 	for _, side := range []*pairingSide{x.lo, x.hi, y.lo, y.hi} {

@@ -42,7 +42,7 @@ func (s *registrationSide) takePair(t testing.TB, ctx context.Context) *pinLaunc
 
 type pairedStream struct {
 	redacted
-	stream peer.V3BrokerStream
+	stream peer.BrokerStream
 	err    error
 }
 
@@ -58,7 +58,7 @@ func (a *pinLaunch) listenPair() <-chan pairedStream {
 // Test transport alone, with a data-free KCP window report in RFC008
 // DATA. The live driver has no such preface. The first actual stream
 // bytes in an integrated exchange must be the peer ClientHello.
-func openTransportPair(t testing.TB, a *pinLaunch) (peer.V3BrokerStream, *udppath.Path) {
+func openTransportPair(t testing.TB, a *pinLaunch) (peer.BrokerStream, *udppath.Path) {
 	t.Helper()
 	check := require.New(t)
 	defer a.done()

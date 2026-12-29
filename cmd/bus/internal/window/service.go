@@ -9,152 +9,152 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-type V3Comparison struct {
+type Comparison struct {
 	ID      string `json:"request_id"`
 	Contact string `json:"contact_id"`
 	Own     string `json:"own_fingerprint"`
 	Peer    string `json:"peer_fingerprint"`
 }
 
-func (v *V3Service) ChatComparison(
+func (v *Service) ChatComparison(
 	profile, id string,
-) (V3Comparison, error) {
-	return Comparison(v.profiles.CompareChat(v.ctx, profile, id))
+) (Comparison, error) {
+	return NewComparison(v.profiles.CompareChat(v.ctx, profile, id))
 }
 
-func Comparison(q peerprompt.Question, err error) (V3Comparison, error) {
+func NewComparison(q peerprompt.Question, err error) (Comparison, error) {
 	if err != nil {
-		return V3Comparison{}, err
+		return Comparison{}, err
 	}
-	return V3Comparison{
+	return Comparison{
 		ID: q.ID, Contact: hex.EncodeToString(q.Contact[:]),
 		Own: q.Own, Peer: q.Peer,
 	}, nil
 }
 
-func (v *V3Service) AnswerComparison(id string, accept bool) error {
+func (v *Service) AnswerComparison(id string, accept bool) error {
 	return v.profiles.Answer(id, accept)
 }
 
-func (v *V3Service) BeginReplacement(
-	r client.V3ReplacementRequest,
-) (client.V3ReplacementQuestion, error) {
+func (v *Service) BeginReplacement(
+	r client.ReplacementRequest,
+) (client.ReplacementQuestion, error) {
 	return v.profiles.BeginReplacement(r)
 }
 
-func (v *V3Service) ConfirmReplacement(id string, accept bool) error {
+func (v *Service) ConfirmReplacement(id string, accept bool) error {
 	return v.profiles.ConfirmReplacement(v.ctx, id, accept)
 }
 
-func (v *V3Service) History(profile string) (client.V3History, error) {
+func (v *Service) History(profile string) (client.History, error) {
 	return v.profiles.History(profile)
 }
 
-func (v *V3Service) Settings(profile string) (client.V3Settings, error) {
+func (v *Service) Settings(profile string) (client.Settings, error) {
 	return v.profiles.Settings(profile, nil)
 }
 
-func (v *V3Service) SaveSettings(
-	profile string, settings client.V3Settings,
-) (client.V3Settings, error) {
+func (v *Service) SaveSettings(
+	profile string, settings client.Settings,
+) (client.Settings, error) {
 	return v.profiles.Settings(profile, &settings)
 }
 
-func (v *V3Service) WaitHistoryWarning(profile string) (string, error) {
+func (v *Service) WaitHistoryWarning(profile string) (string, error) {
 	return v.profiles.WaitHistoryWarning(v.ctx, profile)
 }
 
-func (v *V3Service) ChangePassphrase(
+func (v *Service) ChangePassphrase(
 	profile, oldPass, newPass string, save bool,
-) (client.V3Rotation, error) {
+) (client.Rotation, error) {
 	old, next := []byte(oldPass), []byte(newPass)
 	defer clear(old)
 	defer clear(next)
 	return v.profiles.ChangePassphrase(profile, old, next, save)
 }
 
-func (v *V3Service) OpenDirectUDP(
-	r client.V3DirectUDPRequest,
-) (client.V3ChatHandle, error) {
+func (v *Service) OpenDirectUDP(
+	r client.DirectUDPRequest,
+) (client.ChatHandle, error) {
 	return v.profiles.OpenDirectUDP(r)
 }
 
-func (v *V3Service) OpenChat(
-	r client.V3ChatRequest,
-) (client.V3ChatHandle, error) {
+func (v *Service) OpenChat(
+	r client.ChatRequest,
+) (client.ChatHandle, error) {
 	return v.profiles.StartChat(r)
 }
 
-func (v *V3Service) NextChat(profile, id string) (client.V3ChatEvent, error) {
+func (v *Service) NextChat(profile, id string) (client.ChatEvent, error) {
 	return v.profiles.NextChat(v.ctx, profile, id)
 }
 
-func (v *V3Service) ChatCommand(r client.V3ChatCommand) error {
+func (v *Service) ChatCommand(r client.ChatCommand) error {
 	return v.profiles.ChatCommand(r)
 }
 
-func (v *V3Service) RevokePair(
+func (v *Service) RevokePair(
 	profile, contact string,
-) (client.V3RevokeQuestion, error) {
+) (client.RevokeQuestion, error) {
 	return v.profiles.BeginRevoke(profile, contact)
 }
 
-func (v *V3Service) ConfirmRevocation(profile, id string, accept bool) error {
+func (v *Service) ConfirmRevocation(profile, id string, accept bool) error {
 	return v.profiles.ConfirmRevoke(profile, id, accept)
 }
 
-func (v *V3Service) BeginInvitation(
-	r client.V3InvitationRequest, link string,
-) (client.V3InvitationQuestion, error) {
+func (v *Service) BeginInvitation(
+	r client.InvitationRequest, link string,
+) (client.InvitationQuestion, error) {
 	return v.profiles.BeginInvitation(r, link)
 }
 
-func (v *V3Service) ConfirmInvitation(
+func (v *Service) ConfirmInvitation(
 	profile, id string, accepted bool,
-) (client.V3ChatHandle, error) {
+) (client.ChatHandle, error) {
 	return v.profiles.ConfirmInvitation(profile, id, accepted)
 }
 
-func (v *V3Service) BeginDeploymentReplacement(
-	r client.V3DeploymentRequest,
-) (client.V3InvitationQuestion, error) {
+func (v *Service) BeginDeploymentReplacement(
+	r client.DeploymentRequest,
+) (client.InvitationQuestion, error) {
 	return v.profiles.BeginDeploymentReplacement(r)
 }
 
-func (v *V3Service) ConfirmDeploymentReplacement(
+func (v *Service) ConfirmDeploymentReplacement(
 	profile, id string, accepted bool,
-) (client.V3ChatHandle, error) {
+) (client.ChatHandle, error) {
 	return v.profiles.ConfirmDeploymentReplacement(profile, id, accepted)
 }
 
-func (v *V3Service) ShareInvitation(profile, id string) (string, error) {
+func (v *Service) ShareInvitation(profile, id string) (string, error) {
 	return v.profiles.ShareInvitation(profile, id)
 }
 
-func (v *V3Service) ResumeBroker(
+func (v *Service) ResumeBroker(
 	profile, previous string, deny bool,
-) (client.V3ChatHandle, error) {
+) (client.ChatHandle, error) {
 	return v.profiles.ResumeBroker(profile, previous, deny)
 }
 
-func (v *V3Service) Route(
+func (v *Service) Route(
 	profile, contact, service string,
-) (client.V3RouteInfo, error) {
+) (client.RouteInfo, error) {
 	return v.profiles.Route(profile, contact, service)
 }
 
-func (v *V3Service) SetRoute(
-	r client.V3Route,
-) (client.V3RouteInfo, error) {
+func (v *Service) SetRoute(
+	r client.Route,
+) (client.RouteInfo, error) {
 	return v.profiles.SetRoute(r)
 }
 
-func (v *V3Service) StartPaired(
+func (v *Service) StartPaired(
 	profile, contact, service string, deny bool,
-) (client.V3ChatHandle, error) {
+) (client.ChatHandle, error) {
 	return v.profiles.StartPaired(profile, contact, service, deny)
 }
 
-func (v *V3Service) Contacts(profile string) (client.V3Contacts, error) {
+func (v *Service) Contacts(profile string) (client.Contacts, error) {
 	return v.profiles.Contacts(profile)
 }

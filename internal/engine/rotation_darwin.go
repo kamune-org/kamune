@@ -4,8 +4,8 @@ package engine
 
 import "os"
 
-func (l *v3Location) rotationDir() (*os.File, string, error) {
-	return l.dir, v3Leaf, l.checkDir()
+func (l *storeLocation) rotationDir() (*os.File, string, error) {
+	return l.dir, storeLeaf, l.checkDir()
 }
 
-func (l *v3Location) releaseRotation(*os.File) error { return l.close() }
+func (l *storeLocation) releaseRotation(*os.File) error { return l.close() }

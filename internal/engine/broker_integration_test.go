@@ -17,28 +17,28 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-func portV3(t testing.TB) V3Brokers {
+func testBrokerPort(t testing.TB) Brokers {
 	t.Helper()
-	o, err := V3TestMemory()
+	o, err := TestMemory()
 	a := require.New(t)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
 	return o.Brokers
 }
 
-func brokerTestPath(t testing.TB) (V3BrokerTarget, V3BrokerAttempt) {
+func brokerTestPath(t testing.TB) (BrokerTarget, BrokerAttempt) {
 	t.Helper()
 	addr, err := serviceaddr.Parse("udp://192.0.2.1:9000", serviceaddr.Broker, serviceaddr.Manual)
 	require.New(t).NoError(err)
-	return V3BrokerTarget{
-		Address: addr, Installation: servicepin.Installation{1}, Role: V3Listen,
-	}, V3BrokerAttempt{
+	return BrokerTarget{
+		Address: addr, Installation: servicepin.Installation{1}, Role: Listen,
+	}, BrokerAttempt{
 		Local: netip.MustParseAddrPort("10.0.0.1:5000"), Remote: netip.MustParseAddrPort("192.0.2.1:9000"),
-		Socket: 1, Attempt: [16]byte{1}, Role: V3Listen,
+		Socket: 1, Attempt: [16]byte{1}, Role: Listen,
 	}
 }
 
-func brokerTestProof(t testing.TB, setup V3BrokerSetup, path V3BrokerAttempt, lost <-chan struct{}, id attest.PublicIdentity) (V3BrokerConfirm, V3BrokerChannel) {
+func brokerTestProof(t testing.TB, setup BrokerSetup, path BrokerAttempt, lost <-chan struct{}, id attest.PublicIdentity) (BrokerConfirm, BrokerChannel) {
 	t.Helper()
 	a := require.New(t)
 	x, err := setup.Claim(path, lost)
@@ -48,82 +48,82 @@ func brokerTestProof(t testing.TB, setup V3BrokerSetup, path V3BrokerAttempt, lo
 	a.NoError(err)
 	a.Zero(q)
 	a.NoError(c.Check(t.Context(), path))
-	return c, V3BrokerChannel{
-		V3BrokerAttempt: path, Observed: observed, Identity: id, First: c.First(),
+	return c, BrokerChannel{
+		BrokerAttempt: path, Observed: observed, Identity: id, First: c.First(),
 		Channel: [16]byte{4}, Age: 3600, Idle: 120, Records: 1 << 20, Bytes: 1 << 30,
 	}
 }
 
-func TestV3BrokerPinnedHandoff(t *testing.T) {
+func TestBrokerPinnedHandoff(t *testing.T) {
 	a := require.New(t)
-	b := portV3(t)
+	b := testBrokerPort(t)
 	target, path := brokerTestPath(t)
-	id := syntheticV3Peer(t, 71)
+	id := syntheticPeer(t, 71)
 	setup, err := b.Begin(t.Context(), target, attest.PublicIdentity{})
 	a.NoError(err)
 	lost := make(chan struct{})
 	x, err := setup.Claim(path, lost)
 	a.NoError(err)
 	c, q, err := x.Proof(path, id, path.Local)
-	a.ErrorIs(err, ErrV3ApprovalRequired)
+	a.ErrorIs(err, ErrApprovalRequired)
 	a.Zero(c)
 	a.Equal(id, q.Candidate())
 	<-x.Done()
 	a.ErrorIs(x.WireContext().Err(), context.Canceled)
 	setup.Cancel()
 	close(lost)
-	other := portV3(t)
+	other := testBrokerPort(t)
 	_, err = other.Approve(q, id)
-	a.ErrorIs(err, ErrV3Owner)
+	a.ErrorIs(err, ErrOwner)
 	fresh, err := b.Approve(q, id)
 	a.NoError(err)
 	_, err = b.Approve(q, id)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	path.Attempt[0]++
 	lost = make(chan struct{})
 	c, channel := brokerTestProof(t, fresh, path, lost, id)
 	_, err = setup.Claim(path, lost)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	_, err = fresh.Claim(path, lost)
-	a.ErrorIs(err, ErrV3Request)
-	zero := V3BrokerGrant{}
+	a.ErrorIs(err, ErrRequest)
+	zero := BrokerGrant{}
 	got, err := zero.ServiceID(t.Context(), channel)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.Zero(got)
-	changed := []func(*V3BrokerChannel){
-		func(ch *V3BrokerChannel) { ch.Local = ch.Remote },
-		func(ch *V3BrokerChannel) { ch.Remote = ch.Local },
-		func(ch *V3BrokerChannel) { ch.Socket++ },
-		func(ch *V3BrokerChannel) { ch.Role = V3Dial },
-		func(ch *V3BrokerChannel) { ch.Attempt[0]++ },
-		func(ch *V3BrokerChannel) { ch.Identity = syntheticV3Peer(t, 72) },
-		func(ch *V3BrokerChannel) { ch.Observed = ch.Local },
-		func(ch *V3BrokerChannel) { ch.First = ch.First.Add(1) },
+	changed := []func(*BrokerChannel){
+		func(ch *BrokerChannel) { ch.Local = ch.Remote },
+		func(ch *BrokerChannel) { ch.Remote = ch.Local },
+		func(ch *BrokerChannel) { ch.Socket++ },
+		func(ch *BrokerChannel) { ch.Role = Dial },
+		func(ch *BrokerChannel) { ch.Attempt[0]++ },
+		func(ch *BrokerChannel) { ch.Identity = syntheticPeer(t, 72) },
+		func(ch *BrokerChannel) { ch.Observed = ch.Local },
+		func(ch *BrokerChannel) { ch.First = ch.First.Add(1) },
 	}
 	for _, edit := range changed {
 		wrong := channel
 		edit(&wrong)
 		g, err := c.Ready(wrong)
-		a.ErrorIs(err, ErrV3Request)
+		a.ErrorIs(err, ErrRequest)
 		a.Zero(g)
 	}
 	g, err := c.Ready(channel)
 	a.NoError(err)
-	a.ErrorIs(c.Check(t.Context(), path), ErrV3Request)
+	a.ErrorIs(c.Check(t.Context(), path), ErrRequest)
 	_, err = c.Ready(channel)
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 	fresh.Cancel()
 	changed = append(changed,
-		func(ch *V3BrokerChannel) { ch.Channel[0]++ },
-		func(ch *V3BrokerChannel) { ch.Age-- },
-		func(ch *V3BrokerChannel) { ch.Idle-- },
-		func(ch *V3BrokerChannel) { ch.Records-- },
-		func(ch *V3BrokerChannel) { ch.Bytes-- })
+		func(ch *BrokerChannel) { ch.Channel[0]++ },
+		func(ch *BrokerChannel) { ch.Age-- },
+		func(ch *BrokerChannel) { ch.Idle-- },
+		func(ch *BrokerChannel) { ch.Records-- },
+		func(ch *BrokerChannel) { ch.Bytes-- })
 	for _, edit := range changed {
 		wrong := channel
 		edit(&wrong)
 		got, err := g.ServiceID(t.Context(), wrong)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(got)
 	}
 	want, err := id.BrokerServiceID()
@@ -134,14 +134,14 @@ func TestV3BrokerPinnedHandoff(t *testing.T) {
 	// New proof, new socket, new address, same selected deployment.
 	target.Address, err = serviceaddr.Parse("udp://192.0.2.2:9000", serviceaddr.Broker, serviceaddr.Manual)
 	a.NoError(err)
-	target.Role = V3Dial
-	replacement := syntheticV3Peer(t, 73)
+	target.Role = Dial
+	replacement := syntheticPeer(t, 73)
 	q, err = b.Replace(t.Context(), target, replacement)
 	a.NoError(err)
 	fresh, err = b.Approve(q, replacement)
 	a.NoError(err)
 	path.Attempt[0]++
-	path.Role = V3Dial
+	path.Role = Dial
 	path.Socket++
 	path.Remote = netip.MustParseAddrPort("192.0.2.2:9000")
 	end := make(chan struct{})
@@ -153,7 +153,7 @@ func TestV3BrokerPinnedHandoff(t *testing.T) {
 	a.NoError(err)
 	<-g.Done()
 	_, err = g.ServiceID(t.Context(), channel)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	g.Close()
 	close(lost)
 	got, err = newGrant.ServiceID(t.Context(), bound)
@@ -161,34 +161,34 @@ func TestV3BrokerPinnedHandoff(t *testing.T) {
 	a.NotEqual(want, got)
 	close(end)
 	got, err = newGrant.ServiceID(t.Context(), bound)
-	a.ErrorIs(err, ErrV3Grant)
+	a.ErrorIs(err, ErrGrant)
 	a.Zero(got)
 	<-newGrant.Done()
 	newGrant.Close()
 }
 
-func TestV3BrokerClaimOnce(t *testing.T) {
+func TestBrokerClaimOnce(t *testing.T) {
 	a := require.New(t)
-	b := portV3(t)
+	b := testBrokerPort(t)
 	target, path := brokerTestPath(t)
-	id := syntheticV3Peer(t, 39)
+	id := syntheticPeer(t, 39)
 	lost := make(chan struct{})
-	for _, edit := range []func(*V3BrokerAttempt){
-		func(p *V3BrokerAttempt) { p.Socket = 0 },
-		func(p *V3BrokerAttempt) { p.Attempt = [16]byte{} },
-		func(p *V3BrokerAttempt) { p.Local = p.Remote },
-		func(p *V3BrokerAttempt) { p.Local = netip.AddrPort{} },
-		func(p *V3BrokerAttempt) { p.Remote = p.Local },
-		func(p *V3BrokerAttempt) { p.Role = V3Dial },
+	for _, edit := range []func(*BrokerAttempt){
+		func(p *BrokerAttempt) { p.Socket = 0 },
+		func(p *BrokerAttempt) { p.Attempt = [16]byte{} },
+		func(p *BrokerAttempt) { p.Local = p.Remote },
+		func(p *BrokerAttempt) { p.Local = netip.AddrPort{} },
+		func(p *BrokerAttempt) { p.Remote = p.Local },
+		func(p *BrokerAttempt) { p.Role = Dial },
 	} {
 		setup, err := b.Begin(t.Context(), target, id)
 		a.NoError(err)
 		wrong := path
 		edit(&wrong)
 		_, err = setup.Claim(wrong, lost)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		_, err = setup.Claim(path, lost)
-		a.ErrorIs(err, ErrV3Request)
+		a.ErrorIs(err, ErrRequest)
 	}
 	setup, err := b.Begin(t.Context(), target, id)
 	a.NoError(err)
@@ -208,39 +208,39 @@ func TestV3BrokerClaimOnce(t *testing.T) {
 		first, last = last, first
 	}
 	a.NoError(first)
-	a.ErrorIs(last, ErrV3Request)
+	a.ErrorIs(last, ErrRequest)
 	setup.Cancel()
-	for _, edit := range []func(*V3BrokerTarget){
-		func(t *V3BrokerTarget) { t.Role = 0 },
-		func(t *V3BrokerTarget) { t.Automatic = true },
-		func(t *V3BrokerTarget) { t.Address = serviceaddr.Address{} },
-		func(g *V3BrokerTarget) { g.Address = targetV3(t, serviceaddr.Relay).address },
+	for _, edit := range []func(*BrokerTarget){
+		func(t *BrokerTarget) { t.Role = 0 },
+		func(t *BrokerTarget) { t.Automatic = true },
+		func(t *BrokerTarget) { t.Address = serviceaddr.Address{} },
+		func(g *BrokerTarget) { g.Address = testTarget(t, serviceaddr.Relay).address },
 	} {
 		goal := target
 		edit(&goal)
 		_, err = b.Begin(t.Context(), goal, id)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 	}
 
 	// A canonical name can start setup, but the caller cannot choose
 	// the remote IP or even use the right port before resolution.
 	named := target
-	named.Address = targetV3(t, serviceaddr.Broker).address
+	named.Address = testTarget(t, serviceaddr.Broker).address
 	setup, err = b.Begin(t.Context(), named, id)
 	a.NoError(err)
 	path.Remote = netip.AddrPortFrom(path.Remote.Addr(), 1900)
 	_, err = setup.Claim(path, lost)
-	a.ErrorIs(err, ErrV3ServiceTrust)
+	a.ErrorIs(err, ErrServiceTrust)
 	_, err = setup.Resolve()
-	a.ErrorIs(err, ErrV3Request)
+	a.ErrorIs(err, ErrRequest)
 }
 
-func TestV3BrokerHandoffClocks(t *testing.T) {
+func TestBrokerHandoffClocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		b := portV3(t)
+		b := testBrokerPort(t)
 		target, path := brokerTestPath(t)
-		id := syntheticV3Peer(t, 19)
+		id := syntheticPeer(t, 19)
 		lost := make(chan struct{})
 		start := time.Now()
 		setup, err := b.Begin(t.Context(), target, id)
@@ -255,7 +255,7 @@ func TestV3BrokerHandoffClocks(t *testing.T) {
 		synctest.Wait()
 		<-x.Done()
 		_, _, err = x.Proof(path, id, path.Local)
-		a.ErrorIs(err, ErrV3Request)
+		a.ErrorIs(err, ErrRequest)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		setup, err = b.Begin(ctx, target, id)
@@ -272,24 +272,24 @@ func TestV3BrokerHandoffClocks(t *testing.T) {
 		a.NoError(err)
 		time.Sleep(time.Nanosecond)
 		got, err := g.ServiceID(t.Context(), ch)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(got)
 		<-g.Done()
 	})
 }
 
-func TestV3BrokerReadyLimits(t *testing.T) {
+func TestBrokerReadyLimits(t *testing.T) {
 	a := require.New(t)
-	b := portV3(t)
+	b := testBrokerPort(t)
 	target, path := brokerTestPath(t)
-	id := syntheticV3Peer(t, 19)
-	for _, edit := range []func(*V3BrokerChannel){
-		func(ch *V3BrokerChannel) { ch.Age++ },
-		func(ch *V3BrokerChannel) { ch.Idle++ },
-		func(ch *V3BrokerChannel) { ch.Records++ },
-		func(ch *V3BrokerChannel) { ch.Bytes++ },
-		func(ch *V3BrokerChannel) { ch.Idle = 0 },
-		func(ch *V3BrokerChannel) { ch.Channel = [16]byte{} },
+	id := syntheticPeer(t, 19)
+	for _, edit := range []func(*BrokerChannel){
+		func(ch *BrokerChannel) { ch.Age++ },
+		func(ch *BrokerChannel) { ch.Idle++ },
+		func(ch *BrokerChannel) { ch.Records++ },
+		func(ch *BrokerChannel) { ch.Bytes++ },
+		func(ch *BrokerChannel) { ch.Idle = 0 },
+		func(ch *BrokerChannel) { ch.Channel = [16]byte{} },
 	} {
 		setup, err := b.Begin(t.Context(), target, id)
 		a.NoError(err)
@@ -297,19 +297,19 @@ func TestV3BrokerReadyLimits(t *testing.T) {
 		c, ch := brokerTestProof(t, setup, path, make(chan struct{}), id)
 		edit(&ch)
 		g, err := c.Ready(ch)
-		a.ErrorIs(err, ErrV3ServiceTrust)
+		a.ErrorIs(err, ErrServiceTrust)
 		a.Zero(g)
-		a.ErrorIs(c.Check(t.Context(), path), ErrV3Request)
+		a.ErrorIs(c.Check(t.Context(), path), ErrRequest)
 	}
-	a.Zero(serviceReadV3(t, b.store, target.Installation, target.Address.Key()).Number())
+	a.Zero(serviceRead(t, b.store, target.Installation, target.Address.Key()).Number())
 }
 
-func TestV3BrokerAuthority(t *testing.T) {
+func TestBrokerAuthority(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a := require.New(t)
-		b := portV3(t)
+		b := testBrokerPort(t)
 		goal, route := brokerTestPath(t)
-		id := syntheticV3Peer(t, 32)
+		id := syntheticPeer(t, 32)
 		setup, err := b.Begin(t.Context(), goal, id)
 		a.NoError(err)
 		lost := make(chan struct{})
@@ -320,10 +320,10 @@ func TestV3BrokerAuthority(t *testing.T) {
 		wrong := ch
 		wrong.Socket++
 		_, empty, err := g.Activate(t.Context(), wrong)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(empty)
 		type result struct {
-			owner V3BrokerAuthority
+			owner BrokerAuthority
 			id    [32]byte
 			err   error
 		}
@@ -340,48 +340,48 @@ func TestV3BrokerAuthority(t *testing.T) {
 			winner, loser = loser, winner
 		}
 		a.NoError(winner.err)
-		a.ErrorIs(loser.err, ErrV3Grant)
+		a.ErrorIs(loser.err, ErrGrant)
 		a.Zero(loser.owner)
 		a.Zero(loser.id)
 		expected, err := id.BrokerServiceID()
 		a.NoError(err)
 		a.Equal(expected, winner.id)
 		_, err = winner.owner.Decide(wrong, expected)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		_, err = winner.owner.Decide(ch, [32]byte{})
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		_, err = loser.owner.Decide(ch, expected)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		time.Sleep(2 * time.Second)
 		// The original idle cutoff is now past. The protocol
 		// owner independently checks its latest record activity.
 		empty, err = g.ServiceID(t.Context(), ch)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		a.Zero(empty)
 		at, err := winner.owner.Decide(ch, expected)
 		a.NoError(err)
 		a.Equal(time.Now(), at)
 		time.Sleep(3 * time.Second)
 		_, err = winner.owner.Decide(ch, expected)
-		a.ErrorIs(err, ErrV3Grant)
+		a.ErrorIs(err, ErrGrant)
 		<-g.Done()
 	})
 }
 
-type activeBrokerV3 struct {
-	owner   V3BrokerAuthority
-	grant   V3BrokerGrant
-	channel V3BrokerChannel
+type activeBroker struct {
+	owner   BrokerAuthority
+	grant   BrokerGrant
+	channel BrokerChannel
 	service [32]byte
 	lost    chan struct{}
 }
 
-func (x activeBrokerV3) check() error {
+func (x activeBroker) check() error {
 	_, err := x.owner.Decide(x.channel, x.service)
 	return err
 }
 
-func activeBrokerTestV3(t testing.TB, b V3Brokers, ref, attempt byte) activeBrokerV3 {
+func activeBrokerTest(t testing.TB, b Brokers, ref, attempt byte) activeBroker {
 	t.Helper()
 	a := require.New(t)
 	goal, route := brokerTestPath(t)
@@ -394,7 +394,7 @@ func activeBrokerTestV3(t testing.TB, b V3Brokers, ref, attempt byte) activeBrok
 	}
 	route.Socket = uint64(attempt)
 	route.Attempt[0] = attempt
-	id := syntheticV3Peer(t, ref)
+	id := syntheticPeer(t, ref)
 	setup, err := b.Begin(t.Context(), goal, id)
 	a.NoError(err)
 	lost := make(chan struct{})
@@ -404,15 +404,15 @@ func activeBrokerTestV3(t testing.TB, b V3Brokers, ref, attempt byte) activeBrok
 	a.NoError(err)
 	owner, service, err := g.Activate(t.Context(), ch)
 	a.NoError(err)
-	return activeBrokerV3{owner, g, ch, service, lost}
+	return activeBroker{owner, g, ch, service, lost}
 }
 
-func TestV3BrokerAuthorityBatch(t *testing.T) {
+func TestBrokerAuthorityBatch(t *testing.T) {
 	a := require.New(t)
-	b := portV3(t)
-	first := activeBrokerTestV3(t, b, 1, 1)
-	second := activeBrokerTestV3(t, b, 1, 2)
-	unrelated := activeBrokerTestV3(t, b, 2, 3)
+	b := testBrokerPort(t)
+	first := activeBrokerTest(t, b, 1, 1)
+	second := activeBrokerTest(t, b, 1, 2)
+	unrelated := activeBrokerTest(t, b, 2, 3)
 	s := b.store
 	// A storage wait on its own cannot block an active decision.
 	s.mu.Lock()
@@ -435,29 +435,29 @@ func TestV3BrokerAuthorityBatch(t *testing.T) {
 	s.retireGrant(second.grant.binding.grant)
 	s.trust.gate.Unlock()
 	s.mu.Unlock()
-	a.ErrorIs(<-result, ErrV3Grant)
-	a.ErrorIs(first.check(), ErrV3Grant)
+	a.ErrorIs(<-result, ErrGrant)
+	a.ErrorIs(first.check(), ErrGrant)
 	a.NoError(unrelated.check())
 	close(unrelated.lost)
-	a.ErrorIs(unrelated.check(), ErrV3Grant)
+	a.ErrorIs(unrelated.check(), ErrGrant)
 }
 
-func TestV3BrokerAuthorityReplacement(t *testing.T) {
-	b := portV3(t)
+func TestBrokerAuthorityReplacement(t *testing.T) {
+	b := testBrokerPort(t)
 	a := require.New(t)
-	first := activeBrokerTestV3(t, b, 1, 1)
-	second := activeBrokerTestV3(t, b, 1, 2)
-	unrelated := activeBrokerTestV3(t, b, 2, 3)
+	first := activeBrokerTest(t, b, 1, 1)
+	second := activeBrokerTest(t, b, 1, 2)
+	unrelated := activeBrokerTest(t, b, 2, 3)
 	goal, _ := brokerTestPath(t)
-	old := serviceReadV3(t, b.store, goal.Installation, goal.Address.Key())
-	serviceEditV3(t, b.store, old, servicepin.Replace, syntheticV3Peer(t, 27))
-	for _, g := range []activeBrokerV3{first, second} {
-		a.ErrorIs(g.check(), ErrV3Grant)
+	old := serviceRead(t, b.store, goal.Installation, goal.Address.Key())
+	serviceEdit(t, b.store, old, servicepin.Replace, syntheticPeer(t, 27))
+	for _, g := range []activeBroker{first, second} {
+		a.ErrorIs(g.check(), ErrGrant)
 		<-g.grant.Done()
 	}
 	a.NoError(unrelated.check())
 	b.store.key.Close()
-	a.ErrorIs(unrelated.check(), ErrV3Grant)
+	a.ErrorIs(unrelated.check(), ErrGrant)
 	a.NoError(b.store.Close())
 	<-unrelated.grant.Done()
 }

@@ -23,16 +23,16 @@ import (
 type directUDP struct {
 	routingSecret
 	selection    *directSelection
-	peers        V3BrokerPeers
-	verify       V3BrokerVerifier
+	peers        BrokerPeers
+	verify       BrokerVerifier
 	owner, epoch <-chan struct{}
 	pin          peerpin.Revision
 	before       peerstate.PairRevision
 }
 
-func (p V3BrokerPeers) selectUDP(
+func (p BrokerPeers) selectUDP(
 	ctx context.Context, expected attest.PublicIdentity,
-	verify V3BrokerVerifier,
+	verify BrokerVerifier,
 ) (*directUDP, error) {
 	if p.peers == nil || verify == nil {
 		return nil, ErrState
@@ -145,8 +145,8 @@ func (q *brokerPeerOrder) directPolicy(addr netip.AddrPort) policy {
 
 func (d *directUDP) dial(
 	ctx context.Context, target netip.AddrPort, prior sessionID,
-) (_ V3BrokerChat, err error) {
-	var zero V3BrokerChat
+) (_ BrokerChat, err error) {
+	var zero BrokerChat
 	q, err := d.begin(ctx, dialer, prior, directPairPath{})
 	if err != nil {
 		return zero, err
@@ -160,8 +160,8 @@ func (d *directUDP) dial(
 
 func (q *brokerPeerOrder) dialUDP(
 	d *directUDP, target netip.AddrPort,
-) (V3BrokerChat, error) {
-	var zero V3BrokerChat
+) (BrokerChat, error) {
+	var zero BrokerChat
 	x := q.x
 	ctx := x.ctx
 	pending, first, err := q.directPolicy(target).start(ctx)
@@ -267,18 +267,18 @@ func (l *udpListener) close() {
 	<-l.stopped
 }
 
-func (l *udpListener) accept() (V3BrokerChat, error) {
+func (l *udpListener) accept() (BrokerChat, error) {
 	p, err := l.server.Accept()
 	if err != nil {
-		return V3BrokerChat{}, err
+		return BrokerChat{}, err
 	}
 	return l.acceptPath(p, time.Now())
 }
 
 func (l *udpListener) acceptPath(
 	p *udppath.Path, at time.Time,
-) (_ V3BrokerChat, err error) {
-	var zero V3BrokerChat
+) (_ BrokerChat, err error) {
+	var zero BrokerChat
 	path := directPairPath{original: l.revision, path: p}
 	q, err := l.begin(l.ctx, listener, "", path)
 	if err != nil {
@@ -309,7 +309,7 @@ func (l *udpListener) acceptPath(
 
 func finishDirectUDP(
 	ctx context.Context, w stream, r directResult, err error,
-) (V3BrokerChat, error) {
+) (BrokerChat, error) {
 	if err == nil {
 		err = peerpin.CheckContext(ctx)
 	}
@@ -320,8 +320,8 @@ func finishDirectUDP(
 		if r.recordState != nil {
 			r.interrupt()
 		}
-		return V3BrokerChat{}, errors.Join(err, w.Close())
+		return BrokerChat{}, errors.Join(err, w.Close())
 	}
-	return V3BrokerChat{r: r.records, id: r.id,
+	return BrokerChat{r: r.records, id: r.id,
 		reading: new(atomic.Bool), directUDP: true}, nil
 }

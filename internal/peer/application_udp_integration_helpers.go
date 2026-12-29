@@ -3,6 +3,6 @@
 package peer
 
 // Exercise a real socket failure without sending an authenticated close.
-func (u V3DirectUDP) DropSocket() error {
+func (u DirectUDP) DropSocket() error {
 	return u.order.selection.socket.Close()
 }

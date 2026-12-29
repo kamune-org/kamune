@@ -27,7 +27,7 @@ import (
 
 // Drive the actual Bubble Tea input decoder and event loop. Ctrl-G supplies
 // the window size and Ctrl-L captures a frame on the UI goroutine.
-type v3Terminal struct {
+type testTerminal struct {
 	t      *testing.T
 	in     *io.PipeWriter
 	frames chan string
@@ -35,15 +35,15 @@ type v3Terminal struct {
 	done   chan error
 }
 
-func startTerminal(t *testing.T, relay relayconn.Client, args ...string) *v3Terminal {
+func startTerminal(t *testing.T, relay relayconn.Client, args ...string) *testTerminal {
 	t.Helper()
 	reader, writer := io.Pipe()
-	ui := &v3Terminal{t, writer, make(chan string, 1), make(chan string, 1), make(chan error, 1)}
+	ui := &testTerminal{t, writer, make(chan string, 1), make(chan string, 1), make(chan error, 1)}
 	filter := tea.WithFilter(func(model tea.Model, msg tea.Msg) tea.Msg {
 		if k, ok := msg.(tea.KeyMsg); ok {
 			switch k.Type {
 			case tea.KeyCtrlG:
-				model.(*v3Screen).copyLink = func(link string) error {
+				model.(*chatScreen).copyLink = func(link string) error {
 					ui.copied <- link
 					return nil
 				}
@@ -61,7 +61,7 @@ func startTerminal(t *testing.T, relay relayconn.Client, args ...string) *v3Term
 		defer close(ui.done)
 		defer func() { _ = reader.Close() }()
 		p := scripted(&bytes.Buffer{}, []string{"synthetic password", "synthetic password"}, nil)
-		ui.done <- runV3Terminal(ctx, args, p, reader, relay, tea.WithoutSignalHandler(), filter)
+		ui.done <- runTerminal(ctx, args, p, reader, relay, tea.WithoutSignalHandler(), filter)
 	}()
 	t.Cleanup(func() { stop(); _ = writer.Close(); <-ui.done })
 	ui.write("\x07")
@@ -69,7 +69,7 @@ func startTerminal(t *testing.T, relay relayconn.Client, args ...string) *v3Term
 	return ui
 }
 
-func (u *v3Terminal) write(s string) {
+func (u *testTerminal) write(s string) {
 	u.t.Helper()
 	_, err := io.WriteString(u.in, s)
 	if err != nil {
@@ -77,12 +77,12 @@ func (u *v3Terminal) write(s string) {
 	}
 }
 
-func (u *v3Terminal) line(s string) {
+func (u *testTerminal) line(s string) {
 	u.t.Helper()
 	u.write(s + "\r")
 }
 
-func (u *v3Terminal) wait(text string) string {
+func (u *testTerminal) wait(text string) string {
 	u.t.Helper()
 	timeout := time.NewTimer(10 * time.Second)
 	defer timeout.Stop()
@@ -106,7 +106,7 @@ func (u *v3Terminal) wait(text string) string {
 	}
 }
 
-func (u *v3Terminal) approve(word string) {
+func (u *testTerminal) approve(word string) {
 	u.t.Helper()
 	frame := u.wait("Type " + word + " ")
 	match := regexp.MustCompile("Type (" + word + " [a-f0-9]{6}) to approve").FindStringSubmatch(frame)
@@ -114,7 +114,7 @@ func (u *v3Terminal) approve(word string) {
 	u.line(match[1])
 }
 
-func (u *v3Terminal) quit() {
+func (u *testTerminal) quit() {
 	u.t.Helper()
 	u.line("/quit")
 	_ = u.in.Close()
@@ -123,7 +123,7 @@ func (u *v3Terminal) quit() {
 
 type params = map[string]any
 
-func buildV3Peer(t *testing.T) string {
+func buildPeer(t *testing.T) string {
 	t.Helper()
 	a := require.New(t)
 	binary := filepath.Join(t.TempDir(), "daemon.exe")
@@ -134,7 +134,7 @@ func buildV3Peer(t *testing.T) string {
 	return binary
 }
 
-func startV3Peer(t *testing.T, ctx context.Context, binary string) (
+func startPeer(t *testing.T, ctx context.Context, binary string) (
 	func(string, any, any), func(string, any), func(),
 ) {
 	t.Helper()
@@ -191,22 +191,22 @@ func startV3Peer(t *testing.T, ctx context.Context, binary string) (
 
 // The peer has only the v3 stdio contract. Use a real TCP carrier and
 // interrupt it outside both processes.
-func TestV3TerminalDaemon(t *testing.T) {
+func TestTerminalDaemon(t *testing.T) {
 	a := require.New(t)
-	binary := buildV3Peer(t)
+	binary := buildPeer(t)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
 	defer stop()
 	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "public")
 	t.Setenv("KAMUNE_V3_RELAY_ENDPOINT", "")
 	t.Setenv("KAMUNE_V3_RELAY_KEY_FILE", "")
-	call, read, closePeer := startV3Peer(t, ctx, binary)
+	call, read, closePeer := startPeer(t, ctx, binary)
 	defer closePeer()
-	var ready client.V3Ready
+	var ready client.Ready
 	call("open_storage", params{"mode": "incognito", "path": ""}, &ready)
-	var h client.V3ChatHandle
+	var h client.ChatHandle
 	open := func(address, previous, purpose string) {
 		t.Helper()
-		call("open_chat", client.V3ChatRequest{ProfileID: ready.ProfileID, ContactID: strings.Repeat("0b", 16), Address: address,
+		call("open_chat", client.ChatRequest{ProfileID: ready.ProfileID, ContactID: strings.Repeat("0b", 16), Address: address,
 			Listen: previous != "", Previous: previous, Pairing: purpose, DenyFallback: true}, &h)
 	}
 	compare := func() string {
@@ -218,9 +218,9 @@ func TestV3TerminalDaemon(t *testing.T) {
 		call("verify_response", params{"request_id": q["request_id"], "accepted": true}, nil)
 		return q["peer_fingerprint"].(string)
 	}
-	next := func(kind string) client.V3ChatEvent {
+	next := func(kind string) client.ChatEvent {
 		t.Helper()
-		var e client.V3ChatEvent
+		var e client.ChatEvent
 		read("chat_update", &e)
 		a.Equal(h.ChatID, e.ChatID)
 		a.Equal(kind, e.Kind)
@@ -228,7 +228,7 @@ func TestV3TerminalDaemon(t *testing.T) {
 	}
 	command := func(action, id, text string) {
 		t.Helper()
-		call("chat_command", client.V3ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID, Action: action, RequestID: id, Text: text}, nil)
+		call("chat_command", client.ChatCommand{ProfileID: h.ProfileID, ChatID: h.ChatID, Action: action, RequestID: id, Text: text}, nil)
 	}
 
 	access := relayleg.PublicAccess()
@@ -305,7 +305,7 @@ func TestV3TerminalDaemon(t *testing.T) {
 	call("shutdown", params{}, nil)
 }
 
-func TestV3TerminalInvitation(t *testing.T) {
+func TestTerminalInvitation(t *testing.T) {
 	a := require.New(t)
 	r := clienttest.NewWorkflowRelay(t)
 	address, identity := r.Deployment()
@@ -362,7 +362,7 @@ func TestV3TerminalInvitation(t *testing.T) {
 	right.quit()
 }
 
-func TestV3TerminalPrompt(t *testing.T) {
+func TestTerminalPrompt(t *testing.T) {
 	const answer = "verify abcdef"
 	for _, tc := range []struct {
 		name                  string
@@ -378,7 +378,7 @@ func TestV3TerminalPrompt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := require.New(t)
-			m := &v3Screen{ctx: t.Context(), width: 80, height: 24, draft: answer}
+			m := &chatScreen{ctx: t.Context(), width: 80, height: 24, draft: answer}
 			var decisions []bool
 			m.ask(strings.Repeat("full comparison\n", 10), "verify", "abcdef012345", func(accept bool) (tea.Cmd, error) {
 				decisions = append(decisions, accept)
@@ -400,11 +400,11 @@ func TestV3TerminalPrompt(t *testing.T) {
 	}
 }
 
-func TestV3TerminalInput(t *testing.T) {
+func TestTerminalInput(t *testing.T) {
 	a := require.New(t)
-	m := &v3Screen{ctx: t.Context(), width: 80, height: 24}
+	m := &chatScreen{ctx: t.Context(), width: 80, height: 24}
 	for _, chunk := range []string{"\n", "\x1b[2J", strings.Repeat("a", 8193)} {
-		m.importing = &client.V3InvitationRequest{}
+		m.importing = &client.InvitationRequest{}
 		for _, value := range []string{"kamune://invite/", chunk, "suffix"} {
 			m.key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(value), Paste: true})
 			a.NotContains(m.View(), "kamune://")
@@ -414,11 +414,11 @@ func TestV3TerminalInput(t *testing.T) {
 		a.Empty(m.draft)
 		a.Contains(m.View(), "input discarded")
 	}
-	m.handle = client.V3ChatHandle{ChatID: "new"}
+	m.handle = client.ChatHandle{ChatID: "new"}
 	m.live = true
 	m.message("Peer", "\x1b]52;c;secret\aone\ntwo")
-	m.Update(v3Event{handle: client.V3ChatHandle{ChatID: "old"}, event: client.V3ChatEvent{Kind: "pair_request"}})
-	m.Update(v3Sent{chat: "old", text: "late"})
+	m.Update(chatEvent{handle: client.ChatHandle{ChatID: "old"}, event: client.ChatEvent{Kind: "pair_request"}})
+	m.Update(sent{chat: "old", text: "late"})
 	a.Nil(m.question)
 	a.Contains(m.View(), `Peer "one two"`)
 	a.NotContains(m.View(), "late")
@@ -428,7 +428,7 @@ func TestV3TerminalInput(t *testing.T) {
 	a.Empty(m.share)
 }
 
-func TestV3TerminalStartup(t *testing.T) {
+func TestTerminalStartup(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "old")
 	a.NoError(os.WriteFile(path, []byte("legacy"), 0600))
@@ -444,17 +444,17 @@ func TestV3TerminalStartup(t *testing.T) {
 		{"-mode", "reopen", "-db", path}, {"-mode", "incognito", "-db", path},
 		{"-mode", "incognito", "-change-passphrase"},
 	} {
-		a.Error(runV3Terminal(t.Context(), args, p, nil, relay))
+		a.Error(runTerminal(t.Context(), args, p, nil, relay))
 	}
 	data, err := os.ReadFile(path)
 	a.NoError(err)
 	a.Equal("legacy", string(data))
-	a.Error(runV3Terminal(t.Context(), []string{"-mode", "incognito"}, p, nil, relayconn.Client{}))
+	a.Error(runTerminal(t.Context(), []string{"-mode", "incognito"}, p, nil, relayconn.Client{}))
 	f, err := os.CreateTemp(t.TempDir(), "closed")
 	a.NoError(err)
 	a.NoError(f.Close())
 	p.out = f
-	_, err = p.secretV3("passphrase")
+	_, err = p.secret("passphrase")
 	a.Error(err)
 
 	var out bytes.Buffer
@@ -464,7 +464,7 @@ func TestV3TerminalStartup(t *testing.T) {
 	p.readSecret = func() ([]byte, error) {
 		return secret, io.ErrUnexpectedEOF
 	}
-	_, err = p.secretV3(label)
+	_, err = p.secret(label)
 	a.ErrorIs(err, io.ErrUnexpectedEOF)
 	a.Equal(label+"\n", out.String())
 	a.Equal(make([]byte, len(secret)), secret)

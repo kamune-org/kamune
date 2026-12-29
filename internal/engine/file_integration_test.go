@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestV3ActiveFileTransfer(t *testing.T) {
+func TestActiveFileTransfer(t *testing.T) {
 	a := require.New(t)
 	path := filepath.Join(t.TempDir(), "db")
 	pass := []byte("synthetic passphrase")
-	f, err := InitializeV3File(path, pass)
+	f, err := InitializeFile(path, pass)
 	a.NoError(err)
 	first, err := f.Open(pass)
 	a.NoError(err)
@@ -22,7 +22,7 @@ func TestV3ActiveFileTransfer(t *testing.T) {
 	a.ErrorIs(f.CheckUnlock(first, []byte("wrong")), ErrWrongPassphrase)
 	a.Equal(before, pinSnapshot(t, first.Pins))
 	a.NoError(f.CheckUnlock(first, pass))
-	current, err := first.Pins.Commit(t.Context(), before, syntheticV3Peer(t, 14))
+	current, err := first.Pins.Commit(t.Context(), before, syntheticPeer(t, 14))
 	a.NoError(err)
 	writer := first.Brokers.store.db
 	second, err := f.Transfer(first, pass)
@@ -31,7 +31,7 @@ func TestV3ActiveFileTransfer(t *testing.T) {
 	a.Same(writer, second.Brokers.store.db)
 	a.False(first.Key.SameActive(second.Key))
 	a.Equal(first.Key.Identity(), second.Key.Identity())
-	a.ErrorIs(first.CheckBrokerOwner(), ErrV3Closed)
+	a.ErrorIs(first.CheckBrokerOwner(), ErrClosed)
 	got := pinSnapshot(t, second.Pins)
 	a.NotSame(before.Scope, got.Scope)
 	a.Equal(current.Identity, got.Identity)

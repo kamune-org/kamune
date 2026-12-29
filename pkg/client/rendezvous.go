@@ -17,7 +17,7 @@ import (
 
 // A saved preference is local to one application and contact.
 // An empty address and installation disable just the named service.
-type V3Route struct {
+type Route struct {
 	ProfileID         string `json:"profile_id"`
 	ContactID         string `json:"contact_id"`
 	Service           string `json:"service"`
@@ -26,36 +26,36 @@ type V3Route struct {
 	AllowPrivatePeers bool   `json:"allow_private_peers"`
 }
 
-type V3RouteInfo struct {
-	Route  V3Route `json:"route"`
-	Listen bool    `json:"listen"`
+type RouteInfo struct {
+	Route  Route `json:"route"`
+	Listen bool  `json:"listen"`
 }
 
-func (c *V3Client) Route(
+func (c *Client) Route(
 	profile, contact, service string,
-) (V3RouteInfo, error) {
+) (RouteInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	info, _, err := c.rendezvous(profile, contact, service, nil)
 	return info, err
 }
 
-func (c *V3Client) SetRoute(r V3Route) (V3RouteInfo, error) {
+func (c *Client) SetRoute(r Route) (RouteInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	info, _, err := c.rendezvous(r.ProfileID, r.ContactID, r.Service, &r)
 	return info, err
 }
 
-func (c *V3Client) rendezvous(
-	profile, contact, service string, next *V3Route,
-) (V3RouteInfo, engine.V3Rendezvous, error) {
-	var zero V3RouteInfo
-	var none engine.V3Rendezvous
+func (c *Client) rendezvous(
+	profile, contact, service string, next *Route,
+) (RouteInfo, engine.Rendezvous, error) {
+	var zero RouteInfo
+	var none engine.Rendezvous
 	p := c.active
 	if p == nil || p.id != profile || c.application == Terminal ||
 		c.ctx.Err() != nil {
-		return zero, none, ErrV3Selection
+		return zero, none, ErrSelection
 	}
 	role := serviceaddr.Relay
 	switch service {
@@ -63,7 +63,7 @@ func (c *V3Client) rendezvous(
 		role = serviceaddr.Broker
 	case "relay":
 	default:
-		return zero, none, ErrV3Request
+		return zero, none, ErrRequest
 	}
 	ref, err := contactRef(contact)
 	if err != nil {
@@ -73,9 +73,9 @@ func (c *V3Client) rendezvous(
 	if err != nil {
 		return zero, none, err
 	}
-	var update *engine.V3Endpoint
+	var update *engine.Endpoint
 	if next != nil {
-		update = new(engine.V3Endpoint)
+		update = new(engine.Endpoint)
 		if next.Address != "" || next.Installation != "" || next.AllowPrivatePeers {
 			id, err := contactRef(next.Installation)
 			if err != nil {
@@ -83,7 +83,7 @@ func (c *V3Client) rendezvous(
 			}
 			addr, err := serviceaddr.Parse(next.Address, role, serviceaddr.Manual)
 			if err != nil || role != serviceaddr.Broker && next.AllowPrivatePeers {
-				return zero, none, ErrV3Request
+				return zero, none, ErrRequest
 			}
 			update.Address = addr
 			update.Installation = servicepin.Installation(id)
@@ -103,7 +103,7 @@ func (c *V3Client) rendezvous(
 			}
 		}
 	}
-	info := V3RouteInfo{Route: V3Route{
+	info := RouteInfo{Route: Route{
 		ProfileID: profile, ContactID: contact, Service: service,
 	}}
 	if saved.Pin.Number != 0 {
@@ -119,30 +119,30 @@ func (c *V3Client) rendezvous(
 // Keep the event stream alive across attachments. Each send names the
 // local attachment reported by new/continued so delayed commands cannot
 // cross a reconnect. No callback or application supplies a session ID.
-type v3SavedChat struct {
+type savedChat struct {
 	client       broker.Client
 	disableSetup context.CancelFunc
 	service      string
 	attachment   string
-	selection    engine.V3Rendezvous
+	selection    engine.Rendezvous
 	deny         bool
 }
 
-func (c *V3Client) StartPaired(
+func (c *Client) StartPaired(
 	profile, contact, service string, deny bool,
-) (V3ChatHandle, error) {
+) (ChatHandle, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3ChatHandle
+	var zero ChatHandle
 	info, r, err := c.rendezvous(profile, contact, service, nil)
 	if err != nil {
 		return zero, err
 	}
 	if r.Pin.Number == 0 {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	p := c.active
-	req := V3ChatRequest{ProfileID: profile, ContactID: contact,
+	req := ChatRequest{ProfileID: profile, ContactID: contact,
 		Address: info.Route.Address, Listen: info.Listen}
 	udp := service == "broker"
 	if !udp {
@@ -152,7 +152,7 @@ func (c *V3Client) StartPaired(
 	if err != nil {
 		return zero, err
 	}
-	s := &v3SavedChat{selection: r, service: service, deny: deny}
+	s := &savedChat{selection: r, service: service, deny: deny}
 	x.saved = s
 	x.setup, s.disableSetup = context.WithCancel(x.ctx)
 	if udp {
@@ -161,16 +161,16 @@ func (c *V3Client) StartPaired(
 		s.client.AllowPrivatePeers = r.Endpoint.AllowPrivatePeers
 	}
 	if p.chats == nil {
-		p.chats = make(map[string]*v3Chat)
+		p.chats = make(map[string]*chatState)
 	}
 	p.chats[x.handle.ChatID] = x
 	go c.runSaved(x)
 	return x.handle, nil
 }
 
-func (x *v3Chat) openSaved(
-	prev *peer.V3BrokerChat,
-) (peer.V3BrokerChat, error) {
+func (x *chatState) openSaved(
+	prev *peer.BrokerChat,
+) (peer.BrokerChat, error) {
 	s := x.saved
 	budget := 2 * time.Minute
 	if prev != nil {
@@ -182,7 +182,7 @@ func (x *v3Chat) openSaved(
 	if x.route == nil {
 		ready := func() {
 			if prev == nil {
-				x.emit(V3ChatEvent{Kind: "relay_listening"})
+				x.emit(ChatEvent{Kind: "relay_listening"})
 			}
 		}
 		return x.app.PairedRelay(ctx, s.selection, prev, s.deny, ready)
@@ -195,27 +195,27 @@ func (x *v3Chat) openSaved(
 	return chat, err
 }
 
-func (c *V3Client) runSaved(x *v3Chat) {
+func (c *Client) runSaved(x *chatState) {
 	s := x.saved
-	var prev *peer.V3BrokerChat
+	var prev *peer.BrokerChat
 	for {
 		chat, err := x.openSaved(prev)
 		if err != nil {
 			kind := failureKind(err)
-			if errors.Is(err, engine.ErrV3ServiceTrust) {
+			if errors.Is(err, engine.ErrServiceTrust) {
 				kind = "service_untrusted"
 			}
 			if x.setup.Err() != nil {
 				kind = "route_disabled"
 			}
-			x.emit(V3ChatEvent{Kind: kind})
+			x.emit(ChatEvent{Kind: kind})
 			return
 		}
 		a, err := chat.Attachment()
 		if err != nil || !a.Paired || a.Contact != s.selection.Pin.Contact ||
 			a.Peer != s.selection.Pin.Identity || prev == nil && a.Continued {
 			chat.Interrupt()
-			x.emit(V3ChatEvent{Kind: "failed"})
+			x.emit(ChatEvent{Kind: "failed"})
 			return
 		}
 		// Publish under the same lock as route changes, closure and
@@ -224,7 +224,7 @@ func (c *V3Client) runSaved(x *v3Chat) {
 		if x.setup.Err() != nil {
 			c.mu.Unlock()
 			chat.Interrupt()
-			x.emit(V3ChatEvent{Kind: "route_disabled"})
+			x.emit(ChatEvent{Kind: "route_disabled"})
 			return
 		}
 		id := localID()
@@ -235,7 +235,7 @@ func (c *V3Client) runSaved(x *v3Chat) {
 		if a.Continued {
 			kind = "continued"
 		}
-		x.emit(V3ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own,
+		x.emit(ChatEvent{Kind: kind, SessionID: a.ID, Own: x.own,
 			Peer: display(a.Peer), Paired: true, RequestID: id})
 		x.readChat(chat)
 		c.mu.Lock()
@@ -243,42 +243,42 @@ func (c *V3Client) runSaved(x *v3Chat) {
 		s.attachment = ""
 		c.mu.Unlock()
 		if !x.app.Retryable(x.ctx, chat) {
-			x.emit(V3ChatEvent{Kind: "closed"})
+			x.emit(ChatEvent{Kind: "closed"})
 			return
 		}
 		if x.setup.Err() != nil {
-			x.emit(V3ChatEvent{Kind: "route_disabled"})
+			x.emit(ChatEvent{Kind: "route_disabled"})
 			return
 		}
-		x.emit(V3ChatEvent{Kind: "reconnecting"})
+		x.emit(ChatEvent{Kind: "reconnecting"})
 		prev = &chat
 	}
 }
 
-type V3Contact struct {
+type Contact struct {
 	ContactID string `json:"contact_id"`
 	Peer      string `json:"peer_fingerprint"`
 	Paired    bool   `json:"paired"`
 	Eligible  bool   `json:"pair_eligible"`
 }
 
-type V3Contacts struct {
-	Contacts []V3Contact `json:"contacts"`
+type Contacts struct {
+	Contacts []Contact `json:"contacts"`
 }
 
-func (c *V3Client) Contacts(profile string) (V3Contacts, error) {
+func (c *Client) Contacts(profile string) (Contacts, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active == nil || c.active.id != profile {
-		return V3Contacts{}, ErrV3Selection
+		return Contacts{}, ErrSelection
 	}
 	all, err := c.active.owner.Ledger.Contacts()
 	if err != nil {
-		return V3Contacts{}, err
+		return Contacts{}, err
 	}
-	out := V3Contacts{Contacts: make([]V3Contact, len(all))}
+	out := Contacts{Contacts: make([]Contact, len(all))}
 	for i, p := range all {
-		out.Contacts[i] = V3Contact{ContactID: hex.EncodeToString(p.Ref[:]),
+		out.Contacts[i] = Contact{ContactID: hex.EncodeToString(p.Ref[:]),
 			Peer: display(p.Identity), Paired: p.Paired, Eligible: p.Eligible}
 	}
 	return out, nil

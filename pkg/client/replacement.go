@@ -18,13 +18,13 @@ import (
 
 // This is an explicit local import of a complete candidate, never a
 // retry of a mismatched connection or a fingerprint-only enrollment.
-type V3ReplacementRequest struct {
+type ReplacementRequest struct {
 	ProfileID string `json:"profile_id"`
 	ContactID string `json:"contact_id"`
 	Identity  string `json:"identity"`
 }
 
-type V3ReplacementQuestion struct {
+type ReplacementQuestion struct {
 	ID        string `json:"request_id"`
 	ContactID string `json:"contact_id"`
 	Own       string `json:"own_fingerprint"`
@@ -33,9 +33,9 @@ type V3ReplacementQuestion struct {
 }
 
 type replacement struct {
-	profile *V3Profile
+	profile *Profile
 	contact string
-	action  peer.V3Replacement
+	action  peer.Replacement
 	until   time.Time
 	id      string
 }
@@ -43,11 +43,11 @@ type replacement struct {
 func contactRef(value string) (peerpin.Contact, error) {
 	var ref peerpin.Contact
 	if len(value) != 2*len(ref) {
-		return ref, ErrV3Request
+		return ref, ErrRequest
 	}
 	if _, err := hex.Decode(ref[:], []byte(value)); err != nil ||
 		ref == (peerpin.Contact{}) || hex.EncodeToString(ref[:]) != value {
-		return peerpin.Contact{}, ErrV3Request
+		return peerpin.Contact{}, ErrRequest
 	}
 	return ref, nil
 }
@@ -60,29 +60,29 @@ func display(id attest.PublicIdentity) string {
 	return fingerprint.EnglishV1(digest)
 }
 
-func (c *V3Client) BeginReplacement(
-	r V3ReplacementRequest,
-) (V3ReplacementQuestion, error) {
+func (c *Client) BeginReplacement(
+	r ReplacementRequest,
+) (ReplacementQuestion, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var zero V3ReplacementQuestion
+	var zero ReplacementQuestion
 	p := c.active
 	if p == nil || p.id != r.ProfileID {
-		return zero, ErrV3Selection
+		return zero, ErrSelection
 	}
 	c.replace = nil
 	ref, err := contactRef(r.ContactID)
 	if err != nil || len(r.Identity) != base64.StdEncoding.EncodedLen(
 		attest.PublicIdentitySize) {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(r.Identity)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	next, err := attest.ParsePublicIdentity(raw)
 	if err != nil {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	old, err := p.Pinned(c.ctx, ref)
 	if err != nil {
@@ -100,12 +100,12 @@ func (c *V3Client) BeginReplacement(
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return zero, err
 	}
-	q := V3ReplacementQuestion{
+	q := ReplacementQuestion{
 		ID: hex.EncodeToString(nonce[:]), ContactID: r.ContactID,
 		Own: display(p.Identity()), Previous: display(old), Candidate: display(next),
 	}
 	if q.Own == "" || q.Previous == "" || q.Candidate == "" {
-		return zero, ErrV3Request
+		return zero, ErrRequest
 	}
 	c.replace = &replacement{profile: p, contact: r.ContactID, action: action,
 		until: time.Now().Add(2 * time.Minute), id: q.ID}
@@ -114,14 +114,14 @@ func (c *V3Client) BeginReplacement(
 
 // Refusal consumes this ticket. A stale answer cannot consume a newer
 // one, approve a regular handshake or silently enroll a different key.
-func (c *V3Client) ConfirmReplacement(
+func (c *Client) ConfirmReplacement(
 	ctx context.Context, id string, accept bool,
 ) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	q := c.replace
 	if q == nil || q.profile != c.active || q.id != id {
-		return ErrV3Selection
+		return ErrSelection
 	}
 	c.replace = nil
 	if !accept {
@@ -139,7 +139,7 @@ func (c *V3Client) ConfirmReplacement(
 	if err := q.action.Approve(ctx); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) ||
 			errors.Is(err, peerpin.ErrChanged) {
-			return ErrV3Selection
+			return ErrSelection
 		}
 		return err
 	}

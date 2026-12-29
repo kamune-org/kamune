@@ -43,7 +43,7 @@ func desktop() error {
 	defer relay.Access.Close()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	options, err := v3Window(ctx, bundle, relay)
+	options, err := windowOptions(ctx, bundle, relay)
 	if err != nil {
 		return errors.New("could not start the local Bus window")
 	}

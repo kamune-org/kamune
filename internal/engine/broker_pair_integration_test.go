@@ -19,63 +19,63 @@ import (
 	"github.com/kamune-org/kamune/internal/serviceaddr"
 )
 
-type brokerPairV3 struct {
-	V3Owner
-	live   activeBrokerV3
+type brokerPair struct {
+	Owner
+	live   activeBroker
 	pin    peerpin.Revision
-	target V3BrokerTarget
+	target BrokerTarget
 }
 
-func pairForBrokerV3(t testing.TB, o V3Owner) brokerPairV3 {
+func pairForBroker(t testing.TB, o Owner) brokerPair {
 	t.Helper()
 	a := require.New(t)
 	pin, err := o.Pins.Snapshot(t.Context())
 	a.NoError(err)
 	a.NoError(o.Ledger.Claim(o.Key, pin.Scope))
-	live := activeBrokerTestV3(t, o.Brokers, 1, 1)
+	live := activeBrokerTest(t, o.Brokers, 1, 1)
 	target, _ := brokerTestPath(t)
 	if pin.Number == 0 {
 		_, err = o.Ledger.CaptureBrokerPair(t.Context(), pin, target, live.owner, live.channel, live.service)
 		a.ErrorIs(err, peerpin.ErrChanged)
-		pin, err = o.Pins.Commit(t.Context(), pin, syntheticV3Peer(t, 11))
+		pin, err = o.Pins.Commit(t.Context(), pin, syntheticPeer(t, 11))
 		a.NoError(err)
 		_, err = o.Ledger.CaptureBrokerPair(t.Context(), pin, target, live.owner, live.channel, live.service)
 		a.ErrorIs(err, peerstate.ErrEligibility)
 		a.NoError(o.Ledger.Apply(&pin, func(l *peerstate.Ledger) error {
-			_, err := v3TestPair(l, pin)
+			_, err := testPair(l, pin)
 			return err
 		}))
 	}
-	return brokerPairV3{o, live, pin, target}
+	return brokerPair{o, live, pin, target}
 }
 
-func (p brokerPairV3) capture(ctx context.Context) (V3BrokerPair, error) {
+func (p brokerPair) capture(ctx context.Context) (BrokerPair, error) {
 	b := p.live
 	return p.Ledger.CaptureBrokerPair(ctx, p.pin, p.target, b.owner, b.channel, b.service)
 }
 
-func (p brokerPairV3) check(w V3BrokerPair) error {
+func (p brokerPair) check(w BrokerPair) error {
 	b := p.live
 	_, err := w.Decide(b.owner, b.channel, b.service)
 	return err
 }
 
-func (p brokerPairV3) edit(fn func(*peerstate.Relationship) error) error {
+func (p brokerPair) edit(fn func(*peerstate.Relationship) error) error {
 	return p.Ledger.Apply(&p.pin, func(l *peerstate.Ledger) error {
 		return fn(l.Peers[p.pin.Identity])
 	})
 }
 
-func TestV3BrokerPairBinding(t *testing.T) {
+func TestBrokerPairBinding(t *testing.T) {
 	a := require.New(t)
-	p := pairForBrokerV3(t, brokerOwnerV3(t))
-	other := pairForBrokerV3(t, brokerOwnerV3(t))
+	p := pairForBroker(t, brokerOwner(t))
+	other := pairForBroker(t, brokerOwner(t))
 	w, err := p.capture(t.Context())
 	a.NoError(err)
 	a.NotNil(w.Done())
-	a.ErrorIs(p.check(V3BrokerPair{}), ErrV3Grant)
+	a.ErrorIs(p.check(BrokerPair{}), ErrGrant)
 	a.False(w.Automatic(nil))
-	a.ErrorIs(other.check(w), ErrV3Grant)
+	a.ErrorIs(other.check(w), ErrGrant)
 	for _, v := range []any{w, &w} {
 		a.Equal("[redacted]", fmt.Sprintf("%#v", v))
 		a.Equal("[redacted]", slog.AnyValue(v).Resolve().String())
@@ -91,22 +91,22 @@ func TestV3BrokerPairBinding(t *testing.T) {
 	a.NoError(err)
 	invalid, err := p.target.Address.Shared([32]byte{42})
 	a.NoError(err)
-	for _, edit := range []func(*brokerPairV3){
-		func(q *brokerPairV3) { q.live = other.live },
-		func(q *brokerPairV3) { q.live.owner = V3BrokerAuthority{} },
-		func(q *brokerPairV3) { q.Ledger = other.Ledger },
-		func(q *brokerPairV3) { q.Ledger = V3Ledger{} },
-		func(q *brokerPairV3) { q.target.Address = wrong },
-		func(q *brokerPairV3) { q.target.Address = invalid.Address() },
-		func(q *brokerPairV3) { q.target.Installation[0]++ },
-		func(q *brokerPairV3) { q.target.Role = V3Dial },
-		func(q *brokerPairV3) { q.live.channel.Channel[0]++ },
-		func(q *brokerPairV3) { q.live.channel.Attempt[0]++ },
-		func(q *brokerPairV3) { q.live.channel.Socket++ },
-		func(q *brokerPairV3) { q.live.service[0]++ },
-		func(q *brokerPairV3) { q.pin.Identity = other.pin.Identity; q.pin.Scope = other.pin.Scope },
-		func(q *brokerPairV3) { q.pin.Contact[0]++ },
-		func(q *brokerPairV3) { q.pin.Number++ },
+	for _, edit := range []func(*brokerPair){
+		func(q *brokerPair) { q.live = other.live },
+		func(q *brokerPair) { q.live.owner = BrokerAuthority{} },
+		func(q *brokerPair) { q.Ledger = other.Ledger },
+		func(q *brokerPair) { q.Ledger = Ledger{} },
+		func(q *brokerPair) { q.target.Address = wrong },
+		func(q *brokerPair) { q.target.Address = invalid.Address() },
+		func(q *brokerPair) { q.target.Installation[0]++ },
+		func(q *brokerPair) { q.target.Role = Dial },
+		func(q *brokerPair) { q.live.channel.Channel[0]++ },
+		func(q *brokerPair) { q.live.channel.Attempt[0]++ },
+		func(q *brokerPair) { q.live.channel.Socket++ },
+		func(q *brokerPair) { q.live.service[0]++ },
+		func(q *brokerPair) { q.pin.Identity = other.pin.Identity; q.pin.Scope = other.pin.Scope },
+		func(q *brokerPair) { q.pin.Contact[0]++ },
+		func(q *brokerPair) { q.pin.Number++ },
 	} {
 		bad := p
 		edit(&bad)
@@ -118,7 +118,7 @@ func TestV3BrokerPairBinding(t *testing.T) {
 	// New authenticated channel on the same installation. It can share
 	// the contact signal, never the active driver's permission.
 	sibling := p
-	sibling.live = activeBrokerTestV3(t, p.Brokers, 1, 2)
+	sibling.live = activeBrokerTest(t, p.Brokers, 1, 2)
 	digest, err := sibling.live.channel.Identity.DeploymentFingerprint()
 	a.NoError(err)
 	shared, err := sibling.target.Address.Shared(digest)
@@ -128,19 +128,19 @@ func TestV3BrokerPairBinding(t *testing.T) {
 	second, err := sibling.capture(t.Context())
 	a.NoError(err)
 	a.True(second.Done() == w.Done())
-	a.ErrorIs(sibling.check(w), ErrV3Grant)
-	a.ErrorIs(p.check(second), ErrV3Grant)
+	a.ErrorIs(sibling.check(w), ErrGrant)
+	a.ErrorIs(p.check(second), ErrGrant)
 	p.live.grant.Close()
-	a.ErrorIs(p.check(w), ErrV3Grant)
+	a.ErrorIs(p.check(w), ErrGrant)
 	a.NoError(sibling.check(second))
 	a.NoError(p.Close())
 	a.True(servicePathLost(second.Done()))
-	a.ErrorIs(sibling.check(second), ErrV3Grant)
+	a.ErrorIs(sibling.check(second), ErrGrant)
 }
 
-func TestV3BrokerPairPreservesChecks(t *testing.T) {
+func TestBrokerPairPreservesChecks(t *testing.T) {
 	a := require.New(t)
-	p := pairForBrokerV3(t, brokerOwnerV3(t))
+	p := pairForBroker(t, brokerOwner(t))
 	w, err := p.capture(t.Context())
 	a.NoError(err)
 	s := p.Brokers.store
@@ -152,7 +152,7 @@ func TestV3BrokerPairPreservesChecks(t *testing.T) {
 	other := s.pinsFor(peerpin.Contact{2})
 	before, err := other.Snapshot(t.Context())
 	a.NoError(err)
-	_, err = other.Commit(t.Context(), before, syntheticV3Peer(t, 16))
+	_, err = other.Commit(t.Context(), before, syntheticPeer(t, 16))
 	a.NoError(err)
 	for _, clean := range []bool{false, true} {
 		var check peerstate.Check
@@ -176,11 +176,11 @@ func TestV3BrokerPairPreservesChecks(t *testing.T) {
 	a.True(same.Done() == w.Done())
 }
 
-func TestV3BrokerPairInvalidation(t *testing.T) {
+func TestBrokerPairInvalidation(t *testing.T) {
 	for _, what := range []string{"orphan", "restart", "suspension", "revocation", "different root", "failed edit"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			p := pairForBrokerV3(t, brokerOwnerV3(t))
+			p := pairForBroker(t, brokerOwner(t))
 			old, err := p.capture(t.Context())
 			a.NoError(err)
 			failure := errors.New("edit failed")
@@ -247,19 +247,19 @@ func TestV3BrokerPairInvalidation(t *testing.T) {
 	}
 }
 
-func TestV3IndependentContactLifetimes(t *testing.T) {
+func TestIndependentContactLifetimes(t *testing.T) {
 	a := require.New(t)
 	ctx := t.Context()
-	p := pairForBrokerV3(t, brokerOwnerV3(t))
+	p := pairForBroker(t, brokerOwner(t))
 	w, err := p.capture(ctx)
 	a.NoError(err)
 	port, pins, err := p.Ledger.ForContact(peerpin.Contact{2})
 	a.NoError(err)
 	a.ErrorIs(port.Claim(p.Key, p.pin.Scope), peerpin.ErrChanged)
-	other, err := pins.Commit(ctx, pinSnapshot(t, pins), syntheticV3Peer(t, 12))
+	other, err := pins.Commit(ctx, pinSnapshot(t, pins), syntheticPeer(t, 12))
 	a.NoError(err)
 	a.NoError(port.Apply(&other, func(l *peerstate.Ledger) error {
-		_, err := v3TestPair(l, other)
+		_, err := testPair(l, other)
 		return err
 	}))
 	_, _, err = p.Ledger.CaptureDirectPair(ctx, other)
@@ -279,37 +279,37 @@ func TestV3IndependentContactLifetimes(t *testing.T) {
 	a.NoError(p.Close())
 	a.True(servicePathLost(done))
 	_, _, err = port.ForContact(peerpin.Contact{3})
-	a.ErrorIs(err, ErrV3Closed)
+	a.ErrorIs(err, ErrClosed)
 }
 
-type failedPairUpdateV3 struct{ v3Database }
+type failedPairUpdate struct{ database }
 
-func (d failedPairUpdateV3) Update(func(*bolt.Tx) error) error { return io.ErrUnexpectedEOF }
+func (d failedPairUpdate) Update(func(*bolt.Tx) error) error { return io.ErrUnexpectedEOF }
 
-func TestV3BrokerPairStorageFailure(t *testing.T) {
+func TestBrokerPairStorageFailure(t *testing.T) {
 	for _, what := range []string{"read", "maintenance", "durable", "rollback"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			s, path, pass := testV3Writer(t)
-			o, err := newV3Owner(s, nil)
+			s, path, pass := testWriter(t)
+			o, err := newOwner(s, nil)
 			a.NoError(err)
-			p := pairForBrokerV3(t, o)
+			p := pairForBroker(t, o)
 			w, err := p.capture(t.Context())
 			a.NoError(err)
 			switch what {
 			case "read":
-				s.db = failedServiceReadV3{s.db}
+				s.db = failedServiceRead{s.db}
 				_, err = p.capture(t.Context())
 				a.ErrorIs(err, io.ErrUnexpectedEOF)
 				a.ErrorIs(p.check(w), peerstate.ErrStale)
 			case "maintenance":
-				s.db = failedPairUpdateV3{s.db}
+				s.db = failedPairUpdate{s.db}
 				err = p.edit(func(*peerstate.Relationship) error { return nil })
 				a.ErrorIs(err, io.ErrUnexpectedEOF)
 				a.ErrorIs(p.check(w), peerstate.ErrStale)
 			default:
 				var before, after error
-				tx := pinTransaction{v3Database: s.db,
+				tx := pinTransaction{database: s.db,
 					before: func() { before = p.check(w) },
 					after:  func() { after = p.check(w) },
 				}
@@ -320,18 +320,18 @@ func TestV3BrokerPairStorageFailure(t *testing.T) {
 				}
 				s.db = tx
 				err = p.edit(func(r *peerstate.Relationship) error { return r.Revoke(r.PairRevision) })
-				a.ErrorIs(err, ErrV3Uncertain)
+				a.ErrorIs(err, ErrUncertain)
 				a.NoError(before)
 				a.ErrorIs(after, peerstate.ErrStale)
 			}
 			a.True(servicePathLost(w.Done()))
 			a.NoError(s.Close())
-			fresh, err := V3TestReopen(path, pass)
+			fresh, err := TestReopen(path, pass)
 			a.NoError(err)
 			defer func() { a.NoError(fresh.Close()) }()
-			next := pairForBrokerV3(t, fresh)
+			next := pairForBroker(t, fresh)
 			a.True(next.pin.Identity == p.pin.Identity)
-			a.ErrorIs(next.check(w), ErrV3Grant)
+			a.ErrorIs(next.check(w), ErrGrant)
 			newUse, err := next.capture(t.Context())
 			if what == "durable" {
 				a.ErrorIs(err, peerstate.ErrEligibility)

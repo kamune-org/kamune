@@ -18,11 +18,11 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func rotationV3Owner(t *testing.T) (*V3File, V3Owner, []byte) {
+func rotationOwner(t *testing.T) (*File, Owner, []byte) {
 	t.Helper()
 	a := require.New(t)
 	old := []byte("synthetic old")
-	f, err := InitializeV3File(filepath.Join(t.TempDir(), "store"), old)
+	f, err := InitializeFile(filepath.Join(t.TempDir(), "store"), old)
 	a.NoError(err)
 	o, err := f.Open(old)
 	a.NoError(err)
@@ -30,49 +30,49 @@ func rotationV3Owner(t *testing.T) (*V3File, V3Owner, []byte) {
 	return f, o, old
 }
 
-func TestV3Rotation(t *testing.T) {
+func TestRotation(t *testing.T) {
 	a := require.New(t)
-	f, o, old := rotationV3Owner(t)
-	path := testV3File(f.path)
+	f, o, old := rotationOwner(t)
+	path := testFile(f.path)
 	s := o.Brokers.store
 	p := o.Ledger
 	a.NoError(p.EnableClient(1))
-	pin := enrollV3Test(t, s, 1)
+	pin := enrollTest(t, s, 1)
 	a.NoError(p.Claim(o.Key, pin.Scope))
-	key := serviceKeyV3(t, "wss://deployment.example:443/path")
+	key := serviceKey(t, "wss://deployment.example:443/path")
 	ref := servicepin.Installation{15}
-	id := syntheticV3Peer(t, 17)
-	serviceEditV3(t, s, serviceReadV3(t, s, ref, key), servicepin.Enroll, id)
+	id := syntheticPeer(t, 17)
+	serviceEdit(t, s, serviceRead(t, s, ref, key), servicepin.Enroll, id)
 	var handle peerstate.Handle
-	clock, err := peerstate.NewClock(v3TestStart, 0)
+	clock, err := peerstate.NewClock(testStart, 0)
 	a.NoError(err)
-	at, err := clock.Observe(v3TestStart)
+	at, err := clock.Observe(testStart)
 	a.NoError(err)
 	a.NoError(p.Apply(&pin, func(l *peerstate.Ledger) error {
-		r, err := v3TestPair(l, pin)
+		r, err := testPair(l, pin)
 		if err != nil {
 			return err
 		}
-		handle, err = v3TestSession(l, r, 11, at)
+		handle, err = testSession(l, r, 11, at)
 		return err
 	}))
-	prefs := V3Settings{LocalName: "name", Theme: "dark"}
+	prefs := Settings{LocalName: "name", Theme: "dark"}
 	_, err = p.Settings(&prefs)
 	a.NoError(err)
-	a.NoError(p.RecordChat(pin, handle, v3TestID(11), true, v3TestStart, []byte("retained")))
+	a.NoError(p.RecordChat(pin, handle, testID(11), true, testStart, []byte("retained")))
 	original := s.key.Identity()
 	services := s.services
 	cipher := s.pins.cipher
 	discards := map[string][]byte{}
 	for _, name := range []string{"salt", "wrapped", "ed25519", "mldsa65", "identity", "pins", "peers", "services", "client"} {
-		discards[name] = readV3Leaf(t, s, name)
+		discards[name] = readLeaf(t, s, name)
 	}
 	next := []byte("new passphrase")
 	for _, tc := range []struct {
 		old, next []byte
 		want      error
 	}{
-		{old, nil, ErrV3Passphrase}, {nil, next, ErrV3Passphrase}, {old, old, ErrV3SamePassphrase},
+		{old, nil, ErrPassphrase}, {nil, next, ErrPassphrase}, {old, old, ErrSamePassphrase},
 		{[]byte("wrong"), next, ErrWrongPassphrase},
 	} {
 		got, err := f.Rotate(t.Context(), &o, tc.old, tc.next)
@@ -81,7 +81,7 @@ func TestV3Rotation(t *testing.T) {
 	}
 	a.NoError(f.CheckUnlock(o, old))
 	changed, err := f.Rotate(t.Context(), &o, old, next)
-	if runtime.GOOS == "windows" && errors.Is(err, ErrV3Reopen) {
+	if runtime.GOOS == "windows" && errors.Is(err, ErrSameFileReopen) {
 		a.Nil(changed)
 		a.NoError(f.CheckUnlock(o, old))
 		a.ErrorIs(f.CheckUnlock(o, next), ErrWrongPassphrase)
@@ -96,11 +96,11 @@ func TestV3Rotation(t *testing.T) {
 	t.Log("locked replacement succeeded")
 	a.Equal(f.Account(), changed.Account())
 	a.False(os.SameFile(f.info, changed.info))
-	a.ErrorIs(f.CheckPath(), ErrV3Changed)
+	a.ErrorIs(f.CheckPath(), ErrChanged)
 	a.NotSame(cipher, s.pins.cipher)
 	a.NoError(changed.CheckUnlock(o, next))
 	a.ErrorIs(changed.CheckUnlock(o, old), ErrWrongPassphrase)
-	a.NoError(p.RecordChat(pin, handle, v3TestID(11), false, v3TestStart, []byte("after")))
+	a.NoError(p.RecordChat(pin, handle, testID(11), false, testStart, []byte("after")))
 	a.NoError(o.Close())
 	raw, err := os.ReadFile(path)
 	a.NoError(err)
@@ -110,9 +110,9 @@ func TestV3Rotation(t *testing.T) {
 	files, err := os.ReadDir(filepath.Dir(path))
 	a.NoError(err)
 	a.Len(files, 1)
-	_, err = V3TestReopen(f.path, old)
+	_, err = TestReopen(f.path, old)
 	a.ErrorIs(err, ErrWrongPassphrase)
-	fresh, err := V3TestReopen(f.path, next)
+	fresh, err := TestReopen(f.path, next)
 	a.NoError(err)
 	defer fresh.Close()
 	a.Equal(original, fresh.Key.Identity())
@@ -126,7 +126,7 @@ func TestV3Rotation(t *testing.T) {
 	a.NoError(l.Claim(fresh.Key, pin2.Scope))
 	a.NoError(l.Read(&pin2, func(book *peerstate.Ledger) error {
 		a.Contains(book.Peers, pin.Identity)
-		a.Contains(book.Sessions, v3TestID(11))
+		a.Contains(book.Sessions, testID(11))
 		return nil
 	}))
 	settings, err := l.Settings(nil)
@@ -140,16 +140,16 @@ func TestV3Rotation(t *testing.T) {
 	a.Equal("after", string(history[0].Messages[1].Data))
 }
 
-func TestV3RotationPublicationBoundary(t *testing.T) {
+func TestRotationPublicationBoundary(t *testing.T) {
 	a := require.New(t)
-	f, o, old := rotationV3Owner(t)
+	f, o, old := rotationOwner(t)
 	next := []byte("synthetic new")
 	fault := errors.New("simulated failure")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	fail := func(after bool) func(*V3File) (*v3RotationStage, error) {
-		return func(f *V3File) (*v3RotationStage, error) {
-			st, err := stageV3Rotation(f)
+	fail := func(after bool) func(*File) (*rotationStage, error) {
+		return func(f *File) (*rotationStage, error) {
+			st, err := stageRotation(f)
 			if err != nil {
 				return nil, err
 			}
@@ -168,21 +168,21 @@ func TestV3RotationPublicationBoundary(t *testing.T) {
 		}
 	}
 	_, err := f.rotate(ctx, &o, old, next, fail(false))
-	if runtime.GOOS == "windows" && errors.Is(err, ErrV3Reopen) {
+	if runtime.GOOS == "windows" && errors.Is(err, ErrSameFileReopen) {
 		a.NoError(f.CheckUnlock(o, old))
 		return
 	}
 	a.ErrorIs(err, fault)
 	a.NoError(f.CheckUnlock(o, old))
-	_, err = f.rotate(ctx, &o, old, next, func(f *V3File) (*v3RotationStage, error) {
-		st, err := stageV3Rotation(f)
+	_, err = f.rotate(ctx, &o, old, next, func(f *File) (*rotationStage, error) {
+		st, err := stageRotation(f)
 		cancel()
 		return st, err
 	})
 	a.ErrorIs(err, context.Canceled)
 	a.NoError(f.CheckUnlock(o, old))
 	got, err := f.rotate(t.Context(), &o, old, next, fail(true))
-	if runtime.GOOS == "windows" && errors.Is(err, ErrV3Reopen) {
+	if runtime.GOOS == "windows" && errors.Is(err, ErrSameFileReopen) {
 		a.Nil(got)
 		a.NoError(f.CheckUnlock(o, old))
 		return
@@ -190,19 +190,19 @@ func TestV3RotationPublicationBoundary(t *testing.T) {
 	a.NotNil(got)
 	a.ErrorIs(err, fault)
 	a.ErrorIs(err, ErrReopen)
-	a.ErrorIs(o.CheckBrokerOwner(), ErrV3Closed)
-	fresh, err := V3TestReopen(f.path, next)
+	a.ErrorIs(o.CheckBrokerOwner(), ErrClosed)
+	fresh, err := TestReopen(f.path, next)
 	a.NoError(err)
 	a.NoError(fresh.Close())
-	files, err := os.ReadDir(filepath.Dir(testV3File(f.path)))
+	files, err := os.ReadDir(filepath.Dir(testFile(f.path)))
 	a.NoError(err)
 	a.Len(files, 1)
 }
 
-func TestV3RotationChecksSourceImage(t *testing.T) {
+func TestRotationChecksSourceImage(t *testing.T) {
 	a := require.New(t)
-	f, o, old := rotationV3Owner(t)
-	active := pairForBrokerV3(t, o)
+	f, o, old := rotationOwner(t)
+	active := pairForBroker(t, o)
 	witness, err := active.capture(t.Context())
 	a.NoError(err)
 	next := []byte("fresh")
@@ -211,13 +211,13 @@ func TestV3RotationChecksSourceImage(t *testing.T) {
 	a.NoError(active.check(witness))
 	s := o.Brokers.store
 	a.NoError(s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(v3Bucket))
+		b := tx.Bucket([]byte(storeBucket))
 		key := []byte("wrapped")
 		value := bytes.Clone(b.Get(key))
 		value[0] ^= 1
 		return b.Put(key, value)
 	}))
 	_, err = f.Rotate(t.Context(), &o, old, next)
-	a.ErrorIs(err, ErrV3Changed)
+	a.ErrorIs(err, ErrChanged)
 	a.Error(active.check(witness))
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-type V3Endpoint struct {
+type Endpoint struct {
 	Address           serviceaddr.Address
 	Installation      servicepin.Installation
 	AllowPrivatePeers bool
@@ -19,43 +19,43 @@ type V3Endpoint struct {
 
 // Entirely local, scoped to one open store. A snapshot can constrain
 // setup, never grant authority to register or resume.
-type V3Rendezvous struct {
-	v3BrokerSecret
+type Rendezvous struct {
+	brokerSecret
 	Pin      peerpin.Revision
 	service  servicepin.Snapshot
 	before   peerstate.PairRevision
-	Endpoint V3Endpoint
+	Endpoint Endpoint
 }
 
-func (r V3Rendezvous) matches(
-	e *v3PairEpoch, v v3ServiceRevision, t v3ServiceTarget,
+func (r Rendezvous) matches(
+	e *pairEpoch, v serviceRevision, t serviceTarget,
 ) bool {
 	return e != nil && r.Pin == e.pin && r.before == e.before &&
 		v.scope == r.Pin.Scope && v.Snapshot == r.service &&
 		t.address == r.Endpoint.Address && t.ref == r.Endpoint.Installation
 }
 
-func (r V3Rendezvous) Relay(s V3RelaySelection) bool {
+func (r Rendezvous) Relay(s RelaySelection) bool {
 	return r.matches(s.epoch, s.current, s.target)
 }
 
-func (r V3Rendezvous) Broker(s V3BrokerPreference) bool {
+func (r Rendezvous) Broker(s BrokerPreference) bool {
 	c := s.choice
 	return c != nil && r.matches(c.epoch, c.current, c.target)
 }
 
 // A nil update reads the saved route. A zero endpoint removes it,
 // even if the pair or the installation is no longer current.
-func (p V3Ledger) Rendezvous(
-	role serviceaddr.Role, update *V3Endpoint,
-) (V3Rendezvous, error) {
-	var zero V3Rendezvous
+func (p Ledger) Rendezvous(
+	role serviceaddr.Role, update *Endpoint,
+) (Rendezvous, error) {
+	var zero Rendezvous
 	s := p.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !p.claimed || s.closed || s.app < 2 || s.app > 3 ||
 		role != serviceaddr.Relay && role != serviceaddr.Broker {
-		return zero, ErrV3Client
+		return zero, ErrClient
 	}
 	table, err := s.pinTableLocked()
 	if err != nil {
@@ -64,12 +64,12 @@ func (p V3Ledger) Rendezvous(
 	if err := s.checkLedger(table, s.ledger); err != nil {
 		return zero, err
 	}
-	key := v3RouteKey{Contact: p.contact, App: s.app, Role: role}
+	key := routeKey{Contact: p.contact, App: s.app, Role: role}
 	d := s.client
-	idx := slices.IndexFunc(d.Routes, func(r v3RoutePreference) bool {
+	idx := slices.IndexFunc(d.Routes, func(r routePreference) bool {
 		return r.Key == key
 	})
-	var endpoint V3Endpoint
+	var endpoint Endpoint
 	switch {
 	case update == nil:
 		if idx < 0 {
@@ -78,10 +78,10 @@ func (p V3Ledger) Rendezvous(
 		r := d.Routes[idx]
 		addr, err := serviceaddr.Parse(r.Address, role, serviceaddr.Manual)
 		if err != nil {
-			return zero, ErrV3Client
+			return zero, ErrClient
 		}
-		endpoint = V3Endpoint{addr, r.Installation, r.AllowPrivatePeers}
-	case *update == (V3Endpoint{}):
+		endpoint = Endpoint{addr, r.Installation, r.AllowPrivatePeers}
+	case *update == (Endpoint{}):
 		if idx < 0 {
 			return zero, nil
 		}
@@ -100,18 +100,18 @@ func (p V3Ledger) Rendezvous(
 	if pair == nil || !pair.Automatic(pair.PairRevision) {
 		return zero, peerstate.ErrEligibility
 	}
-	t := v3ServiceTarget{role: role, operation: v3Dial, automatic: true,
+	t := serviceTarget{role: role, operation: roleDial, automatic: true,
 		ref: endpoint.Installation, address: endpoint.Address}
 	want, err := t.expectations()
 	if err != nil || endpoint.AllowPrivatePeers && role != serviceaddr.Broker {
-		return zero, ErrV3ServiceTrust
+		return zero, ErrServiceTrust
 	}
 	v, err := s.services.Snapshot(t.ref, t.address.Key())
 	if err != nil || !v.Associated() || v.Number() == 0 ||
 		!want.matches(v.Identity()) {
-		return zero, ErrV3ServiceTrust
+		return zero, ErrServiceTrust
 	}
-	r := v3RoutePreference{Key: key, Address: t.address.String(),
+	r := routePreference{Key: key, Address: t.address.String(),
 		Installation: t.ref, Peer: pin.Number, Service: v.Number(),
 		Pair: pair.Number, Authority: pair.Authority,
 		AllowPrivatePeers: endpoint.AllowPrivatePeers}
@@ -130,6 +130,6 @@ func (p V3Ledger) Rendezvous(
 			return zero, err
 		}
 	}
-	return V3Rendezvous{Pin: pin, Endpoint: endpoint,
+	return Rendezvous{Pin: pin, Endpoint: endpoint,
 		before: pair.PairRevision, service: v}, nil
 }

@@ -56,7 +56,7 @@ type relayReconnect struct {
 }
 
 func (r *relayRoute) interrupted(
-	ctx context.Context, previous V3BrokerChat, deny bool,
+	ctx context.Context, previous BrokerChat, deny bool,
 ) (*relayReconnect, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, ErrState
@@ -87,8 +87,8 @@ func (r *relayRoute) interrupted(
 // The caller owns the entire search. Each iteration obtains a fresh
 // proof, authenticated registration and carrier. Only service setup
 // and the wait for a first Message inherit the phase deadline.
-func (a *relayReconnect) run() (V3BrokerChat, error) {
-	var zero V3BrokerChat
+func (a *relayReconnect) run() (BrokerChat, error) {
+	var zero BrokerChat
 	if !a.started.CompareAndSwap(false, true) {
 		return zero, ErrState
 	}
@@ -155,8 +155,8 @@ func (a *relayReconnect) run() (V3BrokerChat, error) {
 
 func (a *relayReconnect) trial(
 	x *setup, cutoff time.Time,
-) (V3BrokerChat, retryDecision, error) {
-	var zero V3BrokerChat
+) (BrokerChat, retryDecision, error) {
+	var zero BrokerChat
 	if err := x.enter(); err != nil {
 		next, cleanup := x.failRoute(searchTerminal)
 		return zero, next, errors.Join(err, cleanup)

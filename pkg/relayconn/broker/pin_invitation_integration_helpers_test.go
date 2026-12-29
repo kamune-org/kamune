@@ -16,7 +16,7 @@ func (p *pinned) invite(ctx context.Context, expiry uint64) (*registrationHandle
 	return p.startOrder(ctx, nil, expiry, invitation.Attempt{})
 }
 
-func (p *pinned) consume(ctx context.Context, order engine.V3BrokerOrder) (*registrationHandle, error) {
+func (p *pinned) consume(ctx context.Context, order engine.BrokerOrder) (*registrationHandle, error) {
 	return p.startOrder(ctx, &order, 0, invitation.Attempt{})
 }
 
@@ -24,17 +24,17 @@ func (p *pinned) consume(ctx context.Context, order engine.V3BrokerOrder) (*regi
 // neither a pool attempt nor paired rediscovery. Its match wait starts
 // on first Register. The imported window also covers setup.
 func (d *pinDriver) redeem(
-	ctx context.Context, b engine.V3Brokers, goal engine.V3BrokerTarget,
+	ctx context.Context, b engine.Brokers, goal engine.BrokerTarget,
 	deployment, peer attest.PublicIdentity, text string,
 ) (*pinned, *registrationHandle, error) {
 	return d.redeemOn(ctx, b, goal, deployment, peer, text, false)
 }
 
 func (d *pinDriver) redeemOn(
-	ctx context.Context, b engine.V3Brokers, goal engine.V3BrokerTarget,
+	ctx context.Context, b engine.Brokers, goal engine.BrokerTarget,
 	deployment, peer attest.PublicIdentity, text string, automatic bool,
 ) (*pinned, *registrationHandle, error) {
-	if d.role != engine.V3Dial || goal.Role != d.role {
+	if d.role != engine.Dial || goal.Role != d.role {
 		return nil, nil, errTrust
 	}
 	setup, order, err := b.Redeem(ctx, goal, deployment, peer, text)

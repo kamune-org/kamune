@@ -3,9 +3,9 @@
   import Conversation from './Conversation.svelte';
   import LocalData from './LocalData.svelte';
   import Fingerprint from './Fingerprint.svelte';
-  import type { Mode, Ready, V3Service } from './storage';
+  import type { Mode, Ready, Service } from './storage';
 
-  let { service }: { service: V3Service } = $props();
+  let { service }: { service: Service } = $props();
   let rotated = $state(false);
   let revision = $state(0);
   let session = $state<{ ready: Ready; mode: Mode; saveFailed: boolean }>();

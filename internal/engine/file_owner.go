@@ -8,20 +8,20 @@ import (
 
 // The network client attaches the peer and service
 // ports to a validated store. The profile build never compiles them.
-type V3FileOwner = V3Owner
+type FileOwner = Owner
 
-func fileOwner(s *v3Store, err error) (V3FileOwner, error) {
-	return newV3Owner(s, err)
+func fileOwner(s *profileStore, err error) (FileOwner, error) {
+	return newOwner(s, err)
 }
 
-func (o V3Owner) fileStore() (*v3Store, error) {
+func (o Owner) fileStore() (*profileStore, error) {
 	return o.Brokers.store, o.CheckBrokerOwner()
 }
 
-func (o V3Owner) Identity() attest.PublicIdentity {
+func (o Owner) Identity() attest.PublicIdentity {
 	return o.Key.Identity()
 }
 
-func NewV3Incognito() (V3FileOwner, error) {
-	return fileOwner(newV3Memory())
+func NewIncognito() (FileOwner, error) {
+	return fileOwner(newMemory())
 }

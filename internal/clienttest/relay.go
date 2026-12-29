@@ -29,13 +29,13 @@ import (
 // Keep the accepted sockets so the test can break the real carrier
 // independently of the peer drivers and count service connections.
 type Relay struct {
-	clients map[string]*client.V3Client
+	clients map[string]*client.Client
 	live    map[net.Conn]struct{}
 	mu      sync.Mutex
 	sockets chan net.Conn
 	Client  relayconn.Client
 	id      attest.PublicIdentity
-	target  engine.V3RelayTarget
+	target  engine.RelayTarget
 }
 
 func NewRelay(t *testing.T) *Relay {
@@ -78,10 +78,10 @@ func newRelay(t *testing.T, automatic bool, seed byte) *Relay {
 	addr, err := serviceaddr.Parse("tcp://"+ln.Addr().String(),
 		serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
-	r := &Relay{id: d.Identity(), clients: make(map[string]*client.V3Client),
+	r := &Relay{id: d.Identity(), clients: make(map[string]*client.Client),
 		sockets: make(chan net.Conn, 32),
 		Client:  relayconn.Client{Access: access},
-		target: engine.V3RelayTarget{Address: addr, Mode: relaywire.Create,
+		target: engine.RelayTarget{Address: addr, Mode: relaywire.Create,
 			Installation: servicepin.Installation{1}}}
 	if automatic {
 		r.live = make(map[net.Conn]struct{})
@@ -121,7 +121,7 @@ func newRelay(t *testing.T, automatic bool, seed byte) *Relay {
 
 // Establish the service association through an authenticated exchange.
 // Cancel the unused invitation without sharing it or enrolling a peer.
-func (r *Relay) Enroll(t *testing.T, ctx context.Context, c *client.V3Client) {
+func (r *Relay) Enroll(t *testing.T, ctx context.Context, c *client.Client) {
 	t.Helper()
 	a := require.New(t)
 	ready, err := c.Active().Ready()
@@ -139,7 +139,7 @@ func (r *Relay) Enroll(t *testing.T, ctx context.Context, c *client.V3Client) {
 	a.Error(err)
 	<-r.sockets
 	// A service pin grants no automatic route for an unpaired contact.
-	r.rejectSelection(t, ctx, c, client.V3ChatRequest{ProfileID: ready.ProfileID,
+	r.rejectSelection(t, ctx, c, client.ChatRequest{ProfileID: ready.ProfileID,
 		ContactID:         hex.EncodeToString(bytes.Repeat([]byte{9}, 16)),
 		RelayInstallation: hex.EncodeToString(r.target.Installation[:]),
 		Listen:            true, Address: r.target.Address.String()})
@@ -147,7 +147,7 @@ func (r *Relay) Enroll(t *testing.T, ctx context.Context, c *client.V3Client) {
 
 func (r *Relay) rejectSelection(
 	t *testing.T, ctx context.Context,
-	c *client.V3Client, req client.V3ChatRequest,
+	c *client.Client, req client.ChatRequest,
 ) {
 	t.Helper()
 	a := require.New(t)
@@ -168,8 +168,8 @@ func (r *Relay) Exercise(
 	a.NoError(err)
 	constrained, err := r.target.Address.Shared(digest)
 	a.NoError(err)
-	request := func(v Adapter, listen bool, prev string) client.V3ChatRequest {
-		return client.V3ChatRequest{ProfileID: v.Ready.ProfileID,
+	request := func(v Adapter, listen bool, prev string) client.ChatRequest {
+		return client.ChatRequest{ProfileID: v.Ready.ProfileID,
 			ContactID: v.Contact, Address: constrained.String(),
 			RelayInstallation: hex.EncodeToString(r.target.Installation[:]),
 			Listen:            listen, Previous: prev}
@@ -205,15 +205,15 @@ func (r *Relay) Exercise(
 	d.next(t, "interrupted")
 	// Another address, role or installation must not spend this handle.
 	req := request(one, true, l.handle.ChatID)
-	for _, change := range []func(*client.V3ChatRequest){
-		func(v *client.V3ChatRequest) { v.Listen = false },
-		func(v *client.V3ChatRequest) {
+	for _, change := range []func(*client.ChatRequest){
+		func(v *client.ChatRequest) { v.Listen = false },
+		func(v *client.ChatRequest) {
 			v.RelayInstallation = wrong.RelayInstallation
 		},
-		func(v *client.V3ChatRequest) { v.Address = "tcp://127.0.0.1:1" },
-		func(v *client.V3ChatRequest) { v.Address = changed.String() },
-		func(v *client.V3ChatRequest) { v.Address = r.target.Address.String() },
-		func(v *client.V3ChatRequest) {
+		func(v *client.ChatRequest) { v.Address = "tcp://127.0.0.1:1" },
+		func(v *client.ChatRequest) { v.Address = changed.String() },
+		func(v *client.ChatRequest) { v.Address = r.target.Address.String() },
+		func(v *client.ChatRequest) {
 			v.RelayInstallation = ""
 			v.Address = "127.0.0.1:0"
 		},
@@ -221,7 +221,7 @@ func (r *Relay) Exercise(
 		routed := req
 		change(&routed)
 		_, err := c.StartChat(routed)
-		a.ErrorIs(err, client.ErrV3Chat)
+		a.ErrorIs(err, client.ErrChat)
 	}
 	a.Empty(r.sockets)
 	// No new comparison or standing registration during pool search.
@@ -249,7 +249,7 @@ func (r *Relay) Exercise(
 	}
 	l.command("close", "", "")
 	_, err = c.StartChat(request(one, true, l.handle.ChatID))
-	a.ErrorIs(err, client.ErrV3Chat)
+	a.ErrorIs(err, client.ErrChat)
 	// RFC009 §9. A lost final frame cannot prove a peer close.
 	event := d.Next(d.handle)
 	a.Contains([]string{"interrupted", "closed"}, event.Kind)

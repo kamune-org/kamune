@@ -15,9 +15,9 @@ func TestBrokerPeerPairWriteFailure(t *testing.T) {
 	for _, what := range []string{"failed stage", "lost acknowledgement"} {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
-			open := v3Owners(t, true)
+			open := owners(t, true)
 			store := open()
-			first, err := V3OpenPairingBrokerPeers(t.Context(), store)
+			first, err := OpenPairingBrokerPeers(t.Context(), store)
 			a.NoError(err)
 			t.Cleanup(func() { _ = first.Close() })
 			left := brokerPeerFixture{first, store, store.Key.Identity()}
@@ -49,13 +49,13 @@ func TestBrokerPeerPairWriteFailure(t *testing.T) {
 			a.ErrorIs(first.Close(), failure)
 			a.NoError(store.Close())
 			again := open()
-			peers, err := V3OpenPairingBrokerPeers(t.Context(), again)
+			peers, err := OpenPairingBrokerPeers(t.Context(), again)
 			a.NoError(err)
 			defer func() { a.NoError(peers.Close()) }()
 			state := localState(t, peers.peers.owner)
 			peer := state.Peers[right.id]
 			a.NotNil(peer)
-			a.True(v3Current(t, again).Identity == right.id)
+			a.True(currentRevision(t, again).Identity == right.id)
 			a.True((peer.Root != (peerstate.Root{})) == saved)
 			a.True((peer.Generation != (peerstate.Generation{})) == saved)
 			if saved {

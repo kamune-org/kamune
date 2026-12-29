@@ -112,7 +112,7 @@ func TestPinnedChatPreflight(t *testing.T) {
 	l := c.l
 	until := time.Now().Add(2 * time.Minute)
 	_, err := l.issueChat(ctx, other.peers, uint64(until.Unix()), c.dial.id, c.left.verify)
-	a.ErrorIs(err, engine.ErrV3Grant)
+	a.ErrorIs(err, engine.ErrGrant)
 	_, err = l.issueChat(ctx, c.listen.peers, uint64(until.Unix()), c.listen.id, c.left.verify)
 	a.ErrorIs(err, peer.ErrSelfConnection)
 	a.Zero(l.service.counts().waiting)
@@ -124,7 +124,7 @@ func TestPinnedChatPreflight(t *testing.T) {
 		}
 		return 1
 	})
-	goal := pinTarget(t, l.service.local, engine.V3Dial)
+	goal := pinTarget(t, l.service.local, engine.Dial)
 	driver := pinEndpoint(t, testSocket(t, l.n, otherAddr), l.service.local, goal.Role)
 	redeem := func(want attest.PublicIdentity) error {
 		k, err := driver.redeemChat(ctx, c.dial.peers, goal, l.service.signer.Identity(), want, link, c.right.verify)
@@ -133,14 +133,14 @@ func TestPinnedChatPreflight(t *testing.T) {
 		}
 		return err
 	}
-	a.ErrorIs(redeem(other.id), engine.ErrV3ServiceTrust)
+	a.ErrorIs(redeem(other.id), engine.ErrServiceTrust)
 	a.ErrorIs(redeem(c.dial.id), peer.ErrSelfConnection)
 	pin, err := c.dial.store.Pins.Snapshot(ctx)
 	a.NoError(err)
 	_, err = c.dial.store.Pins.Commit(ctx, pin, other.id)
 	a.NoError(err)
 	a.ErrorIs(redeem(c.listen.id), peer.ErrPeerKeyMismatch)
-	a.ErrorIs(redeem(attest.PublicIdentity{}), engine.ErrV3ServiceTrust)
+	a.ErrorIs(redeem(attest.PublicIdentity{}), engine.ErrServiceTrust)
 	a.Zero(probes.Load())
 	a.Zero(c.right.calls.Load())
 	a.Equal(1, l.service.counts().waiting)
@@ -233,7 +233,7 @@ func TestPinnedChatSpentInvitation(t *testing.T) {
 		c.join(t, ctx, otherAddr, link, c.listen.id)
 		// A second redemption can receive a refusal before the caller
 		// even asks for a path. Preserve the authenticated outcome.
-		goal := pinTarget(t, c.l.service.local, engine.V3Dial)
+		goal := pinTarget(t, c.l.service.local, engine.Dial)
 		addr := netip.MustParseAddrPort("192.0.2.90:4509")
 		d := pinEndpoint(t, testSocket(t, c.l.n, addr), c.l.service.local, goal.Role)
 		k, err := d.redeemChat(ctx, c.dial.peers, goal, c.l.service.signer.Identity(), c.listen.id, link, c.right.verify)

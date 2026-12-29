@@ -31,7 +31,7 @@ import (
 type liveRelay struct {
 	id      attest.PublicIdentity
 	client  relayconn.Client
-	target  engine.V3RelayTarget
+	target  engine.RelayTarget
 	sockets chan net.Conn
 	initial [2]net.Conn
 }
@@ -54,7 +54,7 @@ func startLiveRelay(t testing.TB) *liveRelay {
 	addr, err := serviceaddr.Parse("tcp://"+ln.Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
 	r := &liveRelay{id: d.Identity(), client: relayconn.Client{Access: access},
-		target: engine.V3RelayTarget{Installation: servicepin.Installation{1}, Address: addr, Mode: relaywire.Create}, sockets: make(chan net.Conn, 128)}
+		target: engine.RelayTarget{Installation: servicepin.Installation{1}, Address: addr, Mode: relaywire.Create}, sockets: make(chan net.Conn, 128)}
 	var group sync.WaitGroup
 	group.Go(func() {
 		for {
@@ -77,11 +77,11 @@ func startLiveRelay(t testing.TB) *liveRelay {
 
 type livePeer struct {
 	*relayPeers
-	store    engine.V3Owner
+	store    engine.Owner
 	verified atomic.Int32
 }
 
-func (r *liveRelay) open(t testing.TB, store engine.V3Owner) *livePeer {
+func (r *liveRelay) open(t testing.TB, store engine.Owner) *livePeer {
 	t.Helper()
 	a := require.New(t)
 	b, err := openRelayPeers(t.Context(), store, r.client)
@@ -92,7 +92,7 @@ func (r *liveRelay) open(t testing.TB, store engine.V3Owner) *livePeer {
 
 func (r *liveRelay) user(t testing.TB) *livePeer {
 	t.Helper()
-	o, err := engine.V3TestMemory()
+	o, err := engine.TestMemory()
 	a := require.New(t)
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(o.Close()) })
@@ -101,8 +101,8 @@ func (r *liveRelay) user(t testing.TB) *livePeer {
 
 func (p *livePeer) id() attest.PublicIdentity { return p.store.Key.Identity() }
 
-func (p *livePeer) verify(other *livePeer) V3BrokerVerifier {
-	return func(ctx context.Context, c V3BrokerComparison) error {
+func (p *livePeer) verify(other *livePeer) BrokerVerifier {
+	return func(ctx context.Context, c BrokerComparison) error {
 		if c.Local != p.id() || c.Candidate != other.id() {
 			return ErrVerification
 		}
@@ -111,7 +111,7 @@ func (p *livePeer) verify(other *livePeer) V3BrokerVerifier {
 	}
 }
 
-func (r *liveRelay) join() engine.V3RelayTarget {
+func (r *liveRelay) join() engine.RelayTarget {
 	t := r.target
 	t.Mode = relaywire.Join
 	return t
@@ -128,7 +128,7 @@ func receiveRelay(t testing.TB, ch <-chan relayResult) relayResult {
 	return relayResult{}
 }
 
-func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (V3BrokerChat, V3BrokerChat) {
+func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (BrokerChat, BrokerChat) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -154,7 +154,7 @@ func (r *liveRelay) pair(t *testing.T, l, d *livePeer) (V3BrokerChat, V3BrokerCh
 	return left.chat, right
 }
 
-func relaySession(t *testing.T, p *livePeer, c V3BrokerChat) peerstate.Entry {
+func relaySession(t *testing.T, p *livePeer, c BrokerChat) peerstate.Entry {
 	t.Helper()
 	a := require.New(t)
 	s := localState(t, p.peers.owner).Sessions[peerstate.ID(c.id)]
@@ -184,10 +184,10 @@ func TestRelayPeerReject(t *testing.T) {
 	link, in, err := l.invite(ctx, r.target, r.id, d.id(), uint64(time.Now().Unix())+60, l.verify(d), nil)
 	a.NoError(err)
 	_, err = d.redeem(ctx, r.join(), r.id, r.id, link, d.verify(l))
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
+	a.ErrorIs(err, engine.ErrServiceTrust)
 	a.Empty(d.peers.pending)
 	a.Zero(d.verified.Load())
-	deny := func(context.Context, V3BrokerComparison) error { return ErrVerification }
+	deny := func(context.Context, BrokerComparison) error { return ErrVerification }
 	_, err = d.redeem(ctx, r.join(), r.id, l.id(), link, deny)
 	a.ErrorIs(err, ErrVerification)
 	a.Error(receiveRelay(t, in).err)
@@ -257,7 +257,7 @@ func TestRelayPeerRenewWhileVerifying(t *testing.T) {
 	defer cancel()
 	var first atomic.Bool
 	blocked := make(chan struct{})
-	check := func(ctx context.Context, c V3BrokerComparison) error {
+	check := func(ctx context.Context, c BrokerComparison) error {
 		if first.CompareAndSwap(false, true) {
 			close(blocked)
 			<-ctx.Done()

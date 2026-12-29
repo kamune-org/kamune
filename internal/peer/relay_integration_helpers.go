@@ -12,9 +12,9 @@ import (
 // Issue and begin waiting as one operation. There is no delayed
 // application Accept that can restart or withhold the admission clock.
 func (b *relayPeers) invite(
-	ctx context.Context, target engine.V3RelayTarget,
+	ctx context.Context, target engine.RelayTarget,
 	deployment, expected attest.PublicIdentity, expiry uint64,
-	verify V3BrokerVerifier, advertised *engine.V3RelayOrigin,
+	verify BrokerVerifier, advertised *engine.RelayOrigin,
 ) (string, <-chan relayResult, error) {
 	var link string
 	ch, err := b.offer(ctx, target, deployment, expected, expiry,

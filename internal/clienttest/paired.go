@@ -43,8 +43,8 @@ func NewPool(t testing.TB, bus bool) *Pool {
 	return p
 }
 
-func (p *Pool) Install(c *client.V3Client) {
-	c.V3TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
+func (p *Pool) Install(c *client.Client) {
+	c.TestBrokerSocket(func(context.Context) (net.PacketConn, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if len(p.peers) == 0 {

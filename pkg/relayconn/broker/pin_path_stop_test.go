@@ -136,7 +136,7 @@ func TestPinnedPathStopPublication(t *testing.T) {
 		release := make(chan error, 1)
 		defer close(release)
 		pc := &earlyReply{testSocket(t, n, clientAddr), release}
-		p := pinClient(t, pc, s.local, engine.V3Listen)
+		p := pinClient(t, pc, s.local, engine.Listen)
 		a.NoError(p.automate())
 		paths, err := p.listenPaths()
 		a.NoError(err)

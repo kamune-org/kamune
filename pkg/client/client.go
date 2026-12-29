@@ -12,52 +12,52 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/broker"
 )
 
-type v3Runtime struct {
+type clientRuntime struct {
 	answer  *peerprompt.Scope
 	replace *replacement
 	client  relayconn.Client
 }
 
-type v3Channels struct {
-	invite *v3Invitation
+type channels struct {
+	invite *chatInvitation
 	broker broker.Client
-	chats  map[string]*v3Chat
-	revoke *v3Revoke
-	app    *peer.V3Application
+	chats  map[string]*chatState
+	revoke *revoke
+	app    *peer.Application
 }
 
-// NewV3 creates a network client. Select and unlock a profile before
+// New creates a network client. Select and unlock a profile before
 // starting a chat. The caller must keep relay access open until Close
 // returns and must provide an explicit public or private relay policy.
-func NewV3(
+func New(
 	ctx context.Context, application uint8,
-	client relayconn.Client, keys V3Keychain,
-) (*V3Client, error) {
+	client relayconn.Client, keys Keychain,
+) (*Client, error) {
 	if err := client.Check(); err != nil {
 		return nil, err
 	}
-	return newV3(ctx, application, keys, v3Runtime{client: client})
+	return newWithRuntime(ctx, application, keys, clientRuntime{client: client})
 }
 
-func (c *v3ClientState) invalidate() {
+func (c *clientState) invalidate() {
 	c.answer, c.replace = nil, nil
 }
 
-func (c *v3ClientState) start(p *V3Profile) error {
+func (c *clientState) start(p *Profile) error {
 	if err := p.owner.Ledger.EnableClient(c.application); err != nil {
 		return err
 	}
-	app, err := peer.V3OpenApplication(c.ctx, p.owner, c.client)
+	app, err := peer.OpenApplication(c.ctx, p.owner, c.client)
 	p.app = app
 	return err
 }
 
-func (p *V3Profile) stop() error {
+func (p *Profile) stop() error {
 	p.stopChats("")
 	return p.app.Close()
 }
 
-func (p *V3Profile) Pinned(
+func (p *Profile) Pinned(
 	ctx context.Context, ref [16]byte,
 ) (attest.PublicIdentity, error) {
 	_, pins, err := p.owner.Ledger.ForContact(ref)

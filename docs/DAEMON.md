@@ -245,4 +245,4 @@ response or error. Closing stdin cancels pending work and ends the
 process. Interrupting a connection does not confirm delivery of a message.
 
 Run the executable interoperability check from `cmd/daemon` with
-`go test -run '^TestV3IntegrationEndToEnd$' .`.
+`go test -run '^TestIntegrationEndToEnd$' .`.

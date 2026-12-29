@@ -16,19 +16,19 @@ import (
 	"github.com/kamune-org/kamune/internal/peerstate"
 )
 
-func (b routeBinding) replaceChannel(t testing.TB, ctx context.Context, req engine.V3BrokerRestart) routeBinding {
+func (b routeBinding) replaceChannel(t testing.TB, ctx context.Context, req engine.BrokerRestart) routeBinding {
 	t.Helper()
 	a := require.New(t)
 	setup, err := req.Begin(ctx, b.grant)
 	a.NoError(err)
 	defer setup.Cancel()
-	path := b.ch.V3BrokerAttempt
+	path := b.ch.BrokerAttempt
 	path.Attempt[0]++
 	x, err := setup.Claim(path, b.lost)
 	a.NoError(err)
 	ch := b.ch
 	ch.Channel[0]++
-	ch.V3BrokerAttempt = path
+	ch.BrokerAttempt = path
 	ch.Observed = netip.MustParseAddrPort("192.0.2.10:8002")
 	c, q, err := x.Proof(path, ch.Identity, ch.Observed)
 	a.NoError(err)
@@ -47,12 +47,12 @@ func TestBrokerRestoreChoice(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			a := require.New(t)
 			self, other := confirmedBrokerEndpoints(t)
-			local := self.V3BrokerPeers
+			local := self.BrokerPeers
 			base := brokerPeerCtx(t)
 			ctx, cancel := context.WithCancel(base)
 			defer cancel()
-			first := routeGrant(t, self, engine.V3Listen, 1)
-			second := routeGrant(t, self, engine.V3Listen, 3)
+			first := routeGrant(t, self, engine.Listen, 1)
+			second := routeGrant(t, self, engine.Listen, 3)
 			choice := first.selectFor(t, self, other.id)
 			unrelated := second.selectFor(t, self, other.id)
 			prior := first.use(t, choice)
@@ -62,13 +62,13 @@ func TestBrokerRestoreChoice(t *testing.T) {
 			r, err := first.a.SignalLoss(first.ch, first.id)
 			a.NoError(err)
 			_, err = choice.PrepareRestore(ctx, local, r)
-			a.ErrorIs(err, engine.ErrV3Grant)
+			a.ErrorIs(err, engine.ErrGrant)
 			first.grant.Close()
 			_, err = choice.Order(ctx)
-			a.ErrorIs(err, engine.ErrV3Grant)
+			a.ErrorIs(err, engine.ErrGrant)
 			_, err = unrelated.PrepareRestore(ctx, local, r)
-			a.ErrorIs(err, engine.ErrV3Grant)
-			_, err = choice.PrepareRestore(ctx, other.V3BrokerPeers, r)
+			a.ErrorIs(err, engine.ErrGrant)
+			_, err = choice.PrepareRestore(ctx, other.BrokerPeers, r)
 			a.ErrorIs(err, ErrAssociation)
 			req, err := choice.PrepareRestore(ctx, local, r)
 			a.NoError(err)
@@ -82,22 +82,22 @@ func TestBrokerRestoreChoice(t *testing.T) {
 			}
 			fresh := first.replaceChannel(t, ctx, r)
 			_, err = choice.PrepareRestore(ctx, local, r)
-			a.ErrorIs(err, engine.ErrV3Grant)
+			a.ErrorIs(err, engine.ErrGrant)
 			use, caller, owner := fresh, ctx, local
 			var want error
 			switch what {
 			case "independent channel":
 				use = second
-				want = engine.ErrV3Grant
+				want = engine.ErrGrant
 			case "different caller":
 				caller = base
 				want = ErrAssociation
 			case "different owner":
-				owner = other.V3BrokerPeers
+				owner = other.BrokerPeers
 				want = ErrAssociation
 			case "changed service":
 				use.id[0] ^= 1
-				want = engine.ErrV3Grant
+				want = engine.ErrGrant
 			case "disabled":
 				choice.Close()
 				want = ErrRouting
@@ -134,7 +134,7 @@ func TestBrokerRestoreChoice(t *testing.T) {
 				want = peerstate.ErrStale
 			case "socket closed":
 				close(first.lost)
-				want = engine.ErrV3Grant
+				want = engine.ErrGrant
 			}
 			copy := req
 			rebound, err := req.Rebind(caller, owner, use.a, use.ch, use.id)
@@ -153,9 +153,9 @@ func TestBrokerRestoreChoice(t *testing.T) {
 			a.NoError(err)
 			a.True(old == key)
 			_, err = prior.Life.Decide(fresh.a, fresh.ch, fresh.id)
-			a.ErrorIs(err, engine.ErrV3Grant)
+			a.ErrorIs(err, engine.ErrGrant)
 			_, err = got.Life.Decide(first.a, first.ch, first.id)
-			a.ErrorIs(err, engine.ErrV3Grant)
+			a.ErrorIs(err, engine.ErrGrant)
 			if what == "old close" {
 				choice.Close()
 			} else {

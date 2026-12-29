@@ -31,14 +31,14 @@ func TestPinnedReconnectAbandonedLaunch(t *testing.T) {
 	result := func() error {
 		defer func() { a.NoError(trial.release(attempt)) }()
 		_, _, err := d.route.DialInterrupted(attempt, d.local.peers,
-			prior.hi.V3BrokerChat, true, d.check.verify,
-			func(ctx context.Context, order peer.V3BrokerRouteOrder) (peer.V3BrokerPairPath, peer.V3BrokerOpen, error) {
+			prior.hi.BrokerChat, true, d.check.verify,
+			func(ctx context.Context, order peer.BrokerRouteOrder) (peer.BrokerPairPath, peer.BrokerOpen, error) {
 				path, open, err := trial.register(ctx, order)
 				if err != nil {
 					return path, nil, err
 				}
 				cancel()
-				return path, func(ctx context.Context) (peer.V3BrokerStream, error) {
+				return path, func(ctx context.Context) (peer.BrokerStream, error) {
 					opened = true
 					return open(ctx)
 				}, nil
@@ -78,9 +78,9 @@ func TestPinnedReconnectTransfer(t *testing.T) {
 	entered, resume := l.pauseNew()
 	s := standingStart(t, ctx, l, l.check.verify)
 	standingLease(t, ctx, l, 1)
-	wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+	wait, err := s.wait(ctx, prior.lo.BrokerChat, false)
 	a.NoError(err)
-	client := d.startReconnect(ctx, prior.hi.V3BrokerChat)
+	client := d.startReconnect(ctx, prior.hi.BrokerChat)
 	select {
 	case <-entered:
 	case <-ctx.Done():
@@ -107,7 +107,7 @@ func TestPinnedReconnectTransfer(t *testing.T) {
 	second.discard()
 	_, _, err = second.restore(ctx, next)
 	a.ErrorIs(err, errAssociation)
-	_, err = next.wait(ctx, prior.lo.V3BrokerChat, false)
+	_, err = next.wait(ctx, prior.lo.BrokerChat, false)
 	a.Error(err)
 	a.Eventually(func() bool {
 		state := next.origin.peer
@@ -124,7 +124,7 @@ func TestPinnedReconnectTransfer(t *testing.T) {
 	ok, err := wait.Attached(ctx)
 	a.NoError(err)
 	a.True(ok)
-	a.True(x.chat.SameSession(prior.lo.V3BrokerChat))
+	a.True(x.chat.SameSession(prior.lo.BrokerChat))
 	a.Empty(s.total)
 	newTraffic(t, ctx, x.chat, y.chat)
 }
@@ -139,7 +139,7 @@ func TestPinnedReconnectDormant(t *testing.T) {
 			l, _ := f.newContacts(t, false)
 			s := standingStart(t, ctx, l, l.check.verify)
 			standingLease(t, ctx, l, 1)
-			wait, err := s.wait(ctx, prior.lo.V3BrokerChat, false)
+			wait, err := s.wait(ctx, prior.lo.BrokerChat, false)
 			a.NoError(err)
 			switch what {
 			case "retired":
@@ -159,7 +159,7 @@ func TestPinnedReconnectDormant(t *testing.T) {
 				case "paths":
 					a.NoError(l.driver.paths.close(ctx))
 				case "superseded":
-					goal := pinTarget(t, serverAddr, engine.V3Listen)
+					goal := pinTarget(t, serverAddr, engine.Listen)
 					goal.Automatic = true
 					setup := pinBegin(t, l.local.store.Brokers, goal, attest.PublicIdentity{})
 					setup.Cancel()
@@ -183,11 +183,11 @@ func TestPinnedReconnectDormant(t *testing.T) {
 					left := &newSide{registrationSide: &registrationSide{pinned: p, route: active.origin.route}}
 					standingLease(t, ctx, left, 1)
 					d := newContact(f.freshDial(t, "192.0.2.81:7477"), f.dial, f.listen)
-					x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.V3BrokerChat))
+					x := reconnectResult(t, ctx, d.startReconnect(ctx, prior.hi.BrokerChat))
 					a.NoError(x.err)
 					y := standingResult(t, ctx, active)
 					a.NoError(y.err)
-					a.True(x.chat.SameSession(prior.hi.V3BrokerChat))
+					a.True(x.chat.SameSession(prior.hi.BrokerChat))
 					newTraffic(t, ctx, x.chat, y.chat)
 				}
 				if what == "socket" || what == "paths" || what == "superseded" {
@@ -228,7 +228,7 @@ func TestPinnedReconnectSpentDial(t *testing.T) {
 				pc.count = 1
 				pc.release <- io.ErrClosedPipe
 			}
-			goal := pinTarget(t, serverAddr, engine.V3Dial)
+			goal := pinTarget(t, serverAddr, engine.Dial)
 			goal.Automatic = true
 			driver := pinEndpoint(t, pc, serverAddr, goal.Role)
 			p := pinOpen(t, driver, pinBegin(t, f.dial.store.Brokers, goal, attest.PublicIdentity{}))
@@ -255,7 +255,7 @@ func TestPinnedReconnectSpentDial(t *testing.T) {
 			case "foreign":
 				d.route = f.freshDial(t, "192.0.2.98:7491").route
 			}
-			client := d.startReconnect(caller, prior.hi.V3BrokerChat)
+			client := d.startReconnect(caller, prior.hi.BrokerChat)
 			var h *registrationHandle
 			if what == "canceled lease" || what == "lost withdrawal" {
 				h = standingLease(t, ctx, d, 1)

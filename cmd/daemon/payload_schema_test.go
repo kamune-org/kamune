@@ -14,53 +14,53 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func TestV3PayloadSchemas(t *testing.T) {
+func TestPayloadSchemas(t *testing.T) {
 	a := require.New(t)
 	for _, tc := range []struct {
 		file string
 		body any
 	}{
-		{"commands/begin_invitation", client.V3InvitationRequest{}},
-		{"commands/begin_deployment_replacement", client.V3DeploymentRequest{}},
-		{"commands/confirm_deployment_replacement", v3RevokeAnswer{}},
-		{"commands/confirm_invitation", v3RevokeAnswer{}},
-		{"commands/share_invitation", v3ShareParams{}},
-		{"commands/resume_broker", v3ResumeParams{}},
-		{"commands/get_route", v3RouteParams{}},
-		{"commands/set_route", client.V3Route{}},
-		{"commands/start_paired", v3PairedParams{}},
-		{"events/route", client.V3RouteInfo{}},
-		{"events/invitation", client.V3InvitationQuestion{}},
+		{"commands/begin_invitation", client.InvitationRequest{}},
+		{"commands/begin_deployment_replacement", client.DeploymentRequest{}},
+		{"commands/confirm_deployment_replacement", revokeAnswer{}},
+		{"commands/confirm_invitation", revokeAnswer{}},
+		{"commands/share_invitation", shareParams{}},
+		{"commands/resume_broker", resumeParams{}},
+		{"commands/get_route", routeParams{}},
+		{"commands/set_route", client.Route{}},
+		{"commands/start_paired", pairedParams{}},
+		{"events/route", client.RouteInfo{}},
+		{"events/invitation", client.InvitationQuestion{}},
 		{"events/shared_invitation", struct {
 			Link string `json:"link"`
 		}{}},
-		{"commands/open_direct_udp", client.V3DirectUDPRequest{}},
-		{"commands/open_chat", client.V3ChatRequest{}},
-		{"commands/chat_command", client.V3ChatCommand{}},
-		{"commands/revoke_pair", v3RevokeParams{}},
-		{"commands/confirm_revocation", v3RevokeAnswer{}},
-		{"events/revocation", client.V3RevokeQuestion{}},
-		{"events/chat_handle", client.V3ChatHandle{}},
-		{"events/chat_update", client.V3ChatEvent{}},
-		{"commands/change_passphrase", v3RotateParams{}},
-		{"events/passphrase_changed", client.V3Rotation{}},
-		{"commands/get_contacts", v3ProfileParams{}},
-		{"events/contacts", client.V3Contacts{}},
-		{"commands/get_history", v3ProfileParams{}},
-		{"commands/get_settings", v3ProfileParams{}},
-		{"commands/set_settings", v3SettingsParams{}},
-		{"events/settings", client.V3Settings{}},
-		{"events/history", client.V3History{}},
-		{"events/history_warning", v3HistoryWarning{}},
-		{"commands/replace_contact", client.V3ReplacementRequest{}},
-		{"commands/confirm_replacement", v3ReplacementAnswer{}},
-		{"events/replacement", client.V3ReplacementQuestion{}},
-		{"commands/open_storage", v3OpenParams{}},
-		{"commands/submit_passphrase", v3SubmitParams{}},
-		{"events/storage_selection", v3SelectionData{}},
-		{"events/ready", client.V3Ready{}},
-		{"commands/verify_response", v3PeerAnswer{}},
-		{"events/verify_peer", v3PeerQuestion{}},
+		{"commands/open_direct_udp", client.DirectUDPRequest{}},
+		{"commands/open_chat", client.ChatRequest{}},
+		{"commands/chat_command", client.ChatCommand{}},
+		{"commands/revoke_pair", revokeParams{}},
+		{"commands/confirm_revocation", revokeAnswer{}},
+		{"events/revocation", client.RevokeQuestion{}},
+		{"events/chat_handle", client.ChatHandle{}},
+		{"events/chat_update", client.ChatEvent{}},
+		{"commands/change_passphrase", rotateParams{}},
+		{"events/passphrase_changed", client.Rotation{}},
+		{"commands/get_contacts", profileParams{}},
+		{"events/contacts", client.Contacts{}},
+		{"commands/get_history", profileParams{}},
+		{"commands/get_settings", profileParams{}},
+		{"commands/set_settings", settingsParams{}},
+		{"events/settings", client.Settings{}},
+		{"events/history", client.History{}},
+		{"events/history_warning", historyWarning{}},
+		{"commands/replace_contact", client.ReplacementRequest{}},
+		{"commands/confirm_replacement", replacementAnswer{}},
+		{"events/replacement", client.ReplacementQuestion{}},
+		{"commands/open_storage", openParams{}},
+		{"commands/submit_passphrase", submitParams{}},
+		{"events/storage_selection", selectionData{}},
+		{"events/ready", client.Ready{}},
+		{"commands/verify_response", peerAnswer{}},
+		{"events/verify_peer", peerQuestion{}},
 	} {
 		b, err := os.ReadFile("schema/" + tc.file + ".schema.json")
 		a.NoError(err)
@@ -79,7 +79,7 @@ func TestV3PayloadSchemas(t *testing.T) {
 	}
 }
 
-func TestV3Envelopes(t *testing.T) {
+func TestEnvelopes(t *testing.T) {
 	a := require.New(t)
 	check := func(name, field string, expected []string) []string {
 		t.Helper()
