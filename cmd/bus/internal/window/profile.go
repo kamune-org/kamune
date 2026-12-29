@@ -1,4 +1,4 @@
-// Package window contains the v3 Bus binding surface. A
+// Package window contains the Bus binding surface. A
 // non-main package keeps Wails method IDs identical in test binaries
 // and generated clients.
 package window

@@ -1,8 +1,7 @@
 # RFC: Extend Signature Coverage to Metadata
 
-> **Historical v2 metadata format.** See the
-> [archived peer protocol](../SPEC-v2.md#6-protocol-flow).
-> For v3 use [RFC007](RFC007_handshake-v2.md#keys-and-records).
+> This document records the original change to signature coverage.
+> For the wire format see [RFC007](RFC007_handshake.md#keys-and-records).
 
 **Status:** Merged
 

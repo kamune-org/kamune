@@ -9,7 +9,7 @@ remaining validation and independent implementation review.
 
 The relay leg connects one client to one relay. Each peer opens its own
 leg. After registration and matching, the relay forwards opaque peer
-frames between the two legs. The peers run [RFC007](RFC007_handshake-v2.md)
+frames between the two legs. The peers run [RFC007](RFC007_handshake.md)
 over that connection. Neither client trusts the relay to verify its peer.
 
 | Decision | Rule |
@@ -40,7 +40,7 @@ See the [handshake](testdata/v3/relay-hellos.json) and
 ## 3. Deployment identity and service roles
 
 Use the
-[RFC007 identity block](RFC007_handshake-v2.md#canonical-public-identity)
+[RFC007 identity block](RFC007_handshake.md#canonical-public-identity)
 unchanged. Its 1,986 bytes contain the header `01 01` (hex), the
 32-byte Ed25519 public key and the 1,952-byte ML-DSA-65 public key. Generate
 the signing pairs independently. Keep the identity format independent
@@ -154,7 +154,7 @@ certificate change, address import or background task can replace a pin.
 ### Replacement across roles
 
 Treat replacement as a separate operation for a selected installation.
-It also applies to [broker setup](RFC011_broker-v2.md#31-endpoint-and-trust).
+It also applies to [broker setup](RFC011_broker.md#31-endpoint-and-trust).
 An ordinary mismatch closes the attempt. Only explicit, independent
 approval of the complete replacement can start a fresh attempt using
 the candidate as its expected identity. Keep the old pin and revision
@@ -390,7 +390,7 @@ relay only. A successful match does not approve either peer.
 
 Keep the [protobuf envelope](../../internal/relaywire/pb/relay_v3.proto)
 with the RFC006 §6.1 checks. Require exactly one recognized alternative.
-Apply these v3 changes to the schema. Field numbers are decimal.
+Use the following schema. Field numbers are decimal.
 `bytes[n]` is a length-delimited value of exactly n bytes. Use protobuf
 varints for enums, unsigned integers and UTC Unix seconds.
 
@@ -430,7 +430,7 @@ For example, a ten-minute offer cannot yield a 24-hour invitation.
 
 **One-time listener handoff.** On timely acceptance of Matched,
 `relayconn` stops the invitation clock and immediately offers the
-connection to [RFC007 admission](RFC007_handshake-v2.md#handshake-admission).
+connection to [RFC007 admission](RFC007_handshake.md#handshake-admission).
 Start the ClientHello deadline at that same instant. Pass the remaining
 budget through Accept, including any queue delay. The relay listener
 enforces the deadline until the peer reader takes ownership. Close on
@@ -485,7 +485,7 @@ RFC007 peer frames have their own counters starting at one.
 
 **Provisional limits.** Evaluate `2^30` records or `2^40` plaintext
 bytes per direction, whichever comes first, as in
-[RFC007](RFC007_handshake-v2.md#traffic-key-limits). Review relay
+[RFC007](RFC007_handshake.md#traffic-key-limits). Review relay
 traffic independently before fixing the numbers.
 
 **Framing budget.** Retain the current 16-byte tag. With eight bytes of
@@ -495,7 +495,7 @@ record fits. Verify these calculations against the final encodings and
 all adapters. Keep the existing smaller limit when a carrier requires it.
 Do not truncate a frame or split a peer record silently.
 
-**Padding.** Add no second layer of padding to v3 relay records.
+**Padding.** Add no second layer of padding to relay records.
 Preserve RFC007's padding inside the opaque peer frame.
 Document visible record sizes and measure overhead before revisiting.
 
@@ -507,7 +507,7 @@ under RFC010. Do not translate relay loss into an authenticated peer
 close. Only the peer protocol interprets `RouteCloseTransport`.
 
 Every retry uses a fresh leg. A successful re-registration still
-requires [RFC007 continuity checks](RFC007_handshake-v2.md#session-decisions)
+requires [RFC007 continuity checks](RFC007_handshake.md#session-decisions)
 before a replacement peer connection can attach. Respect busy, closure,
 expiry, pairing generation, continuation-only requests and revocation.
 Never infer delivery, restore old counters or silently replace history.
@@ -564,7 +564,7 @@ changes access requirements. No TLS exporter binding is required.
 **Carrier policy.** Use TLS 1.3 or later on WSS and TLS.
 Verify the endpoint using the system trust store or an independently
 configured exact certificate pin. Keep certificate pins local. Reject
-`cert=` on imported v3 addresses. A deployment fingerprint
+`cert=` on imported addresses. A deployment fingerprint
 cannot resolve a certificate failure. Reject `tls=skip`, legacy insecure
 flags and conflicting TLS options. Never switch to clear TCP or WS on
 a TLS failure. Explicit TCP and WS remain supported with all inner
@@ -609,7 +609,7 @@ nor a callback supplied by an application can bypass the other checks.
 
 1. **Shared contracts.** Check the RFC007 identity, RFC006 domains,
    RFC010 registration fields and wire vectors. Coordinate role-specific
-   signing and storage with [RFC011](RFC011_broker-v2.md).
+   signing and storage with [RFC011](RFC011_broker.md).
 2. **Library.** Replace the previous relayleg handshake and schedule.
    Keep bounded framing, directional channel lifecycle and typed errors.
    Use a deployment pin store with separate endpoint associations.

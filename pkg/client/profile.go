@@ -1,4 +1,4 @@
-// Package client shares one identity lifecycle across the v3 clients.
+// Package client shares one identity lifecycle across Kamune clients.
 package client
 
 import (

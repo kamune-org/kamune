@@ -1,4 +1,4 @@
-// Package relaywire implements the RFC009 v3 relay envelope used by
+// Package relaywire implements the RFC009 relay envelope used by
 // both ends of a protected leg. Peers interpret the payload of Message.
 package relaywire
 

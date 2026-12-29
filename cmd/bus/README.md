@@ -7,9 +7,9 @@ and WebKitGTK 6.0 on Linux.
 
 ## Build and start
 
-The normal desktop build embeds the v3 frontend and binds the profile
+The normal desktop build embeds the frontend and binds the profile
 and chat service. Configure
-[local relay access](../relay/README.md#access-settings-for-v3-clients)
+[local relay access](../relay/README.md#access-settings-for-clients)
 before starting Bus. For public relays, from `cmd/bus`, run
 
 ```sh
@@ -25,7 +25,7 @@ client refuses a development frontend. Rebuild after frontend changes.
 
 1. Select **Create a new database** at a fresh path. Enter and confirm
    a nonempty passphrase. Saving it in the OS keychain is optional.
-   Reopen this v3 store next time. Older databases stay separate.
+   Reopen the same store next time.
    Incognito uses a temporary identity and keeps no persistent data.
 2. Choose **New contact**. Start a direct TCP chat or use a one-time
    relay or broker invitation. Check the deployment fingerprint with
@@ -63,7 +63,7 @@ missing):
   `sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev`.
   The built app needs `libgtk-4-1` and `libwebkitgtk-6.0-4` at run time.
 
-## Offline v3 profile check
+## Offline profile check
 
 From `cmd/bus`, install the frontend dependencies and use the Wails v3
 CLI to build the separate desktop profile window.
@@ -74,7 +74,7 @@ npm run check:profile --prefix frontend
 go build -tags kamune_v3_profile -o bus-profile .
 ```
 
-The window can open an existing v3 profile, create one at a fresh path
+The window can open an existing profile, create one at a fresh path
 or start incognito. It displays your own fingerprint. Close the window
 before opening the same store in another client. Only profile selection,
 cancellation and unlock are bound to this window.

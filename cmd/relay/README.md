@@ -1,9 +1,9 @@
 # Kamune relay and UDP broker
 
-This executable serves [RFC009](../../docs/rfc/RFC009_relay-leg-v2.md)
-and [RFC011](../../docs/rfc/RFC011_broker-v2.md). It accepts the new
-hybrid protocol on every listener. Use the v3 builds of Bus, the TUI and
-the daemon. Keep older clients on a separate installation.
+This executable serves [RFC009](../../docs/rfc/RFC009_relay-leg.md)
+and [RFC011](../../docs/rfc/RFC011_broker.md). Every listener requires
+the hybrid handshake. See the [service guide](../../docs/RELAY.md) for
+client verification, invitations and reconnects.
 
 ## Start a deployment
 
@@ -173,7 +173,7 @@ The tagged tests connect the current client adapters to the application
 over real sockets, exercise mixed transports, restart with open sessions
 and redeem a single-use invitation.
 
-### Access settings for v3 clients
+### Access settings for clients
 
 The local process owner selects `KAMUNE_V3_RELAY_ACCESS=public` or
 `private`. In public mode leave both other settings empty. In private

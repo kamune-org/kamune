@@ -1,4 +1,4 @@
-# V3 release validation
+# Release validation
 
 This maps [RFC006 §9](RFC006_protocol-rework.md#9-test-plan-across-rfcs)
 to production-code tests and the [CI workflow](../../.github/workflows/v3-storage.yml).
@@ -24,7 +24,7 @@ authorship evidence degrades under that assumption.
   relay continuation keeps the session ID, rejects stale attachments
   and negotiates a different version from fresh offers.
 - [Extension consent tests](../../internal/peer/consent_test.go) exercise
-  [RFC007 check 15](RFC007_handshake-v2.md#implementation-and-release-checks)
+  [RFC007 check 15](RFC007_handshake.md#implementation-and-release-checks)
   with a test-only whiteboard handler. Both roles receive requests over
   the production peer record layer. Disabling the board cancels pending
   and approved edits. Restoring it preserves both offers and the selected
@@ -35,7 +35,7 @@ authorship evidence degrades under that assumption.
 The shipping clients have no extension handlers. Each future extension
 must validate its own policy for active operations and consent. The
 file-chunk case in RFC007 check 11 awaits the
-[RFC005 revision](RFC007_handshake-v2.md#dispatch).
+[RFC005 revision](RFC007_handshake.md#dispatch).
 
 ## Remaining release gates
 
@@ -48,13 +48,13 @@ file-chunk case in RFC007 check 11 awaits the
   Include metadata visibility, key disposal and remaining assumptions.
 - The two English comparison runs cleared integration. Screen-reader
   and narrow-display validation remain deferred under
-  [RFC007](RFC007_handshake-v2.md#client-integration-and-accessibility).
+  [RFC007](RFC007_handshake.md#client-integration-and-accessibility).
   Building the offline study in CI collects no human observations.
 - Complete the release notes after resolving the remaining gates.
 
 ## Cross-RFC runs
 
-The following tests replace the v2 entry points named in §9. Use
+Run these cross-protocol tests for §9. Use
 `-tags kamune_v3_integration` in the root module.
 
 - [TestRelayPeerMixedWebSockets](../../internal/peer/relay_websocket_integration_test.go)

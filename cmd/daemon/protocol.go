@@ -1,4 +1,4 @@
-// Package main serves the Kamune v3 JSON protocol over stdio.
+// Package main serves the Kamune JSON protocol over stdio.
 package main
 
 import "encoding/json"

@@ -39,7 +39,7 @@ connection's source address against its per-source cap only when the
 connection proves return routability.
 
 This RFC is one part of the pre-v1.0 protocol rework described in RFC006.
-The v3 clients use a shared [UDP path layer](../../internal/udppath/).
+The clients use a shared [UDP path layer](../../internal/udppath/).
 Dedicated paired paths require the RFC010 knock. Broker-assisted paths
 use the [RFC011 endpoint](../../pkg/relayconn/broker/endpoint.go)
 and authenticated match admission. All paths run the full peer
@@ -208,7 +208,7 @@ written into SPEC §9.2 and RELAY.md:
 | ---------- | ----- | ----------------- |
 | `0x00` | NAT kicks (1-byte datagrams) | drop, count `Kick` |
 | `0x01`-`0x0F` | this layer | validate as below |
-| `0x10`-`0xFF` | others (broker v3 `"KBRK"` = `0x4B`) | drop, count `Foreign` |
+| `0x10`-`0xFF` | others (broker `"KBRK"` = `0x4B`) | drop, count `Foreign` |
 
 Broker datagrams never reach the path layer: RFC011's endpoint sits closest
 to the socket and consumes them (section 13). Anything else outside the
@@ -424,7 +424,7 @@ trips stay unchanged.
 
 The knock controls admission only. Keep source filtering, cookies,
 rate limits and the full
-[RFC007 handshake](RFC007_handshake-v2.md#connection-establishment).
+[RFC007 handshake](RFC007_handshake.md#connection-establishment).
 Check the expected identity against the complete pin on both sides.
 The knock alone proves neither peer identity nor freshness.
 
@@ -663,7 +663,7 @@ Path states:
 
 Capacity protection starts at the transition to ACCEPTED, before the
 peer handshake. The path layer sets no idle timeout on ACCEPTED paths.
-[RFC007 admission](RFC007_handshake-v2.md#handshake-admission) still
+[RFC007 admission](RFC007_handshake.md#handshake-admission) still
 applies independently. The server can close a connection if its peer
 handshake is refused, fails or times out. A path close alone cannot
 signal a graceful peer close or end logical session eligibility.
@@ -814,11 +814,11 @@ broker-assisted P2P.
 4. Start a new KCP session and perform the full hybrid peer handshake
    with the same expected identity. Never transfer KCP queues, path
    keys, traffic keys, exporter state or counters to the new connection.
-   Apply [RFC007 session decisions](RFC007_handshake-v2.md#session-decisions)
+   Apply [RFC007 session decisions](RFC007_handshake.md#session-decisions)
    before attaching it. Retain the ID only on confirmed continuation.
 
 The old path may still appear live to the other endpoint. Respect
-[RFC007 ownership](RFC007_handshake-v2.md#concurrent-reconnects).
+[RFC007 ownership](RFC007_handshake.md#concurrent-reconnects).
 On busy, back off and retry if still needed. Never displace a live
 owner or create a fresh session to bypass contention. A mapping change
 alone provides no fallback permission or guarantee of delivery for
@@ -1205,9 +1205,8 @@ claim, and no other layer may rely on them.
 
 ## 12. Client Changes
 
-The v3 switch replaced the old client adapters. Sections 12.1–12.3
-record the original migration plan and historical file names. The
-current clients share the peer runtime. See
+Sections 12.1–12.3 record the original migration plan and historical
+file names. The clients now share the peer runtime. See
 [direct P2P](#74-direct-p2p-knock-policy)
 and [broker admission](#124-broker-p2p-admission).
 
@@ -1395,17 +1394,17 @@ A retransmission requires the original live claim, source, CID and
 client ephemeral key for that HALF_OPEN path. Never claim again for a
 retry. A new path needs another match. Other listeners need no claim.
 
-[lifetime]: RFC011_broker-v2.md#112-listener-admission-and-shared-addresses
+[lifetime]: RFC011_broker.md#112-listener-admission-and-shared-addresses
 
 Preserve this local reference through Accept, KCP and the expected-peer
 check. Do not repeat the IP lookup at Accept or attach a replacement
 match. Expiry after admission cannot strip a pin. Recheck current trust
 and generation separately before peer acceptance. Follow
-[RFC011](RFC011_broker-v2.md#112-listener-admission-and-shared-addresses).
+[RFC011](RFC011_broker.md#112-listener-admission-and-shared-addresses).
 Keep this handoff outside the UDP wire format.
 
 Require the full
-[RFC007 handshake](RFC007_handshake-v2.md#connection-establishment)
+[RFC007 handshake](RFC007_handshake.md#connection-establishment)
 on every connection, including reconnects. Follow
 [RFC006 §5.4](RFC006_protocol-rework.md#54-udp-and-broker-setup) for
 transport failure and peer close semantics.
@@ -1415,10 +1414,10 @@ transport failure and peer close semantics.
 - **RFC007 peer connections.** Apply the handshake rate limit at
   `admit` before peer key establishment on every attempt. Count
   return-routable paths at accept under section 9.4. Keep
-  [RFC007 admission](RFC007_handshake-v2.md#handshake-admission)
+  [RFC007 admission](RFC007_handshake.md#handshake-admission)
   independent of path state. Path keys and address validation grant
   no peer identity or continuation rights.
-  - KCP carries the [peer frames](RFC007_handshake-v2.md#wire-layout)
+  - KCP carries the [peer frames](RFC007_handshake.md#wire-layout)
     over the established path. Test the fixed 6,619-byte second
     flight and 13,759-byte total handshake without changing the UDP
     payload ceiling.
@@ -1429,7 +1428,7 @@ transport failure and peer close semantics.
   require this dependency for paired direct P2P. Keep expected-peer checks
   on the connections returned by `ListenUDP` and `DialUDP`.
 - **RFC011 (broker):**
-  - Broker v3 uses `4b 42 52 4b 03 type` (hex) before its own fields.
+  - The broker uses `4b 42 52 4b 03 type` (hex) before its own fields.
     Consume broker packets under RFC011 §10.3 before path dispatch.
     `0x00` is reserved for NAT kicks and `0x01`-`0x0F` for this layer.
     Written into SPEC §9.2 and RELAY.md.
@@ -1836,8 +1835,8 @@ expansions in section 7, independent of the RFC006 §6.2 registry.
 The peer version alone fixes the RFC007 cipher suite. No path field
 selects it.
 Never fall back to raw KCP or a legacy peer handshake on a failed dial
-or reconnect. A valid path cannot authorize peer protocol v2. Follow
-[RFC007](RFC007_handshake-v2.md#optional-application-version) for
+or reconnect. A valid path cannot authorize another peer version. Follow
+[RFC007](RFC007_handshake.md#optional-application-version) for
 optional software version disclosure. Software release differences
 do not determine path or peer protocol compatibility.
 
@@ -1945,7 +1944,7 @@ binding and stateless reset remain deferred.
 
 - Applications choose failure detection, keepalive timing, reaction to
   network changes and reconnect backoff within
-  [RFC007's ownership rules](RFC007_handshake-v2.md#concurrent-reconnects).
+  [RFC007's ownership rules](RFC007_handshake.md#concurrent-reconnects).
   Measure interruption detection separately from UDP setup.
 - Validate [section 16](#16-proposed-defaults) under realistic load,
   including hybrid authentication and simultaneous reconnects.

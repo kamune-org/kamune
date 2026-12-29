@@ -8,7 +8,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-// The v3 prompt takes an explicit action. A failed reopen never offers
+// The profile prompt takes an explicit action. A failed reopen never offers
 // to initialize the path, and an empty answer never disables encryption.
 func (p prompter) open(
 	c *client.Client, request client.StorageRequest, given []byte,

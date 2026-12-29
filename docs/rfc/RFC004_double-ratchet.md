@@ -2,8 +2,9 @@
 
 **Status:** Draft
 
-This proposal is not in the tree. `AppVersion` is `0.9.0`. The
-`"0.7.0"` figure below is the value when this draft was written.
+This unimplemented draft describes the protocol at the time of writing.
+See [RFC006 §4.3](RFC006_protocol-rework.md#43-relation-to-earlier-rfcs)
+for the changes required before revisiting it.
 
 **Target:** Kamune Protocol Specification after v0.7.0 (not scheduled)
 

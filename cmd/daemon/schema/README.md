@@ -1,4 +1,4 @@
-# Kamune v3 stdio schemas
+# Kamune stdio schemas
 
 ## Offline profile build
 
@@ -14,7 +14,7 @@ off the command line and out of logs.
 The daemon reads one UTF-8 JSON object per line.
 It emits nothing at startup. Send `open_storage` with an explicit mode
 and path. Create a fresh encrypted profile at a new location, reopen
-an existing v3 profile or select incognito with an empty path. Older
+an existing profile or select incognito with an empty path. Older
 databases are left untouched. A failed reopen never implies creation.
 
 Each command has `type` equal to `cmd`, a nonempty string `id`, the
@@ -55,7 +55,7 @@ pin can already have changed. Wait for `invitation_ready` before sharing.
 Closing a pending attempt can discard the notice. Check the stored
 fingerprint before retrying. Cancellation never rolls back a saved pin.
 
-See the [local relay settings](../../relay/README.md#access-settings-for-v3-clients).
+See [relay settings](../../relay/README.md#access-settings-for-clients).
 The process reads them before the first stdio command.
 
 Send `shutdown` with empty parameters and drain output until its final

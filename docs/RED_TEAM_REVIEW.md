@@ -5,7 +5,7 @@
 - Scope: all five Go modules (root `kamune`, `cmd/relay`, `cmd/daemon`, `cmd/bus`, `cmd/tui`), the bus Svelte frontend, build and packaging scripts, and the documentation in `README.md`, `AGENTS.md`, `docs/` and the module READMEs.
 
 > This historical review covers commit `36b6e1c` (2026-10-03). Its
-> findings have not been re-verified against [v3](SPEC.md). The
+> findings have not been re-verified against the [protocol](SPEC.md). The
 > [release checks](rfc/release-validation.md#remaining-release-gates)
 > include a separate independent implementation review.
 

@@ -1,8 +1,8 @@
 # RFC007 — Peer handshake and logical session continuity
 
 **Status** Draft for peer protocol version `0x03`. Bus, the terminal
-and the daemon use this protocol by default. See the
-[v3 specification](../SPEC.md) and the [archived v2 API](../SPEC-v2.md).
+and the daemon use this protocol. See the
+[protocol specification](../SPEC.md).
 
 This RFC specifies the [identity format](#canonical-public-identity),
 [English fingerprints](#english-fingerprints),
@@ -73,7 +73,7 @@ Use the exact identity bytes in three places.
 
 A future handshake-only upgrade with the same encoded identity preserves
 the pin, digest and four sentences. Users need no new verification solely
-for that upgrade. The fresh start from v2 still applies under RFC006 §5.1.
+for that upgrade. RFC006 §5.1 still requires a fresh store.
 
 ### English fingerprints
 
@@ -338,7 +338,7 @@ Confirm. Only success can yield a session ID, exporter or traffic keys.
 
 ### Handshake admission
 
-Keep the three stages in [v2 SPEC §10.1](../SPEC-v2.md#101-responder-role).
+Use the following three admission stages.
 Reserve a slot in the next stage before starting its work. Release the
 previous slot on transition and clean up on cancellation, timeout,
 failure or shutdown.
@@ -368,7 +368,7 @@ It grants no trust or session ownership.
 
 [handoff]: RFC010_rendezvous-tokens.md#93-bounded-rediscovery
 
-These are v2 baselines. Measure peak memory, signing and verification
+These are starting budgets. Measure peak memory, signing and verification
 cost, queueing and completion times with hybrid proofs on direct and
 relayed paths. Set aggregate limits and revisit deadlines using those
 results. Application prompt policy remains outside the protocol.
@@ -998,7 +998,7 @@ direction's sequence at one under the new keys. Discard connection secrets
 when their use ends. A retained ID never restores a counter, an exporter
 or an encryption key.
 
-Remove the v2 peer PSK input, binder and its transcript entry, binder key,
+Remove the peer PSK input, binder and its transcript entry, binder key,
 next resumption secret, and associated derivation labels and vectors.
 Use the same key schedule for new and continued sessions. The session ID
 is authenticated context. It supplies no secret key material. RFC010
@@ -1017,7 +1017,7 @@ possession of a previous connection secret. Under RFC006 §5.0 the required
 guarantees must hold even if Ed25519 and X25519 provide no protection.
 
 **Record encoding.** Apply the RFC006 §6.1 protobuf checks to
-`SignedTransport`, its nested `Metadata` and timestamp. Use the v3
+`SignedTransport`, its nested `Metadata` and timestamp. Use the
 [metadata rules](#session-metadata) on every route. Sign exactly
 `D(frame-sign) || varint(len(metadata)) || metadata || data` with
 Ed25519. Use the shortest unsigned protobuf varint and original field
@@ -1063,10 +1063,10 @@ Authenticate the padding with the rest of the envelope. Require an
 allowed size and valid padding encoding on receipt. The receiver
 never tests the sender's random choice.
 
-Retain the [v2](../SPEC-v2.md) plaintext sizes of 512, 1,024, 4,096,
-16,384, 32,768 and 65,431 bytes for v3. For the baseline sender policy,
-stay in the smallest fitting bucket with probability 80%, or
-advance one, two or three buckets with probabilities 15%, 4% and 1%.
+Use plaintext sizes of 512, 1,024, 4,096, 16,384, 32,768 and 65,431
+bytes. The baseline sender stays in the smallest fitting bucket with
+probability 80% or advances one, two or three buckets with
+probabilities 15%, 4% and 1%.
 Choose among representable sizes only. Cap at the largest such bucket. With the
 [16-byte tag](https://pkg.go.dev/golang.org/x/crypto/chacha20poly1305)
 and no transmitted session nonce, the largest record is 65,447
@@ -1171,8 +1171,8 @@ follows the [session decision rules](#session-decisions).
 For each session keep its ID, ownership, pairing association, creation time,
 idle reference time, live owner, last active checkpoint and closure
 state. Use the new storage namespace.
-Do not migrate v2 sessions or store peer resumption secrets. Remove the
-v2 current and previous secret slots, per-role secret rotation and
+Do not migrate legacy sessions or store peer resumption secrets. Remove
+current and previous secret slots, per-role secret rotation and
 binder recovery logic. Keep concurrency controls for session ownership.
 An incognito client shares one memory-only state context for the
 lifetime defined in [RFC006 §6.4](RFC006_protocol-rework.md#64-storage-keys).
@@ -1257,7 +1257,7 @@ of verification. The default history remains unchanged.
 
 ### Implementation and release checks
 
-Replace the v2 resume offer and PSK status with a continuation request
+Replace the legacy resume offer and PSK status with a continuation request
 and authenticated result. Expose the accepted session ID and distinguish
 a continued session from a new one to every caller. Bus and the daemon
 should replace the transport in place on continuation. Keep the verifier,

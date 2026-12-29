@@ -13,8 +13,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-// Dispatcher for the v3 stdio contract. No fallback to the v2
-// handler, including on malformed input or an unsuccessful unlock.
+// The dispatcher handles the daemon's stdio commands and replies.
 type dispatcher struct {
 	d          *Daemon
 	storage    *client.Client

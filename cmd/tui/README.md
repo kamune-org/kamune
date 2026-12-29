@@ -5,13 +5,13 @@ or the daemon for direct UDP and broker invitations.
 
 ## Start the client
 
-Configure [relay access](../relay/README.md#access-settings-for-v3-clients)
+Configure [relay access](../relay/README.md#access-settings-for-clients)
 locally before launch. From `cmd/tui`, for a public relay, use
 
 ```sh
 go build -o tui .
 export KAMUNE_V3_RELAY_ACCESS=public
-./tui -mode create -db "$HOME/kamune-v3-chat"
+./tui -mode create -db "$HOME/kamune-chat"
 ```
 
 Enter a nonempty passphrase at the terminal. Use `-mode reopen` with
@@ -56,7 +56,7 @@ For ordinary use of a verified installation, enter `-` for the identity.
 Use `/share` only when ready to disclose the one-time link. Peer
 verification and pairing remain separate decisions.
 
-## Offline v3 profile check
+## Offline profile check
 
 From `cmd/tui`, build with
 `go build -tags kamune_v3_profile -o tui-profile .`. Run

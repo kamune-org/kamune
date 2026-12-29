@@ -4,35 +4,34 @@
 [![GitHub release](https://img.shields.io/github/v/release/kamune-org/kamune)](https://github.com/kamune-org/kamune/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Communication over untrusted networks.
+Kamune is an experimental messaging protocol for two peers on untrusted
+networks. [Bus](cmd/bus/), the [terminal client](cmd/tui/) and the
+[daemon](cmd/daemon/) share the same [protocol](docs/SPEC.md).
+See the [relay and broker guide](docs/RELAY.md) for connection paths
+and the [release checklist](docs/rfc/release-validation.md) for open
+validation work.
 
-The default Bus, terminal and daemon builds use the experimental v3
-protocol. Use them with the v3 relay and broker. See
-the [protocol specification](docs/SPEC.md), the
-[relay and broker guide](docs/RELAY.md) and the
-[release checklist](docs/rfc/release-validation.md).
+## Start a client
 
-## Moving from v2
-
-- Keep the old installation and database separate. Create a new encrypted
-  profile or use incognito. Verify contacts and deployments again.
-- Initialize a [new deployment](cmd/relay/README.md#start-a-deployment).
-  Old passwords, pins, invitations and reconnect tokens cannot be reused.
-- Go integrations use [pkg/client](pkg/client/). The root `Server`,
-  `Dialer` and `Transport` APIs and the v2 storage writer are retired.
-- External apps should use the [v3 daemon protocol](docs/DAEMON.md)
-  and [current schemas](cmd/daemon/schema/README.md).
-
-## Start a v3 client
-
-Choose a [local relay access policy](cmd/relay/README.md#access-settings-for-v3-clients)
-before starting any network client. For public access set
+Choose a [local relay access policy][access] before starting any network
+client. For public access set
 `KAMUNE_V3_RELAY_ACCESS=public` and leave the endpoint and key file
 settings empty. Use `private` only with a separately provisioned key
 file and its authorized endpoint.
 
 Use a nonempty passphrase for a persistent profile. A supported OS
 keychain can remember it. Incognito keeps a temporary identity in memory.
+
+Create a fresh profile or reopen one explicitly. Incompatible databases
+stay untouched. There is no in-place migration. Verify contacts and
+deployments again and issue new invitations when starting over.
+
+For Go integrations, start with [pkg/client](pkg/client/). External apps
+can use the [daemon protocol](docs/DAEMON.md) and its
+[JSON schemas](cmd/daemon/schema/README.md). To run a service,
+[initialize a deployment](cmd/relay/README.md#start-a-deployment).
+
+[access]: cmd/relay/README.md#access-settings-for-clients
 
 ## Modules
 
@@ -46,7 +45,7 @@ keychain can remember it. Incognito keeps a temporary identity in memory.
 
 ## Verifying a peer
 
-Compare the complete [English fingerprints](docs/rfc/RFC007_handshake-v2.md#english-fingerprints)
+Compare the complete [English fingerprints](docs/SPEC.md#621-fingerprints)
 over an independently authenticated channel. Compare your four
 sentences with the peer fingerprint on the other device, then check the
 other direction. Decline if a word or number differs. Verifying the

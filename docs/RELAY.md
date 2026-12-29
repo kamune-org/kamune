@@ -1,16 +1,16 @@
-# Kamune v3 relay and UDP broker
+# Kamune relay and UDP broker
 
 A relay forwards opaque peer frames. A broker helps two peers establish
 a UDP path. Both services authenticate their deployment to clients.
 Neither service can approve a peer or continue a conversation on behalf
 of a client. Every resulting peer connection runs the
-[full peer handshake](SPEC.md#peer-handshake).
+[full peer handshake](SPEC.md#6-protocol-flow).
 
 Use the [operator guide](../cmd/relay/README.md) to initialize the
 deployment, configure listeners, verify routes and provision private
-access. The [previous protocol](RELAY-v2.md) requires separate binaries,
-configuration and storage. The v3 service rejects the old password
-setting and incompatible wire versions.
+access. The service rejects incompatible wire versions and password
+settings. The [connection diagram](SPEC.md#1-overview) shows which
+traffic crosses each service.
 
 ## Deployment trust
 
@@ -35,7 +35,7 @@ including on TLS and WSS. Private access additionally requires a
 locally provisioned 32-byte access key scoped to its endpoint. Keep
 it out of links and logs. The UDP broker remains public.
 
-[replace]: rfc/RFC009_relay-leg-v2.md#replacement-across-roles
+[replace]: rfc/RFC009_relay-leg.md#replacement-across-roles
 
 ## Invitations and pairing
 
@@ -61,7 +61,7 @@ route to another deployment on failure.
 
 ## Relay connection
 
-The [RFC009 handshake](rfc/RFC009_relay-leg-v2.md#6-two-message-handshake)
+The [RFC009 handshake](rfc/RFC009_relay-leg.md#6-two-message-handshake)
 has a 1,286-byte ClientHello and a 6,581-byte ServerHello. Each new
 connection uses a fresh exchange. The first encrypted client record is
 Register. TCP and TLS prefix a record with its two-byte big-endian
@@ -114,9 +114,9 @@ RFC008 establishes the path before KCP. A source match or path cookie
 cannot replace the peer identity check. Paired direct UDP uses the
 [knock policy](rfc/RFC008_udp-path-layer.md#74-direct-p2p-knock-policy).
 
-[setup]: rfc/RFC011_broker-v2.md#5-setup-over-udp
-[socket]: rfc/RFC011_broker-v2.md#10-endpoint-and-socket-contract
-[policy]: rfc/RFC011_broker-v2.md#111-match-validation
+[setup]: rfc/RFC011_broker.md#5-setup-over-udp
+[socket]: rfc/RFC011_broker.md#10-endpoint-and-socket-contract
+[policy]: rfc/RFC011_broker.md#111-match-validation
 
 ## Observable information and limits
 
@@ -130,6 +130,6 @@ for disclosure order and the limits of these guarantees.
 
 The [service vectors](rfc/testdata/v3/) cover deployment proofs, relay
 hellos, broker setup, protected records, invitations and routing. See
-[RFC009 §13](rfc/RFC009_relay-leg-v2.md#13-acceptance-tests)
-and [RFC011 §14](rfc/RFC011_broker-v2.md#14-release-checks) for the
+[RFC009 §13](rfc/RFC009_relay-leg.md#13-acceptance-tests)
+and [RFC011 §14](rfc/RFC011_broker.md#14-release-checks) for the
 remaining release gates.

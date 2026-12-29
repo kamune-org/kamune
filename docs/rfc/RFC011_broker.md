@@ -43,7 +43,7 @@ are retired. See the [setup](testdata/v3/broker-setup.json) and
 
 ## 3. Deployment identity and first contact
 
-Use the [canonical identity](RFC007_handshake-v2.md#canonical-public-identity)
+Use the [canonical identity](RFC007_handshake.md#canonical-public-identity)
 and [deployment lifecycle][deployment] unchanged. Apply the deployment
 fingerprint and broker service ID rules in
 [RFC006 §6.2](RFC006_protocol-rework.md#62-domain-assignments) to the same
@@ -55,13 +55,13 @@ with only the broker enabled. Use a broker-specific signer. Never expose
 a general private-key accessor, convert signing keys to agreement keys
 or share relay traffic keys. Distinct installations have separate pins.
 
-[deployment]: RFC009_relay-leg-v2.md#3-deployment-identity-and-service-roles
+[deployment]: RFC009_relay-leg.md#3-deployment-identity-and-service-roles
 
 ### 3.1 Endpoint and trust
 
 - Use a canonical UDP endpoint with host and explicit port. Share the
   versioned deployment fingerprint with the
-  [RFC009 address format](RFC009_relay-leg-v2.md#41-address-format).
+  [RFC009 address format](RFC009_relay-leg.md#41-address-format).
   Use `udp://host:port?dp=d1-<digest>`. Reject duplicate
   or unknown fields, legacy `rk` addresses, user information, paths,
   fragments, invalid hosts and invalid ports. Resolve to IPv4 initially.
@@ -86,7 +86,7 @@ or share relay traffic keys. Distinct installations have separate pins.
   or failed write cannot replace a pin. Replacement requires explicit
   re-verification and invalidates both roles' dependent state at that
   installation. Preserve independent pairings. Apply the shared
-  [replacement transaction](RFC009_relay-leg-v2.md#replacement-across-roles)
+  [replacement transaction](RFC009_relay-leg.md#replacement-across-roles)
   for an approved candidate. Require absence on first enrollment or
   the exact old pin and revision on replacement. Adopt the winning
   fresh broker channel at commit without repeating setup. Only this
@@ -94,7 +94,7 @@ or share relay traffic keys. Distinct installations have separate pins.
   must authenticate separately. Never close independent peer paths
   on the shared socket. No background channel may authorize replacement.
 
-[trust]: RFC009_relay-leg-v2.md#42-first-contact-and-pin-changes
+[trust]: RFC009_relay-leg.md#42-first-contact-and-pin-changes
 
 ### 3.2 Public access and privacy
 
@@ -852,7 +852,7 @@ before peer acceptance. An old snapshot cannot override a trust change.
 
 [dial]: RFC008_udp-path-layer.md#83-client-dialer
 [expect]: RFC010_rendezvous-tokens.md#6-expected-peer-and-client-policy
-[peer]: RFC007_handshake-v2.md#connection-establishment
+[peer]: RFC007_handshake.md#connection-establishment
 
 ### 11.4 Client work
 

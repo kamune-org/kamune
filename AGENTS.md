@@ -96,7 +96,7 @@ runs have no race detector.
 
 ## Architecture notes
 
-Use the [v3 guide](docs/SPEC.md) and the owning RFCs 006–011. Follow
+Use the [protocol specification](docs/SPEC.md) and RFCs 006–011. Follow
 [RFC006 §10](docs/rfc/RFC006_protocol-rework.md#10-implementation-plan)
 for review and integration gates. Generate frozen vectors only on explicit
 request. See the [release checks](docs/rfc/release-validation.md).
@@ -117,7 +117,7 @@ request. See the [release checks](docs/rfc/release-validation.md).
   eligible pair and fresh verification. Both peers must be below the
   24-hour idle and seven-day age limits. A continued ID restores no
   traffic keys, counters or capability selections.
-- The [relay and broker](docs/RELAY.md) use separate authenticated v3
+- The [relay and broker](docs/RELAY.md) use separate authenticated
   channels. Relay access may be public or private. The public UDP
   broker coordinates direct paths. `internal/udppath` uses version 0x01
   below KCP. Bus and the daemon support UDP. The TUI uses TCP and relay.
@@ -126,8 +126,9 @@ request. See the [release checks](docs/rfc/release-validation.md).
 
 - `internal/engine` owns encrypted bbolt profiles. Require a nonempty
   passphrase, optionally saved in an OS keychain. Validate the selected
-  file read-only before writable reopen. Create exclusively. Leave v2
-  files untouched. Incognito uses an independent in-memory identity.
+  file read-only before writable reopen. Create exclusively. Leave
+  incompatible files untouched. Incognito uses a separate memory-only
+  identity.
 - A full identity belongs to one contact. Replacement keeps old history
   in a separate read-only archive. History grants no session rights.
 - The relay and broker share a persistent deployment identity under

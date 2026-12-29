@@ -139,7 +139,7 @@ func openReader(f *os.File) (*bolt.DB, error) {
 	return db, nil
 }
 
-// The v3 bootstrap has fixed costs and lengths. No stored input selects
+// The storage bootstrap has fixed costs and lengths. No stored input selects
 // another KDF, a legacy wrapping or an unbound encryption mode.
 type storeHeader struct {
 	id, salt []byte

@@ -1,6 +1,6 @@
 # RFC010 — Pairing and rendezvous tokens
 
-**Status** Draft implemented by the [v3 clients and services](../RELAY.md).
+**Status** Draft implemented by the [clients and services](../RELAY.md).
 This revision supersedes the static-key derivation and raw token APIs.
 
 It requires the new identities and fresh database in
@@ -10,7 +10,7 @@ It requires the new identities and fresh database in
 
 Rendezvous lets two peers find a connection. A match grants no trust,
 pairing, access to history or permission to continue a session. Every
-connection runs [RFC007](RFC007_handshake-v2.md#connection-establishment).
+connection runs [RFC007](RFC007_handshake.md#connection-establishment).
 
 | Route | Credential source | Lifetime | Who can share it |
 | ----- | ----------------- | -------- | ---------------- |
@@ -26,7 +26,7 @@ as the routing credential. The peers keep the broker token private.
 
 ## 2. Implementation transition
 
-The v3 switch removed public-key token derivation, 16-byte relay
+The implementation removed public-key token derivation, 16-byte relay
 tokens, broker truncation, stored `relay_tokens` and the `ecdh_pubkey`
 reconnect exchange. Keep `RouteSessionData` for RFC007's negotiated
 extensions. A previous installation's contact, token, pin or conversation
@@ -116,7 +116,7 @@ created:u64 | effectiveExpiry:u64
 Require 1–512 ASCII bytes for the nested endpoint, including its
 deployment fingerprint. Use the lowercase scheme, `://`, canonical
 host and explicit decimal port (1–65535 without leading zeros). Apply
-[RFC009 §4.1](RFC009_relay-leg-v2.md#41-address-format). For WS and WSS
+[RFC009 §4.1](RFC009_relay-leg.md#41-address-format). For WS and WSS
 omit the default `/ws` path. Otherwise include a slash-led path using
 unreserved ASCII characters and slashes, with uppercase percent escapes
 for other bytes. Reject dot segments, escaped separators and redundant
@@ -142,7 +142,7 @@ lifetimes. A service can shorten the deadline. Preserve the earliest
 accepted deadline across all operations, including retries, refreshes,
 copies and scans. A renewable broker lease can end earlier. A relay
 must cap the shared deadline at its nonrenewable offer cutoff under
-[RFC009 §7](RFC009_relay-leg-v2.md#7-registration-and-forwarding)
+[RFC009 §7](RFC009_relay-leg.md#7-registration-and-forwarding)
 or refuse issuance. Display only the accepted effective deadline.
 
 **Time encoding.** Carry creation and absolute expiry as UTC
@@ -161,7 +161,7 @@ must commit the match strictly before expiry. The inviter must also
 authenticate and accept the first match notification strictly before
 its own effective deadline. On a broker route both roles must also
 accept Matched before invitation expiry and within
-[RFC011's delivery window](RFC011_broker-v2.md#match-delivery-deadlines).
+[RFC011's delivery window](RFC011_broker.md#match-delivery-deadlines).
 Verify the accepted listener instance,
 original effective expiry and unique match ID. The service's view of
 time cannot extend the local deadline.
@@ -252,7 +252,7 @@ and session ownership checks.
 
 ### 7.1 Permanent pairing
 
-**Decision.** Use [`RoutePairing`](RFC007_handshake-v2.md#permanent-pairing)
+**Decision.** Use [`RoutePairing`](RFC007_handshake.md#permanent-pairing)
 on an established, mutually verified connection. Either peer may ask to
 pair. Both implement this core route even when they send no capability
 advertisement. A successful handshake, a pin, an invitation match and
@@ -419,7 +419,7 @@ The identifier is unordered. It grants no authority and conveys no claim
 of freshness by itself. Include it in both credential authorizations,
 both confirmations, the pair exporter context and the confirmed record.
 Compare it on later handshakes under
-[RFC007](RFC007_handshake-v2.md#pairing-generation-agreement).
+[RFC007](RFC007_handshake.md#pairing-generation-agreement).
 Keep it out of clear frames, addresses, service operations and logs.
 
 | Event | Action |
@@ -479,7 +479,7 @@ Only fresh mutual pairing can restore paired use. Approved peer identity
 replacement ends the old relationship in the same way and installs the
 new verified pin. Neither event transfers an old session to a new pair.
 
-[end-live]: RFC007_handshake-v2.md#revocation-and-live-connections
+[end-live]: RFC007_handshake.md#revocation-and-live-connections
 
 ### 7.3 Lost state and re-pairing
 
@@ -545,7 +545,7 @@ rights. This handles a delayed mismatch after the peers already agree.
 Never clear suspension on a retry, a restricted chat alone or a timeout.
 Revocation removes the record. Successful replacement supersedes it.
 
-[agreement]: RFC007_handshake-v2.md#pairing-generation-agreement
+[agreement]: RFC007_handshake.md#pairing-generation-agreement
 
 For continuing disagreement or one-sided loss require a user-initiated
 RFC007 recovery request on a fresh verified connection. Use a new
@@ -627,7 +627,7 @@ or refresh must never affect a replacement owner.
 
 ### 8.1 Relay
 
-Follow [RFC009](RFC009_relay-leg-v2.md#7-registration-and-forwarding).
+Follow [RFC009](RFC009_relay-leg.md#7-registration-and-forwarding).
 Preserve the protobuf envelope. Reserve field 6 and the name `auth`.
 Use field 7 for `Refused` and field 8 for `Matched`.
 Send one encrypted `Register` as client
@@ -684,7 +684,7 @@ An unknown or unspecified code is a terminal refusal.
 
 ### 8.2 Broker
 
-[RFC011](RFC011_broker-v2.md) owns the broker wire. Its revised design
+[RFC011](RFC011_broker.md) owns the broker wire. Its revised design
 must authenticate the broker role and establish fresh hybrid traffic
 keys independently of the relay. Protect registration, notification,
 refresh, replacement and withdrawal. Derive `RID` locally from the entire
@@ -707,7 +707,7 @@ may start a new registration only as a bounded retry under section 9.3
 and RFC011 §8.3. Serialize successors for the same local route under
 RFC011 §11.2. A one-time listener must stop refreshing.
 Lost packets cannot turn retransmission into a second redemption.
-Apply [RFC011 delivery deadlines](RFC011_broker-v2.md#match-delivery-deadlines)
+Apply [RFC011 delivery deadlines](RFC011_broker.md#match-delivery-deadlines)
 to both roles. Lease expiry stops matching and renewal. A committed
 result can still arrive within the delivery window, subject to
 cancellation, channel retirement, invitation and discovery cutoffs.
@@ -731,7 +731,7 @@ retry rules with the same CID and INIT. Exhaustion requires a fresh
 match on an eligible reusable route or a new invitation if spent.
 Neither a path failure nor another match changes peer authorization.
 
-[association]: RFC011_broker-v2.md#112-listener-admission-and-shared-addresses
+[association]: RFC011_broker.md#112-listener-admission-and-shared-addresses
 
 For confirmed direct P2P use the pair's knock key on every dedicated
 path, including retries. No unkeyed fallback. Explicit direct first
@@ -760,7 +760,7 @@ a fresh RFC009 leg.
 ### 9.2 Synchronization and recovery
 
 **Already paired.** Commit the new root in the
-[RFC007 attachment transaction](RFC007_handshake-v2.md#local-attachment)
+[RFC007 attachment transaction](RFC007_handshake.md#local-attachment)
 after generation agreement. Replace the previous pool even when the
 session ID stays the same. Recheck ownership on replacement and deletion.
 Persist only the current eligible root alongside protected session state.
@@ -896,17 +896,17 @@ expiry or a missing session with retained ownership, skip the pool.
 If fallback is permitted, stable discovery may carry a request for
 replacement under the prior ID. Never revive an expired routing root.
 
-[crash]: RFC007_handshake-v2.md#eligibility-after-a-crash
+[crash]: RFC007_handshake.md#eligibility-after-a-crash
 
 Rediscovery changes only how the connection is found. Run a fresh hybrid
 handshake with all identity constraints and request the prior ID under
-[RFC007's session rules](RFC007_handshake-v2.md#session-decisions).
+[RFC007's session rules](RFC007_handshake.md#session-decisions).
 Retain a continuation-only preference. If the ID is unavailable, stop
 automatic reconnection. Only RFC007 may permit a new ID after a missing
 or expired session with the same confirmed pair and mutual permission.
 Require the retained ownership evidence and current generation even if
 session data is missing. On fallback retire the old pool and follow
-[RFC007's replacement rule](RFC007_handshake-v2.md#fallback-and-a-lost-confirm).
+[RFC007's replacement rule](RFC007_handshake.md#fallback-and-a-lost-confirm).
 An uncertain replacement cannot create a second replacement. Report a
 new session separately. Never let a routing failure authorize fallback.
 

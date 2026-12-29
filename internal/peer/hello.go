@@ -1,5 +1,5 @@
-// Package peer implements RFC007 peer handshakes and records, RFC010
-// pairing and reconnects for the v3 clients.
+// Package peer implements handshakes and records under RFC007,
+// plus pairing and reconnects under RFC010.
 package peer
 
 import (

@@ -87,16 +87,16 @@ The table applies those decisions to the five drafts. See
 
 | Owner | Keep | Change before integration |
 | ----- | ---- | ------------------------- |
-| [RFC007](RFC007_handshake-v2.md) | Four flights, ClientHello layout, listener-first authentication, ephemeral X-Wing, transcript, key confirmation, verifier, logical session ID, exporter and RFC002 signed frames | Replace peer PSK resumption with fresh authentication of the same confirmed pair. Bind both signing keys to one identity. Require both handshake signatures. Apply the live frame guarantees in section 5.3. |
+| [RFC007](RFC007_handshake.md) | Four flights, ClientHello layout, listener-first authentication, ephemeral X-Wing, transcript, key confirmation, verifier, logical session ID, exporter and RFC002 signed frames | Replace peer PSK resumption with fresh authentication of the same confirmed pair. Bind both signing keys to one identity. Require both handshake signatures. Apply the live frame guarantees in section 5.3. |
 | [RFC008](RFC008_udp-path-layer.md) | X25519 path keys, cookies, source checks, rate limits, replay window and KCP | Finish the broker P2P integration using the same path layer. Document transport degradation separately from peer security. |
-| [RFC009](RFC009_relay-leg-v2.md) | Generated access keys, pin store, address parser, ephemeral hybrid exchange | Pin the deployment identity. Require a hybrid proof for the relay role before releasing a token, even over verified TLS. |
+| [RFC009](RFC009_relay-leg.md) | Generated access keys, pin store, address parser, ephemeral hybrid exchange | Pin the deployment identity. Require a hybrid proof for the relay role before releasing a token, even over verified TLS. |
 | [RFC010](RFC010_rendezvous-tokens.md) | Directional 32-byte tokens, service binding, expected-peer checks and reconnect exporter | Use one-time invitations and verified pair state in place of signing-key conversion. |
-| [RFC011](RFC011_broker-v2.md) | Cookies, quotas, ordered registration and one socket reader | Authenticate the broker role under its deployment identity before registration. Give the broker its own channel and service ID. |
+| [RFC011](RFC011_broker.md) | Cookies, quotas, ordered registration and one socket reader | Authenticate the broker role under its deployment identity before registration. Give the broker its own channel and service ID. |
 
 ### 1.2 Scope and status
 
-Section 2 describes the [v2 baseline](../SPEC-v2.md) at `fa3e404`.
-[SPEC](../SPEC.md) documents the experimental v3 implementation.
+Section 2 describes the baseline at `fa3e404`.
+[SPEC](../SPEC.md) documents the experimental implementation.
 Sections 5, 6 and 12 define its requirements. Sections 9 and 10 cover
 testing and implementation.
 The wire assignments target interoperable prototypes. The shared
@@ -112,8 +112,8 @@ such as DNS, proxies and TLS termination may observe connection metadata.
 
 ## 2. Current Behavior
 
-This section records the original v2 baseline. File names refer to
-`fa3e404`. The v3 clients and services no longer implement these paths.
+This section records the original baseline. File names refer to
+`fa3e404`. The clients and services no longer implement these paths.
 
 **Peer handshake** (SPEC §6). Four flights, `ver` `0x02`. The dialer sends
 ClientHello in the clear. Its 1,282 bytes contain
@@ -143,7 +143,7 @@ the client sends it in an `Auth` frame (`pb.Frame` field 6), then sends
 pin the relay certificate: `relayconn` pinning, the bus `?pin=` address
 parameter, the daemon `relay_pin` field and the TUI fingerprint field.
 
-The original `relayleg` package exists. The active v2 dialer and
+The original `relayleg` package exists. The original dialer and
 listener still use `pkg/exchange`.
 
 **Rendezvous and broker.** The current static relay tokens derive from
@@ -210,10 +210,10 @@ supply a peer pin or replace the configured relay.
 
 ### 4.3 Relation to earlier RFCs
 
-- **RFC001** remains superseded. RFC007 replaces v2 peer PSK resumption
-  with logical session continuity in the next revision.
-- **RFC002** (signed metadata, merged) remains the description of v2 frames.
-  Keep its signature coverage in the next protocol. Section 5.3 defines
+- **RFC001** remains superseded. RFC007 replaces PSK resumption
+  with logical session continuity.
+- **RFC002** (signed metadata, merged) documents the original frames.
+  Retain its signature coverage. Section 5.3 defines
   the role of the signature alongside session authentication.
 - **RFC003** (sequence replay window, withdrawn): duplicates and gaps stay
   fatal to the connection. A network interruption alone cannot revoke
@@ -294,8 +294,8 @@ There is no runtime switch to skip a required signature.
 4. **Protect local secrets.** Cover private identity keys, pair
    state and reconnect credentials with the storage encryption policy.
    Persistent clients require encryption and a nonempty passphrase.
-   There is no unencrypted v3 store. A password does not acquire the
-   entropy of a generated key. Saving it in the OS keychain is optional.
+   Passwords can have less entropy than generated keys. Saving the
+   passphrase in the OS keychain is optional.
    This protects the passphrase under the OS account's access policy.
    An application with access to that item can unlock a copied database.
    Incognito state must stay in memory. Avoid secrets in logs, exports,
@@ -328,7 +328,7 @@ distinguishes hybrid confidentiality from hybrid authentication. These
 references do not certify Kamune's protocol composition.
 
 **One identity, two keys.** Peers and deployments share the fixed
-[RFC007 identity format](RFC007_handshake-v2.md#canonical-public-identity).
+[RFC007 identity format](RFC007_handshake.md#canonical-public-identity).
 Encode format version `0x01` and identity suite ID `0x01` as one byte
 each, followed by the raw 32-byte Ed25519 public key and the raw
 1,952-byte ML-DSA-65 public key, in that order. Reserve `0x00` as invalid
@@ -343,7 +343,7 @@ truncated hint cannot identify a peer.
 the public identity. The handshake version describes the exchange.
 Authenticate both in the transcript. A handshake-only upgrade that keeps
 the identity format, identity suite and keys leaves pins and fingerprints
-unchanged. This does not import legacy v2 identities or relax section 5.1.
+unchanged. This does not import legacy identities or relax section 5.1.
 
 **Optional application version.** Each side independently chooses whether
 to disclose its software release on each connection. Treat the value as
@@ -352,7 +352,7 @@ different release has no effect on protocol acceptance, session
 continuation, identity verification or pairing. The wire version
 determines the mandatory suite. Never infer feature support from a
 release number. See
-[RFC007](RFC007_handshake-v2.md#optional-application-version).
+[RFC007](RFC007_handshake.md#optional-application-version).
 
 **Peer handshake order.** Keep these four flights on every transport,
 including reconnects. Clear and encrypted refer to the peer
@@ -371,7 +371,7 @@ and reconnects. Pad unused plaintext bytes with zeros inside the
 authenticated encryption. Reject incorrect lengths, invalid field
 boundaries and nonzero padding. Use the same size for every Confirm
 outcome and for InitiatorAuth with or without a continuation request.
-See [RFC007 framing](RFC007_handshake-v2.md#fixed-handshake-frames)
+See [RFC007 framing](RFC007_handshake.md#fixed-handshake-frames)
 for exact sizes and validation. Session records use separate rules.
 
 **Handshake nonces.** Send a fresh random 24-byte AEAD nonce with each
@@ -405,7 +405,7 @@ handshake. RFC009 and RFC011 specify their own service exchanges.
 stages. Bound concurrent work before encapsulation and signing. Require
 both initiator signatures and Finished before granting authenticated
 status. Re-measure the
-[RFC007 budgets](RFC007_handshake-v2.md#handshake-admission) with hybrid
+[RFC007 budgets](RFC007_handshake.md#handshake-admission) with hybrid
 proofs. Admission never substitutes for verifier approval.
 
 **Hybrid proofs.** Both signatures cover the same role-specific transcript
@@ -464,7 +464,7 @@ handshake. Check both deployment signatures, the full fingerprint and
 the requested role. Confirm the service keys before releasing a token or
 registration. Pin both public keys after successful verification. A
 recommendation cannot overwrite a pin or select another service role.
-See [RFC009 replacement](RFC009_relay-leg-v2.md#replacement-across-roles)
+See [RFC009 replacement](RFC009_relay-leg.md#replacement-across-roles)
 for explicit replacement through either service.
 
 **One fingerprint per identity.** Use one textual representation across
@@ -486,7 +486,7 @@ Only pin the complete keys after verification. Receiving a card alone
 never creates or replaces a pin.
 
 For peers, persist the independently verified full identity under
-[RFC007](RFC007_handshake-v2.md#peer-pin-commit) before relying on it.
+[RFC007](RFC007_handshake.md#peer-pin-commit) before relying on it.
 Keep that pin after remote refusal or a lost Confirm. A failed write
 stops setup. A pin by itself grants no pairing or session rights.
 
@@ -517,7 +517,7 @@ Use [RFC007's English dictionaries and rendering rules][english].
 Both count positions map byte values 0–255 to numbers 2–257.
 The [shared example](testdata/v3/english.json) renders as follows.
 
-[english]: RFC007_handshake-v2.md#english-fingerprints
+[english]: RFC007_handshake.md#english-fingerprints
 
 > 12 curious foxes quietly carried 7 golden lanterns.\
 > 43 brave sailors carefully opened 19 wooden boxes.\
@@ -590,7 +590,7 @@ Transmit neither a nonce nor a clear sequence number. Never reuse a
 sequence under a key, even after a failed write. End the connection
 before counter wrap or a key usage limit. A continued session starts
 fresh counters only under fresh keys. See
-[RFC007](RFC007_handshake-v2.md#session-frame-nonces) for failure handling.
+[RFC007](RFC007_handshake.md#session-frame-nonces) for failure handling.
 
 **Padding and key limits.** Pad every session route to a permitted
 bucket inside the AEAD. Count all records and padded plaintext bytes
@@ -604,7 +604,7 @@ message is malformed. Once a record passes the outer checks, consume
 its sequence exactly once. Reject an invalid capability advertisement
 or extension operation without interrupting chat. A failed connection
 alone cannot assert a logical close or revoke pairing. See
-[RFC007 error handling](RFC007_handshake-v2.md#error-handling).
+[RFC007 error handling](RFC007_handshake.md#error-handling).
 
 **Security boundary.** The signature is mandatory on the wire and
 supplementary in the security argument. Even granting no security to
@@ -630,14 +630,14 @@ publishers use reverse-domain names such as `com.example.whiteboard`.
 Match the complete identifier byte for byte without normalization or
 case folding. Keep version numbers separate from the name. A namespace
 grants no trust or authority. See the
-[RFC007 naming rules](RFC007_handshake-v2.md#feature-identifiers-and-versions).
+[RFC007 naming rules](RFC007_handshake.md#feature-identifiers-and-versions).
 
 **Feature versions.** For each advertised identifier, list the versions
 offered on this connection as strictly increasing, nonzero unsigned
 16-bit integers. Gaps are allowed. Each peer independently selects the
 highest number present in both advertised lists for that exact name.
 No further round trip is required. Never assume support for an unlisted
-version. See [RFC007](RFC007_handshake-v2.md#feature-version-selection).
+version. See [RFC007](RFC007_handshake.md#feature-version-selection).
 
 Ignore well-formed unknown entries. A feature requires a common version
 in both advertisements. Once selected, its version stays fixed until
@@ -650,7 +650,7 @@ without renegotiating it. Each extension defines how to report temporary
 unavailability and handle active operations. Check authorization for
 each operation independently. No capability or availability change
 grants consent, changes trust or weakens the mandatory suite. See
-[RFC007](RFC007_handshake-v2.md#capability-lifecycle).
+[RFC007](RFC007_handshake.md#capability-lifecycle).
 
 **Extension messages.** Use `RouteSessionData` for the common extension
 envelope. Carry the full textual identifier and the single selected version
@@ -659,7 +659,7 @@ peers support it. The feature defines its message types and payloads.
 Keep these fields inside the signed, encrypted session frame. Extension
 messages cannot advertise capabilities or override core protocol rules.
 Adding a feature requires no new core route. See
-[RFC007 routing](RFC007_handshake-v2.md#session-routes-and-extension-envelope).
+[RFC007 routing](RFC007_handshake.md#session-routes-and-extension-envelope).
 
 **Signed message history.** After all receive checks succeed, the core
 library lets an application obtain the original signed message envelope
@@ -781,7 +781,7 @@ invitation but cannot approve a peer. Redact invitations in logs,
 diagnostics and exports.
 
 On the broker both roles must accept Matched within the applicable
-invitation and [delivery limits](RFC011_broker-v2.md#match-delivery-deadlines).
+invitation and [delivery limits](RFC011_broker.md#match-delivery-deadlines).
 Lease expiry ends matching and renewal. Delivery of an earlier commit
 may still complete without creating a lease or extending any deadline.
 
@@ -814,7 +814,7 @@ final confirmation or its local state. A local record alone cannot
 restore the missing state. If the peers lack a matching confirmed
 generation, they must pair again. Allow a fresh restricted conversation
 only through explicitly approved
-[RFC007 recovery](RFC007_handshake-v2.md#pairing-generation-agreement).
+[RFC007 recovery](RFC007_handshake.md#pairing-generation-agreement).
 
 **Suspension.** Before checking a persisted generation, durably mark
 the attempt under RFC010. Resolve that marker atomically with the
@@ -849,7 +849,7 @@ a changed identity and fresh pairing.
 | Approved peer identity replacement | End all chats using the old identity at commit | Install the approved pin. Require fresh pairing. |
 | Deployment identity replacement | Preserve independent paths. An old relay leg can drop. | Keep the newly verified winning channel. Authenticate the other role separately. |
 
-Apply [RFC007](RFC007_handshake-v2.md#revocation-and-live-connections)
+Apply [RFC007](RFC007_handshake.md#revocation-and-live-connections)
 to sends, queued deliveries, concurrent attempts and shared transports.
 
 **Rendezvous privacy.** Derive stable tokens from the private pairing
@@ -884,7 +884,7 @@ closure ends eligibility. A drop alone leaves it intact. Neither
 closure nor expiry revokes the pairing.
 
 Record the last known active time while attached. After an unclean end
-follow [RFC007](RFC007_handshake-v2.md#eligibility-after-a-crash).
+follow [RFC007](RFC007_handshake.md#eligibility-after-a-crash).
 Never use restart time to renew a session. When eligibility cannot be
 established, stop automatic continuation and fallback. Known expiry
 can permit a replacement using an enabled stable route and retained
@@ -897,7 +897,7 @@ can enforce its policy. Never fall back on explicit closure, contention,
 mismatched ownership, unreadable state or a failed trust check.
 Keep minimal ownership, closure and replacement records independently
 of chat history. Missing ownership evidence stops automatic fallback.
-Follow [RFC007](RFC007_handshake-v2.md#fallback-and-a-lost-confirm)
+Follow [RFC007](RFC007_handshake.md#fallback-and-a-lost-confirm)
 if a replacement decision is lost. Report a fresh session separately
 and keep histories distinct.
 Continuing an ID gives no delivery or retransmission guarantee.
@@ -905,9 +905,9 @@ Continuing an ID gives no delivery or retransmission guarantee.
 Allow only one active connection per logical session. Reserve ownership
 atomically. A competing attempt receives a retryable busy result and
 cannot displace the owner. Ignore stale close and refresh events. See
-[RFC007](RFC007_handshake-v2.md#concurrent-reconnects).
+[RFC007](RFC007_handshake.md#concurrent-reconnects).
 
-Follow [RFC007 local attachment](RFC007_handshake-v2.md#local-attachment).
+Follow [RFC007 local attachment](RFC007_handshake.md#local-attachment).
 After the full Confirm write on the listener or verified success on the
 dialer, commit ownership, checkpoint, eligible root and any approved
 suspension clearance atomically before exposing the connection. Keep
@@ -931,7 +931,7 @@ A failed attempt never resets its phase clock.
 Keep direct-P2P knock keys and RFC010 reconnect roots separate from
 persistent pair tokens. These help establish a path. None is an input
 to peer authentication or the new traffic keys. See
-[RFC007](RFC007_handshake-v2.md#logical-session-continuity) for the flow.
+[RFC007](RFC007_handshake.md#logical-session-continuity) for the flow.
 
 ### 5.6 Other proposed defaults
 
@@ -940,7 +940,7 @@ and independently review traffic key limits before fixing the numbers.
 
 | RFC    | Item | Proposed default |
 | ------ | ---- | ---------------- |
-| RFC007 | Session padding | Measure the six v2 buckets and 80/15/4/1% distribution against the smallest fitting bucket. |
+| RFC007 | Session padding | Measure the six plaintext buckets and 80/15/4/1% distribution against the smallest fitting bucket. |
 | RFC007 | Directional traffic key | At most `2^30` records or `2^40` padded plaintext bytes, whichever comes first. |
 | RFC007 | Daemon error codes for handshake errors | `self_connection`, `handshake_rejected`, `unsupported_protocol`, `verification_failed`. Missing or differing software releases produce no protocol error. |
 | RFC008 | UDP path caps | 4,096 paths in total, 32 per source (IPv4 address, IPv6 /64), 128 per network (IPv4 /24, IPv6 /48); 256 pending, 4 pending per source; INIT 4/s, burst 8 per source |
@@ -953,7 +953,7 @@ and independently review traffic key limits before fixing the numbers.
 
 ## 6. Shared Constants and Domain Separation
 
-Use the following sections together for the first v3 implementation.
+Use the following sections together for the first implementation.
 The format and domain assignments are fixed for interoperability tests.
 The detailed cryptographic inputs and service state transitions are a
 draft for independent review. Matching wire bytes alone cannot establish
@@ -962,13 +962,13 @@ the guarantees in section 5.0.
 | Contract | Owning section |
 | -------- | -------------- |
 | Binary fields, proofs, domain names and shared key schedule | [§6.1](#61-wire-assignments) and [§6.2](#62-domain-assignments) |
-| Peer frames and transcript events | [RFC007 wire layout](RFC007_handshake-v2.md#wire-layout) and [checkpoints](RFC007_handshake-v2.md#transcript-checkpoints) |
-| Peer payloads and continuity | [RFC007 routes](RFC007_handshake-v2.md#session-routes-and-extension-envelope) and [decisions](RFC007_handshake-v2.md#session-decisions) |
+| Peer frames and transcript events | [RFC007 wire layout](RFC007_handshake.md#wire-layout) and [checkpoints](RFC007_handshake.md#transcript-checkpoints) |
+| Peer payloads and continuity | [RFC007 routes](RFC007_handshake.md#session-routes-and-extension-envelope) and [decisions](RFC007_handshake.md#session-decisions) |
 | UDP path, separate from broker setup | [RFC008 compatibility](RFC008_udp-path-layer.md#17-compatibility) |
-| Relay hellos, binder and records | [RFC009 §6.3](RFC009_relay-leg-v2.md#63-key-separation-and-sizes) through §8 |
+| Relay hellos, binder and records | [RFC009 §6.3](RFC009_relay-leg.md#63-key-separation-and-sizes) through §8 |
 | Invitation bytes and routing codes | [RFC010 wire assignments](RFC010_rendezvous-tokens.md#wire-assignments) |
 | Pairing, exporter and routing inputs | [RFC010 pairing payloads](RFC010_rendezvous-tokens.md#pairing-payloads) and [§7.4](RFC010_rendezvous-tokens.md#74-service-and-role-binding) |
-| Broker fragments and protected operations | [RFC011 §6](RFC011_broker-v2.md#6-datagram-and-reassembly-budgets) and [operation encoding](RFC011_broker-v2.md#operation-encoding) |
+| Broker fragments and protected operations | [RFC011 §6](RFC011_broker.md#6-datagram-and-reassembly-budgets) and [operation encoding](RFC011_broker.md#operation-encoding) |
 
 ### 6.1 Wire assignments
 
@@ -1039,14 +1039,14 @@ UTF-8 strings and trailing data. Encode empty bytes by omission. An
 empty selected message still has a tag and zero length. Check bounds
 and mandatory fields before dispatch. Preserve raw signed bytes. These
 rules do not interpret opaque application payloads. Every session
-route requires [v3 metadata](RFC007_handshake-v2.md#session-metadata)
+route requires [session metadata](RFC007_handshake.md#session-metadata)
 with a canonical message ID, timestamp, sequence and route.
 
 ### 6.2 Domain assignments
 
 **Identity domains.** Use the following permanent assignments for
 fingerprints and service IDs. Let `I` be the entire 1,986-byte
-[canonical public identity](RFC007_handshake-v2.md#canonical-public-identity),
+[canonical public identity](RFC007_handshake.md#canonical-public-identity),
 including its two header bytes. Use a peer identity for the first row
 and the deployment identity for the other three.
 
@@ -1117,7 +1117,7 @@ Retire previous peer, relay, broker and classical token contexts.
 
 #### Shared transcript and key schedule
 
-Use this draft profile independently in each v3 handshake. The owning
+Use this draft profile independently in each handshake. The owning
 RFC defines the ordered events. All names below refer to that protocol's
 family. Let `H` be SHA-512, `MAC` HMAC-SHA512 and `Extract` and `Expand`
 [HKDF-SHA512](https://www.rfc-editor.org/rfc/rfc5869.html) with salt
@@ -1138,8 +1138,8 @@ specified prefix as one entry. Replace it with the full event at the
 next checkpoint. The transcript never includes its own output.
 
 Use [HPKE base mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.3)
-with ephemeral X-Wing as in [v2 SPEC §7.2](../SPEC-v2.md#72-hybrid-kem),
-KEM `0x647a`, HKDF-SHA512 `0x0003` and export-only AEAD `0xffff`.
+with ephemeral X-Wing KEM `0x647a`, HKDF-SHA512 `0x0003` and export-only
+AEAD `0xffff`.
 The server encapsulates to the client's ephemeral public key. Use
 `D(kex-info)` as info and `Export(D(kex-export), 64)` as `ss`. All
 later encryption uses XChaCha20-Poly1305 with 16-byte tags.
@@ -1266,7 +1266,7 @@ limits must agree before release.
 | `Endpoint` and path-layer socket read buffer | 65,536 B; every read error other than `net.ErrClosed` is transient | RFC008 rule | RFC011 |
 | Peer handshake | 13,759 B across five frames, 6,619 B in flight 2 | RFC007 | Every peer transport |
 | Invitation | 512 B endpoint, 613 B binary, 834 B link maximum | RFC010 | Copying and QR |
-| Broker v3 hello fragments | Client 1,152 and 369 B, broker 6 × 1,050 and 474 B | RFC011 | Broker setup only, before the RFC008 path |
+| Broker hello fragments | Client 1,152 and 369 B, broker 6 × 1,050 and 474 B | RFC011 | Broker setup only, before the RFC008 path |
 | Relay pre-authentication frame limit | 1,286 B ClientHello, 6,581 B ServerHello | RFC009 | All relay carriers |
 
 ## 7. Interfaces Between the Parts
@@ -1323,7 +1323,7 @@ including after cancellation, timeout, store reopen or context switch.
 Recheck the binding before commit. Peer verification alone cannot
 authorize pairing, recovery or replacement. For service enrollment,
 carry the approved constraint into the fresh handshake under
-[RFC009 §4.2](RFC009_relay-leg-v2.md#42-first-contact-and-pin-changes).
+[RFC009 §4.2](RFC009_relay-leg.md#42-first-contact-and-pin-changes).
 Report a pin or pairing as saved only after its own commit.
 
 Each application sets its own verification prompt policy, including
@@ -1658,7 +1658,7 @@ requests have distinct sizes in [RFC011 §3.2][broker-metadata].
 The broker channel still encrypts the registration identifier. The
 underlying broker token never crosses that channel.
 
-[broker-metadata]: RFC011_broker-v2.md#32-public-access-and-privacy
+[broker-metadata]: RFC011_broker.md#32-public-access-and-privacy
 
 Services must receive only the routing information for their role. A
 broker receives a derived registration identifier. The underlying broker

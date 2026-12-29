@@ -1,9 +1,9 @@
-# Kamune v3 daemon protocol
+# Kamune daemon protocol
 
 Build the [daemon](../cmd/daemon/README.md) and configure
-[relay access](../cmd/relay/README.md#access-settings-for-v3-clients)
-before starting it. The default executable speaks v3 only. An older
-database, command or peer cannot trigger a downgrade.
+[relay access](../cmd/relay/README.md#access-settings-for-clients)
+before starting it. The daemon rejects unsupported commands and
+incompatible profiles.
 
 ## Request lifecycle
 
@@ -36,7 +36,7 @@ links, identities and messages out of logs.
 - Send `open_storage` with `mode` and `path`. Choose `create` or
   `reopen` explicitly. An empty path uses `KAMUNE_DB_PATH`, then
   `~/.config/kamune-v3/db`. On macOS the store path is a directory.
-  Existing v2 stores are refused without migration. For `incognito`,
+  Incompatible stores remain untouched. For `incognito`,
   supply an empty path and expect `ready` immediately.
 - For persistent storage, the `response` contains the selected path and
   an opaque `selection_id`. Send `submit_passphrase` with that ID,
@@ -48,7 +48,7 @@ links, identities and messages out of logs.
 - `ready` includes a fresh `profile_id` for the active lifetime and the
   complete `own_fingerprint`. Its `saved` flag
   reports whether this request saved the passphrase. A failed keychain
-  save leaves the database open. The v3 service uses a separate OS
+  save leaves the database open. The daemon uses a dedicated OS
   keychain namespace and the store ID as the account.
 - `verify_peer` carries the local `contact_id`, the role, pin status,
   the local `chat_id` when available, both English fingerprints and a
