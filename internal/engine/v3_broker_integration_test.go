@@ -214,13 +214,25 @@ func TestV3BrokerClaimOnce(t *testing.T) {
 		func(t *V3TestBrokerTarget) { t.Role = 0 },
 		func(t *V3TestBrokerTarget) { t.Automatic = true },
 		func(t *V3TestBrokerTarget) { t.Address = serviceaddr.Address{} },
-		func(g *V3TestBrokerTarget) { g.Address = targetV3(t, serviceaddr.Broker).address },
+		func(g *V3TestBrokerTarget) { g.Address = targetV3(t, serviceaddr.Relay).address },
 	} {
 		goal := target
 		edit(&goal)
 		_, err = b.Begin(t.Context(), goal, id)
 		a.ErrorIs(err, ErrV3ServiceTrust)
 	}
+
+	// A canonical name can start setup, but the caller cannot choose
+	// the remote IP or even use the right port before resolution.
+	named := target
+	named.Address = targetV3(t, serviceaddr.Broker).address
+	setup, err = b.Begin(t.Context(), named, id)
+	a.NoError(err)
+	path.Remote = netip.AddrPortFrom(path.Remote.Addr(), 1900)
+	_, err = setup.Claim(path, lost)
+	a.ErrorIs(err, ErrV3ServiceTrust)
+	_, err = setup.Resolve()
+	a.ErrorIs(err, ErrV3Request)
 }
 
 func TestV3BrokerHandoffClocks(t *testing.T) {
