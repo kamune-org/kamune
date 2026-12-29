@@ -19,9 +19,9 @@
   "include": [
     "tests/comparison/*.svelte",
     "tests/comparison/*.ts",
-    "src/**/*.ts",
+    "src/main.ts",
     "src/**/*.d.ts",
-    "src/**/*.svelte",
+    "src/lib/v3/**/*",
     "bindings/**/*.ts",
     "bindings/**/*.d.ts"
   ]

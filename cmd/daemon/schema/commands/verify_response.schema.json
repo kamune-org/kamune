@@ -1,12 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "kamune-daemon-cmd-verify-response",
+  "$id": "kamune-daemon-v3-verify_response",
   "title": "verify_response params",
-  "description": "Answers a pending verify_peer event. A request that is not pending, because it was answered, timed out, was replaced by a newer prompt for the same peer or never existed, fails with verification_not_found. An unknown peer that is accepted is stored as a known peer once its session is established, unless incognito mode is on; a peer whose handshake fails after it was accepted is not stored.",
+  "description": "Answer one pending peer comparison. An acknowledgement consumes this answer only. Pairing and pin replacement require separate operations.",
   "type": "object",
   "properties": {
-    "request_id": { "type": "integer" },
-    "accepted":   { "type": "boolean" }
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "accepted": {
+      "type": "boolean"
+    }
   },
-  "required": ["request_id", "accepted"]
+  "required": [
+    "request_id",
+    "accepted"
+  ],
+  "additionalProperties": false
 }

@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package client
 

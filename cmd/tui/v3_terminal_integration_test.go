@@ -126,8 +126,8 @@ type params = map[string]any
 func buildV3Peer(t *testing.T) string {
 	t.Helper()
 	a := require.New(t)
-	binary := filepath.Join(t.TempDir(), "peer.test.exe")
-	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, "-tags", "kamune_v3_integration", ".")
+	binary := filepath.Join(t.TempDir(), "daemon.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
 	build.Dir = "../daemon"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
@@ -140,8 +140,7 @@ func startV3Peer(t *testing.T, ctx context.Context, binary string) (
 	t.Helper()
 	a := require.New(t)
 	ctx, stop := context.WithCancel(ctx)
-	peer := exec.CommandContext(ctx, binary, "-test.run=^TestV3DaemonProcess$")
-	peer.Env = append(os.Environ(), "KAMUNE_V3_DAEMON_PROCESS=1")
+	peer := exec.CommandContext(ctx, binary)
 	peer.Stderr = os.Stderr
 	in, err := peer.StdinPipe()
 	a.NoError(err)

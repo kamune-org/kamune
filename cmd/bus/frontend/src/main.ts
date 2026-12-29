@@ -1,7 +1,7 @@
 import { mount } from 'svelte';
-import * as api from '../dist/bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service';
-import Window from '../../src/lib/v3/Window.svelte';
-import type { RouteService, V3Service } from '../../src/lib/v3/storage';
+import * as api from '../bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service';
+import Window from './lib/v3/Window.svelte';
+import type { RouteService, V3Service } from './lib/v3/storage';
 
 function routeInfo(info: Awaited<ReturnType<typeof api.Route>>, kind: RouteService) {
   if (info.route.service !== kind) throw new Error('Unexpected service');

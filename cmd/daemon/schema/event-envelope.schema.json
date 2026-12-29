@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kamune v3 event envelope",
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "evt"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evt": {
+      "type": "string"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "type",
+    "evt",
+    "data"
+  ],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "evt": {
+          "const": "ready"
+        },
+        "data": {
+          "$ref": "events/ready.schema.json"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "properties": {
+        "evt": {
+          "const": "response"
+        },
+        "data": {
+          "anyOf": [
+            {
+              "$ref": "events/chat_handle.schema.json"
+            },
+            {
+              "$ref": "events/contacts.schema.json"
+            },
+            {
+              "$ref": "events/history.schema.json"
+            },
+            {
+              "$ref": "events/invitation.schema.json"
+            },
+            {
+              "$ref": "events/passphrase_changed.schema.json"
+            },
+            {
+              "$ref": "events/replacement.schema.json"
+            },
+            {
+              "$ref": "events/revocation.schema.json"
+            },
+            {
+              "$ref": "events/route.schema.json"
+            },
+            {
+              "$ref": "events/settings.schema.json"
+            },
+            {
+              "$ref": "events/shared_invitation.schema.json"
+            },
+            {
+              "$ref": "events/storage_selection.schema.json"
+            },
+            {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "ok",
+                    "declined",
+                    "canceled_locally"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "replaced": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "replaced"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "properties": {
+                "revoked": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "revoked"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    {
+      "properties": {
+        "evt": {
+          "const": "error"
+        },
+        "data": {
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "code"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "evt": {
+          "const": "chat_update"
+        },
+        "data": {
+          "$ref": "events/chat_update.schema.json"
+        }
+      },
+      "not": {
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "evt": {
+          "const": "verify_peer"
+        },
+        "data": {
+          "$ref": "events/verify_peer.schema.json"
+        }
+      },
+      "not": {
+        "required": [
+          "id"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "evt": {
+          "const": "history_warning"
+        },
+        "data": {
+          "$ref": "events/history_warning.schema.json"
+        }
+      },
+      "not": {
+        "required": [
+          "id"
+        ]
+      }
+    }
+  ]
+}

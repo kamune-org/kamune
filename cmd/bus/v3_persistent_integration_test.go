@@ -74,8 +74,11 @@ func (d *stdioPeer) call(name string, data any, kind string, dst any) {
 func stdioClient(t *testing.T, ctx context.Context, binary string, pool *clienttest.Pool) *stdioPeer {
 	t.Helper()
 	a := require.New(t)
-	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestV3StdioPeer$")
-	cmd.Env = append(os.Environ(), "KAMUNE_TEST_STDIO=1")
+	cmd := exec.CommandContext(ctx, binary)
+	if pool != nil {
+		cmd = exec.CommandContext(ctx, binary, "-test.run=^TestV3StdioPeer$")
+		cmd.Env = append(os.Environ(), "KAMUNE_TEST_STDIO=1")
+	}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	a.NoError(err)
@@ -88,6 +91,9 @@ func stdioClient(t *testing.T, ctx context.Context, binary string, pool *clientt
 		a.NoError(cmd.Wait())
 	})
 	d := &stdioPeer{t: t, in: in, out: json.NewDecoder(out)}
+	if pool == nil {
+		return d
+	}
 	local := broker.V3TestLink(t, pool.Sockets, nil)
 	a.NoError(json.NewEncoder(in).Encode(local))
 	var remote clienttest.Mappings
@@ -103,9 +109,22 @@ func TestV3PersistentBusDaemon(t *testing.T) {
 	build.Dir = "../daemon"
 	out, err := build.CombinedOutput()
 	a.NoError(err, string(out))
+	// Only the socket-loss and synthetic NAT cases need test controls.
+	daemon := filepath.Join(t.TempDir(), "daemon.exe")
+	build = exec.CommandContext(t.Context(), "go", "build", "-o", daemon, ".")
+	build.Dir = "../daemon"
+	out, err = build.CombinedOutput()
+	a.NoError(err, string(out))
+	t.Setenv("KAMUNE_V3_RELAY_ACCESS", "public")
+	t.Setenv("KAMUNE_V3_RELAY_ENDPOINT", "")
+	t.Setenv("KAMUNE_V3_RELAY_KEY_FILE", "")
 	for _, service := range []string{"relay", "broker", "direct", "relay-recovery", "broker-recovery"} {
+		executable := binary
+		if strings.HasPrefix(service, "relay") {
+			executable = daemon
+		}
 		t.Run(service, func(t *testing.T) {
-			pairedWorkflow(t, binary, service)
+			pairedWorkflow(t, executable, service)
 		})
 	}
 }
@@ -149,7 +168,10 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a := require.New(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			t.Cleanup(cancel)
-			pool := clienttest.NewPool(t, true)
+			var pool *clienttest.Pool
+			if service == "broker" || direct {
+				pool = clienttest.NewPool(t, true)
+			}
 			d := stdioClient(t, ctx, binary, pool)
 			if service == "broker" {
 				life, stop := context.WithCancel(ctx)
@@ -164,7 +186,9 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			a.NoError(err)
 			br, err := b.Submit(choice.ID, pass, false, false)
 			a.NoError(err)
-			pool.Install(b.profiles)
+			if pool != nil {
+				pool.Install(b.profiles)
+			}
 			var sel window.V3Choice
 			d.call("open_storage", args{"mode": mode, "path": filepath.Join(dir, "daemon")}, "response", &sel)
 			var dr client.V3Ready

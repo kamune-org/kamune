@@ -1,5 +1,3 @@
-//go:build kamune_v3_integration || kamune_v3_profile
-
 package main
 
 import (

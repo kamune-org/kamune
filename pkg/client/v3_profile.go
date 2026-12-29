@@ -1,5 +1,3 @@
-//go:build kamune_v3_integration || kamune_v3_profile
-
 // Package client shares one identity lifecycle across the v3 clients.
 package client
 
@@ -18,7 +16,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/fingerprint"
 )
 
-// The offline and integration clients use the same storage boundary.
+// The offline and network clients use the same storage boundary.
 // Selection never infers creation from a missing path.
 type V3Mode string
 

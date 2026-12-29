@@ -43,6 +43,13 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $bin
       - name: Check native storage, protocol vectors and client workflows
         run: go test -race -count=1 -timeout 20m -tags kamune_v3_integration ./...
+      - name: Check production APIs and untagged client executables
+        shell: bash
+        run: |
+          go test -run '^TestV3ProductionBoundary$' ./pkg/client
+          (cd cmd/daemon && go test -run \
+            '^TestV3(IntegrationEndToEnd|Envelopes|PayloadSchemas|SignalEndsProcessWithStdinOpen|DaemonRequiresLocalRelayPolicy)$' .)
+          (cd cmd/tui && go test -run '^TestV3TerminalExecutable$' .)
       - name: Check relay and broker deployments
         working-directory: cmd/relay
         run: go test -race -count=1 -tags kamune_v3_integration ./...
@@ -123,21 +130,21 @@ jobs:
           mkdir -p frontend/dist
           touch frontend/dist/index.html
           npm ci --prefix frontend
-      - name: Check the shipping frontend separately
+      - name: Build the shipping frontend and desktop client
         run: |
           wails3 generate bindings -clean=true -time-type=Date
           npm run check --prefix frontend
           npm run build --prefix frontend
+          go build -o "$RUNNER_TEMP/bus" .
       - name: Build the offline profile window and check storage dispatch
         run: |
           npm run check:profile --prefix frontend
           go build -tags kamune_v3_profile -o "$RUNNER_TEMP/bus-profile" .
           go vet -tags kamune_v3_profile ./...
           go test -race -tags kamune_v3_profile -count=1 -run '^TestV3Profile' .
-      - name: Build the isolated integration window and offline study
+      - name: Build the offline study and test the invitation QR code
         working-directory: cmd/bus/frontend
         run: |
-          npm run check:v3
           npm run trial
           node --test tests/*.test.*
       - name: Verify generated method IDs and chat through Wails dispatch

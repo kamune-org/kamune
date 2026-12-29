@@ -1,7 +1,8 @@
 # RFC007 — Peer handshake and logical session continuity
 
-**Status** Draft for peer protocol version `0x03`. The Go library
-still implements version `0x02`. [SPEC](../SPEC.md) describes that version.
+**Status** Draft for peer protocol version `0x03`. Bus, the terminal
+and the daemon use this protocol by default. [SPEC](../SPEC.md)
+describes the earlier `0x02` library API.
 
 This RFC specifies the [identity format](#canonical-public-identity),
 [English fingerprints](#english-fingerprints),

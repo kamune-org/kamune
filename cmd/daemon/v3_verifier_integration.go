@@ -1,12 +1,10 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package main
 
 import (
-	"context"
 	"encoding/hex"
 	"strings"
-	"testing"
 
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
@@ -26,18 +24,6 @@ type v3PeerAnswer struct {
 	Accepted  bool   `json:"accepted"`
 }
 
-func (v *v3Daemon) prompt(ctx context.Context) error {
-	if !testing.Testing() {
-		return peerprompt.ErrStale
-	}
-	q, err := v.storage.Next(ctx)
-	if err != nil {
-		return err
-	}
-	v.emitQuestion(q)
-	return nil
-}
-
 func (v *v3Daemon) emitQuestion(q peerprompt.Question) {
 	role := "responder"
 	if q.Initiator {
@@ -50,9 +36,6 @@ func (v *v3Daemon) emitQuestion(q peerprompt.Question) {
 }
 
 func (v *v3Daemon) reply(cmd Command) {
-	if !testing.Testing() {
-		return
-	}
 	var p v3PeerAnswer
 	params := map[string]any{"request_id": &p.RequestID, "accepted": &p.Accepted}
 	if !v3Fields(cmd.Params, params) || len(params) != 0 ||

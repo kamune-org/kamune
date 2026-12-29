@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"io/fs"
@@ -26,21 +26,15 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-// Built by npm run check:v3. Never serve the bindings directory or
-// include these assets in the shipping frontend.
-//
-//go:embed all:frontend/tests/dist/window
-var windowAssets embed.FS
-
-//go:embed frontend/tests/dist/bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service.ts
+//go:embed frontend/bindings/github.com/kamune-org/kamune/cmd/bus/internal/window/v3service.js
 var generatedService string
 
 // Exercise Wails dispatch with the generated method IDs without opening
-// a desktop window or enabling verification outside the test process.
+// a desktop window. Use the same bundled frontend as the executable.
 func TestV3Window(t *testing.T) {
 	a := require.New(t)
 	t.Setenv("FRONTEND_DEVSERVER_URL", "")
-	bundle, err := fs.Sub(windowAssets, "frontend/tests/dist/window")
+	bundle, err := fs.Sub(assets, "frontend/dist")
 	a.NoError(err)
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	defer stop()
@@ -61,6 +55,10 @@ func TestV3Window(t *testing.T) {
 	t.Cleanup(relay.Access.Close)
 	first := clienttest.NewWorkflowRelay(t)
 	secondRelay := clienttest.NewReplacementRelay(t)
+	t.Setenv("FRONTEND_DEVSERVER_URL", "http://localhost:9245")
+	_, err = v3Window(ctx, bundle, relay)
+	a.Error(err)
+	t.Setenv("FRONTEND_DEVSERVER_URL", "")
 	options, err := v3Window(ctx, bundle, relay)
 	a.NoError(err)
 
@@ -68,7 +66,7 @@ func TestV3Window(t *testing.T) {
 	page := httptest.NewRecorder()
 	options.Assets.Handler.ServeHTTP(page, httptest.NewRequestWithContext(ctx, "GET", "/", nil))
 	a.Equal(200, page.Code)
-	a.Contains(page.Body.String(), "Bus v3 integration")
+	a.Contains(page.Body.String(), "Bus · Kamune Chat")
 	a.Contains(page.Body.String(), "Content-Security-Policy")
 	a.NotContains(page.Body.String(), "theme.js")
 

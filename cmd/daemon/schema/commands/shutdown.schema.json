@@ -1,8 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "kamune-daemon-cmd-shutdown",
-  "title": "shutdown params",
-  "description": "Shuts down the daemon process.",
+  "$id": "kamune-daemon-v3-shutdown",
+  "title": "shutdown data",
   "type": "object",
   "properties": {},
   "additionalProperties": false

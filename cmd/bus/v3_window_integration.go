@@ -1,21 +1,25 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package main
 
 import (
 	"context"
+	"errors"
 	"io/fs"
+	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-// Keep the integration window separate from main's legacy App, menu,
-// assets and preferences. newV3Service refuses non-test processes.
+// Only packaged assets may request passphrases and trust decisions.
 func v3Window(
 	ctx context.Context, bundle fs.FS, relay relayconn.V3Client,
 ) (application.Options, error) {
+	if os.Getenv("FRONTEND_DEVSERVER_URL") != "" {
+		return application.Options{}, errors.New("expected local Bus assets")
+	}
 	if err := relay.Check(); err != nil {
 		return application.Options{}, err
 	}
@@ -24,7 +28,7 @@ func v3Window(
 		return application.Options{}, err
 	}
 	return application.Options{
-		Name: "Bus v3 integration",
+		Name: "Bus",
 		Services: []application.Service{
 			application.NewService(service.V3Service),
 		},

@@ -1,4 +1,4 @@
-//go:build kamune_v3_integration
+//go:build !kamune_v3_profile || kamune_v3_integration
 
 package main
 
@@ -10,7 +10,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-// Bind only the service. Test controls remain with the Go owner.
+// Bind only the service. Keep profile ownership outside Wails.
 type v3Session struct {
 	*window.V3Service
 	profiles *client.V3Client

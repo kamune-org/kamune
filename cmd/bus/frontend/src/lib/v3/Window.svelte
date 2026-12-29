@@ -12,7 +12,7 @@
 </script>
 
 <main>
-  <h1>Bus · v3 integration</h1>
+  <h1>Bus · Kamune Chat</h1>
   {#if session}
     {@const profile = session.ready.profile_id}
     {#key profile}

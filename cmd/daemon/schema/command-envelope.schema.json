@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kamune v3 command envelope",
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "cmd"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cmd": {
+      "type": "string"
+    },
+    "params": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "type",
+    "id",
+    "cmd",
+    "params"
+  ],
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "cmd": {
+          "const": "begin_deployment_replacement"
+        },
+        "params": {
+          "$ref": "commands/begin_deployment_replacement.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "begin_invitation"
+        },
+        "params": {
+          "$ref": "commands/begin_invitation.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "change_passphrase"
+        },
+        "params": {
+          "$ref": "commands/change_passphrase.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "chat_command"
+        },
+        "params": {
+          "$ref": "commands/chat_command.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "confirm_deployment_replacement"
+        },
+        "params": {
+          "$ref": "commands/confirm_deployment_replacement.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "confirm_invitation"
+        },
+        "params": {
+          "$ref": "commands/confirm_invitation.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "confirm_replacement"
+        },
+        "params": {
+          "$ref": "commands/confirm_replacement.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "confirm_revocation"
+        },
+        "params": {
+          "$ref": "commands/confirm_revocation.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "get_contacts"
+        },
+        "params": {
+          "$ref": "commands/get_contacts.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "get_history"
+        },
+        "params": {
+          "$ref": "commands/get_history.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "get_route"
+        },
+        "params": {
+          "$ref": "commands/get_route.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "get_settings"
+        },
+        "params": {
+          "$ref": "commands/get_settings.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "open_chat"
+        },
+        "params": {
+          "$ref": "commands/open_chat.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "open_direct_udp"
+        },
+        "params": {
+          "$ref": "commands/open_direct_udp.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "open_storage"
+        },
+        "params": {
+          "$ref": "commands/open_storage.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "replace_contact"
+        },
+        "params": {
+          "$ref": "commands/replace_contact.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "resume_broker"
+        },
+        "params": {
+          "$ref": "commands/resume_broker.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "revoke_pair"
+        },
+        "params": {
+          "$ref": "commands/revoke_pair.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "set_route"
+        },
+        "params": {
+          "$ref": "commands/set_route.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "set_settings"
+        },
+        "params": {
+          "$ref": "commands/set_settings.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "share_invitation"
+        },
+        "params": {
+          "$ref": "commands/share_invitation.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "shutdown"
+        },
+        "params": {
+          "$ref": "commands/shutdown.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "start_paired"
+        },
+        "params": {
+          "$ref": "commands/start_paired.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "submit_passphrase"
+        },
+        "params": {
+          "$ref": "commands/submit_passphrase.schema.json"
+        }
+      }
+    },
+    {
+      "properties": {
+        "cmd": {
+          "const": "verify_response"
+        },
+        "params": {
+          "$ref": "commands/verify_response.schema.json"
+        }
+      }
+    }
+  ]
+}

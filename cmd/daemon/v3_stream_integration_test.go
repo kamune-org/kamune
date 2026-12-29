@@ -20,21 +20,6 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
-// The TUI interoperability test starts a clean subprocess. No socket
-// maps, transport controls, injected stores or implicit startup commands.
-func TestV3DaemonProcess(t *testing.T) {
-	if os.Getenv("KAMUNE_V3_DAEMON_PROCESS") != "1" {
-		t.Skip("stdio subprocess only")
-	}
-	out := os.Stdout
-	os.Stdout = os.Stderr // keep test runner output off the protocol stream
-	a := require.New(t)
-	relay, err := relayconn.LocalV3Relay()
-	a.NoError(err)
-	defer relay.Access.Close()
-	a.NoError(runV3Daemon(t.Context(), os.Stdin, out, relay))
-}
-
 type v3Stream struct {
 	in     *io.PipeWriter
 	out    *io.PipeReader
@@ -224,7 +209,7 @@ func TestV3StdioRefusesMissingAccess(t *testing.T) {
 
 func TestV3StdioShutdownSchema(t *testing.T) {
 	a := require.New(t)
-	data, err := os.ReadFile("testdata/v3/commands/shutdown.schema.json")
+	data, err := os.ReadFile("schema/commands/shutdown.schema.json")
 	a.NoError(err)
 	var schema map[string]any
 	a.NoError(json.Unmarshal(data, &schema))

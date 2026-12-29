@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// These fixtures cover the retired v2 dispatcher only. See
+// v3_schema_test.go for the current stdio contract.
 // commandParams maps each command that takes parameters to its params
 // type. The schemas of the other commands must declare no properties.
 var commandParams = map[CMD]any{
@@ -82,10 +84,10 @@ func protocolNames(t *testing.T, typ string) []string {
 	return names
 }
 
-// schemaNames returns the names of the schemas in schema/dir, sorted.
+// schemaNames returns the names of the legacy schemas in testdata/v2/dir, sorted.
 func schemaNames(t *testing.T, dir string) []string {
 	a := require.New(t)
-	entries, err := os.ReadDir(filepath.Join("schema", dir))
+	entries, err := os.ReadDir(filepath.Join("testdata", "v2", dir))
 	a.NoError(err)
 	var names []string
 	for _, e := range entries {
@@ -99,7 +101,7 @@ func schemaNames(t *testing.T, dir string) []string {
 
 func loadSchema(t *testing.T, path string) map[string]any {
 	a := require.New(t)
-	data, err := os.ReadFile(filepath.Join("schema", path))
+	data, err := os.ReadFile(filepath.Join("testdata", "v2", path))
 	a.NoError(err)
 	var schema map[string]any
 	a.NoError(json.Unmarshal(data, &schema), path)
@@ -221,8 +223,7 @@ func schemaAccepts(schema, params map[string]any) bool {
 	return true
 }
 
-// Every command and event the daemon knows has a schema, and every schema
-// is for one it knows.
+// The retired dispatcher and its archived schemas must stay in sync.
 func TestSchemasCoverProtocol(t *testing.T) {
 	a := require.New(t)
 	a.Equal(protocolNames(t, "CMD"), schemaNames(t, "commands"))
@@ -234,7 +235,7 @@ func TestSchemasCoverProtocol(t *testing.T) {
 func TestSchemasAreWellFormed(t *testing.T) {
 	var paths []string
 	for _, dir := range []string{"_shared", "commands", "events"} {
-		entries, err := os.ReadDir(filepath.Join("schema", dir))
+		entries, err := os.ReadDir(filepath.Join("testdata", "v2", dir))
 		require.New(t).NoError(err)
 		for _, e := range entries {
 			paths = append(paths, filepath.Join(dir, e.Name()))
@@ -250,7 +251,7 @@ func TestSchemasAreWellFormed(t *testing.T) {
 			a.NotEmpty(schema["title"])
 			a.NotEmpty(schema["description"])
 			if ref, ok := schema["$ref"].(string); ok {
-				_, err := os.Stat(filepath.Join("schema",
+				_, err := os.Stat(filepath.Join("testdata", "v2",
 					filepath.Dir(path), ref))
 				a.NoError(err, "$ref %s", ref)
 				return

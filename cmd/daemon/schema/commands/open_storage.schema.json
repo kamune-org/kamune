@@ -1,12 +1,37 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "kamune-daemon-cmd-open-storage",
-  "title": "open_storage params",
-  "description": "Opens the single shared storage. Must be called before any command that requires storage. A storage that is already open is closed once the new one opens; when the new open fails, the open storage stays open. Opening the path that is already open reopens it. Without db_no_passphrase the passphrase is read from KAMUNE_DB_PASSPHRASE; when that is unset the open fails with storage_open_failed, with reason passphrase_required. A wrong passphrase, or db_no_passphrase on an encrypted storage, fails with storage_open_failed and reason wrong_passphrase; see the error event for the other reasons. The path of an open that fails, with db_no_passphrase or without, is kept for submit_passphrase, in place of the path of any earlier failed open, until a storage opens.",
+  "$id": "kamune-daemon-v3-open_storage",
+  "title": "open_storage data",
   "type": "object",
   "properties": {
-    "storage_path":      { "type": "string", "description": "Filesystem path to the BoltDB database. An empty path fails with storage_path_required." },
-    "db_no_passphrase":  { "type": "boolean", "description": "If true, opens without encryption." }
+    "mode": {
+      "enum": [
+        "create",
+        "reopen",
+        "incognito"
+      ]
+    },
+    "path": {
+      "type": "string"
+    }
   },
-  "required": ["storage_path"]
+  "required": [
+    "mode",
+    "path"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "mode": {
+        "const": "incognito"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "path": {
+        "const": ""
+      }
+    }
+  }
 }
