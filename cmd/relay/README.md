@@ -43,7 +43,7 @@ Supply that line and a route to the client. Verify the four sentences
 independently before approval. Keep the deployment directory private
 and distribute any relay access key separately.
 
-Restart using the last command. Missing, partial, insecure or mismatched
+Restart with `./relay -c relay.toml`. Missing, partial, insecure or mismatched
 state stops startup. Keep the private directory on a persistent local
 filesystem. By default it is `kamune-relay-v3` under the account's
 configuration directory, such as `~/.config/kamune-relay-v3` on Linux.
@@ -173,3 +173,27 @@ go vet ./...
 The tagged tests connect the current client adapters to the application
 over real sockets, exercise mixed transports, restart with open sessions
 and redeem a single-use invitation.
+
+### Access settings for guarded v3 clients
+
+The local process owner selects `KAMUNE_V3_RELAY_ACCESS=public` or
+`private`. In public mode leave both other settings empty. In private
+mode supply both of the following.
+
+- `KAMUNE_V3_RELAY_ENDPOINT` is one complete canonical relay route from
+  `-identity`, including its verified `dp` constraint.
+- `KAMUNE_V3_RELAY_KEY_FILE` is the path of a separate private file with
+  just the generated `psk2-` key and an optional final line ending.
+  Distribute it confidentially. Keep the key out of environment values,
+  arguments, messages and invitations.
+
+Use a trusted parent directory on a trusted local filesystem. The key
+file must be a regular file owned by the user with no other links.
+Use mode 0400 or 0600 on Linux and macOS, without an extended ACL on
+macOS. On Windows use a local fixed drive and a protected DACL granting
+access only to the owner.
+
+The process reads the file once. Access only applies to the configured
+endpoint and deployment. Changing deployment requires independent
+configuration for the new identity and a client restart. An access key
+never approves a deployment. The broker does not use this credential.

@@ -232,9 +232,10 @@ func (b V3TestRelays) Approve(
 }
 
 type V3TestRelayExchange struct {
-	wire   context.Context
-	setup  *testRelaySetup
-	target v3ServiceTarget
+	wire     context.Context
+	setup    *testRelaySetup
+	target   v3ServiceTarget
+	expected attest.PublicIdentity
 }
 
 // Claim before dialing. The caller opens precisely Key under the
@@ -263,7 +264,18 @@ func (x V3TestRelaySetup) Claim(
 		return zero, err
 	}
 	p.pathDone = lost
-	return V3TestRelayExchange{p.ctx, s, p.target}, nil
+	return V3TestRelayExchange{p.ctx, s, p.target, p.want.pin}, nil
+}
+
+// The local credential scope can only narrow an already authorized
+// selection. Neither discovery nor an imported dp supplies this pin.
+func (x V3TestRelayExchange) AllowsAccess(scope serviceaddr.Endpoint) bool {
+	if x.expected == (attest.PublicIdentity{}) ||
+		x.Key() != scope.Address().Key() {
+		return false
+	}
+	digest, err := x.expected.DeploymentFingerprint()
+	return err == nil && digest == scope.Digest()
 }
 
 func (x V3TestRelayExchange) WireContext() context.Context { return x.wire }

@@ -98,7 +98,12 @@ func (r testRelay) endpoint(t *testing.T, scheme string) (V3TestClient, engine.V
 	}
 	addr, err := serviceaddr.Parse(address, serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
-	c.AccessEndpoint = addr.Key()
+	if c.Access.CheckClient(false) != nil {
+		digest, err := r.id.DeploymentFingerprint()
+		a.NoError(err)
+		c.AccessEndpoint, err = addr.Shared(digest)
+		a.NoError(err)
+	}
 	return c, engine.V3TestRelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 }
 
@@ -145,11 +150,17 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			first, err := one.Relays().Begin(ctx, listen, none)
 			a.NoError(err)
 			_, q, err := left.Connect(first, token)
-			a.ErrorIs(err, engine.ErrV3ApprovalRequired)
-			a.Equal(r.id, q.Candidate())
-			a.Zero(calls)
-			initial, err := one.Relays().Approve(q, r.id)
+			var initial engine.V3TestRelaySetup
+			if pair[0] == "wss" {
+				a.ErrorIs(err, engine.ErrV3ServiceTrust)
+				initial, err = one.Relays().Begin(ctx, listen, r.id)
+			} else {
+				a.ErrorIs(err, engine.ErrV3ApprovalRequired)
+				a.Equal(r.id, q.Candidate())
+				initial, err = one.Relays().Approve(q, r.id)
+			}
 			a.NoError(err)
+			a.Zero(calls)
 			open := func(c V3TestClient, x engine.V3TestRelaySetup) *V3TestConn {
 				t.Helper()
 				leg, _, err := c.Connect(x, token)
@@ -314,19 +325,24 @@ func TestV3RelayAccessEndpoint(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel() // A missed check would reach transport setup with a canceled context.
-	allowed := key("wss://relay.example:443/a")
+	scope := func(s string) serviceaddr.Endpoint {
+		ep, err := serviceaddr.ParseShared(s + "?dp=d1-" + strings.Repeat("a", 52))
+		a.NoError(err)
+		return ep
+	}
+	allowed := scope("wss://relay.example:443/a")
 	for _, private := range []bool{false, true} {
 		r := newTestRelay(t, private)
 		c := V3TestClient{Access: r.access}
 		if private {
 			a.Error(c.Check())
-			_, err := c.open(ctx, allowed)
+			_, err := c.open(ctx, allowed.Address().Key())
 			a.Error(err)
 			a.NotErrorIs(err, context.Canceled)
 		} else {
 			a.NoError(c.Check())
 		}
-		c.AccessEndpoint = key("udp://relay.example:443")
+		c.AccessEndpoint = scope("udp://relay.example:443")
 		a.ErrorIs(c.Check(), serviceaddr.ErrEndpoint)
 		c.AccessEndpoint = allowed
 		a.NoError(c.Check())

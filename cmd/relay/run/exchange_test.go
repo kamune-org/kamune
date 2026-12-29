@@ -41,7 +41,11 @@ func TestRelayApplication(t *testing.T) {
 	endpoint := func(scheme string, mode relaywire.Mode) (relayconn.V3TestClient, engine.V3TestRelayTarget) {
 		addr, err := serviceaddr.Parse(scheme+"://"+s.listeners[scheme].Addr().String(), serviceaddr.Relay, serviceaddr.Manual)
 		a.NoError(err)
-		client := relayconn.V3TestClient{Access: c.Access, AccessEndpoint: addr.Key()}
+		digest, err := id.DeploymentFingerprint()
+		a.NoError(err)
+		scope, err := addr.Shared(digest)
+		a.NoError(err)
+		client := relayconn.V3TestClient{Access: c.Access, AccessEndpoint: scope}
 		if scheme == "wss" || scheme == "tls" {
 			client.Certificate = leaf
 		}

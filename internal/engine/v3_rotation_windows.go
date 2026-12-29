@@ -16,6 +16,12 @@ import (
 // Allow only a fixed local volume, a non-reparse directory and an
 // owner/DACL that confines access to this user, SYSTEM and admins.
 func rotationParent(h windows.Handle, user *windows.SID) error {
+	return checkV3Local(h, user, true)
+}
+
+// A private credential file must have just one link and grant access
+// only to its owner. The rotation directory can also admit system ACLs.
+func checkV3Local(h windows.Handle, user *windows.SID, dir bool) error {
 	var path [32768]uint16
 	n, err := windows.GetFinalPathNameByHandle(h, &path[0], uint32(len(path)), 0)
 	if err != nil || n >= uint32(len(path)) {
@@ -30,7 +36,9 @@ func rotationParent(h windows.Handle, user *windows.SID) error {
 	}
 	var st windows.ByHandleFileInformation
 	err = windows.GetFileInformationByHandle(h, &st)
-	if err != nil || st.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 ||
+	isDir := st.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	if err != nil || isDir != dir ||
+		!dir && st.NumberOfLinks != 1 ||
 		st.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return errors.Join(ErrV3Reopen, err)
 	}
@@ -39,10 +47,16 @@ func rotationParent(h windows.Handle, user *windows.SID) error {
 	if err != nil {
 		return err
 	}
+	if !dir {
+		control, _, err := sd.Control()
+		if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+			return ErrV3Reopen
+		}
+	}
 	trusted := func(s *windows.SID) bool {
-		return s != nil && (user.Equals(s) ||
-			s.IsWellKnown(windows.WinLocalSystemSid) ||
-			s.IsWellKnown(windows.WinBuiltinAdministratorsSid))
+		return s != nil && (user.Equals(s) || dir &&
+			(s.IsWellKnown(windows.WinLocalSystemSid) ||
+				s.IsWellKnown(windows.WinBuiltinAdministratorsSid)))
 	}
 	owner, _, err := sd.Owner()
 	if err != nil || !trusted(owner) {

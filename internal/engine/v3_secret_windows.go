@@ -1,0 +1,30 @@
+//go:build kamune_v3_integration
+
+package engine
+
+import (
+	"os"
+
+	"golang.org/x/sys/windows"
+)
+
+func V3TestOpenSecret(path string) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, ErrV3Reopen
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, ErrV3Reopen
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	kind, typeErr := windows.GetFileType(h)
+	if err != nil || typeErr != nil || kind != windows.FILE_TYPE_DISK ||
+		checkV3Local(h, user.User.Sid, false) != nil {
+		_ = windows.CloseHandle(h)
+		return nil, ErrV3Reopen
+	}
+	return os.NewFile(uintptr(h), path), nil
+}

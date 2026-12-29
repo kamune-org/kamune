@@ -27,7 +27,7 @@ type V3TestClient struct {
 	Access      relayleg.V3TestAccess
 	// Local authorization for this credential, never learned from a
 	// handshake, imported link, saved route or deployment fingerprint.
-	AccessEndpoint serviceaddr.Key
+	AccessEndpoint serviceaddr.Endpoint
 }
 
 type V3TestRefusalError struct{ Reason relaywire.Reason }
@@ -47,7 +47,7 @@ func (c V3TestClient) Check() error {
 	if c.AccessEndpoint.Transport() == serviceaddr.UDP {
 		return serviceaddr.ErrEndpoint
 	}
-	return c.Access.CheckClient(c.AccessEndpoint != (serviceaddr.Key{}))
+	return c.Access.CheckClient(c.AccessEndpoint != (serviceaddr.Endpoint{}))
 }
 
 func (c V3TestClient) open(
@@ -57,7 +57,7 @@ func (c V3TestClient) open(
 	if err := c.Check(); err != nil {
 		return zero, err
 	}
-	if c.AccessEndpoint != (serviceaddr.Key{}) && c.AccessEndpoint != key {
+	if allowed := c.AccessEndpoint.Address().Key(); allowed != (serviceaddr.Key{}) && allowed != key {
 		return zero, serviceaddr.ErrEndpoint
 	}
 	u, err := url.Parse(key.String())
@@ -125,6 +125,10 @@ func (c V3TestClient) Connect(
 		return nil, none, err
 	}
 	defer setup.Cancel()
+	if c.AccessEndpoint != (serviceaddr.Endpoint{}) &&
+		!x.AllowsAccess(c.AccessEndpoint) {
+		return nil, none, engine.ErrV3ServiceTrust
+	}
 	ctx := x.WireContext()
 	carrier, err := c.open(ctx, x.Key())
 	if err != nil {
