@@ -105,6 +105,24 @@ func (c V3TestBrokerChat) attempt(
 	return a.step.attempt, nil
 }
 
+// The reader can select a crossing proposal before a queued request
+// is written. Only the matching live successor joins that initiation.
+// The original write and all decisions on the old attempt stay stale.
+func (c V3TestBrokerChat) JoinedPairRequest(a V3TestPairAction) bool {
+	p, err := c.attempt(a)
+	if err != nil {
+		return false
+	}
+	l := p.link
+	l.book.mu.Lock()
+	defer l.book.mu.Unlock()
+	l.reap()
+	next := l.slot.selected
+	return p.ended && p.err == nil && !p.proposed && next != nil &&
+		next.link == l && next.intent == p.intent &&
+		next.deadline.Equal(p.deadline)
+}
+
 func (c V3TestBrokerChat) PairPrompt(
 	a V3TestPairAction,
 ) (V3TestPairPrompt, error) {

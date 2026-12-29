@@ -49,7 +49,14 @@ func (x *v3Chat) pairCommand(
 	if a.Result() != 0 {
 		return peer.ErrPairRefused
 	}
-	return x.drive(chat, a)
+	err = x.drive(chat, a)
+	// The queued incoming proposal owns the only approval prompt.
+	//nolint:errorlint // Never discard a mixed write or transport failure.
+	if r.Action == "pair" && err == peer.ErrPairStale &&
+		chat.JoinedPairRequest(a) {
+		return nil
+	}
+	return err
 }
 
 func (x *v3Chat) incoming(

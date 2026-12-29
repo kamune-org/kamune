@@ -89,6 +89,40 @@ func TestBrokerPeerPairLocalMode(t *testing.T) {
 	}
 }
 
+func TestBrokerCrossedPairRequestBeforeWrite(t *testing.T) {
+	a := require.New(t)
+	_, lo, hi := brokerPairPipe(t, "pair")
+	if lo.r.pair.position == pairHi {
+		lo, hi = hi, lo
+	}
+	request, err := hi.AskToPair()
+	a.NoError(err)
+	a.False(hi.JoinedPairRequest(request))
+	proposal, err := lo.AskToPair()
+	a.NoError(err)
+	incoming := brokerPairStep(t, lo, hi, proposal)
+	a.Equal(V3PairEnded, request.Stage())
+	a.True(hi.JoinedPairRequest(request))
+	a.False(lo.JoinedPairRequest(request))
+	a.False(hi.JoinedPairRequest(incoming))
+	a.ErrorIs(hi.SendPair(request), ErrPairStale)
+	_, err = hi.CancelPair(request)
+	a.ErrorIs(err, ErrPairStale)
+	prompt, err := hi.PairPrompt(incoming)
+	a.NoError(err)
+	again, err := hi.AskToPair()
+	a.NoError(err)
+	a.True(again.SameAttempt(incoming))
+	a.False(again.HasWrite())
+	_, err = hi.PairPrompt(again)
+	a.ErrorIs(err, ErrPairState)
+	decline, err := hi.DecidePair(prompt, false)
+	a.NoError(err)
+	a.False(hi.JoinedPairRequest(request))
+	a.Equal(V3TestPairDeclined, brokerPairStep(t, hi, lo, decline).Result())
+	brokerPairMessage(t, hi, lo)
+}
+
 func TestBrokerPeerPairActions(t *testing.T) {
 	a := require.New(t)
 	var none V3TestBrokerChat
