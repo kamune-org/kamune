@@ -98,11 +98,11 @@ func NewBoltDB(
 		}
 	}()
 
-	db, err := bolt.Open(path, 0600, boltOpts)
+	db, writer, err := openLegacy(path, *boltOpts, o.CreateIfMissing)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
 	}
-	if mode, changed, err := restrictFileMode(path); err != nil {
+	if mode, changed, err := restrictFileMode(writer); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open db: %w", err)
 	} else if changed {

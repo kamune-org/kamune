@@ -57,7 +57,7 @@ var (
 	ErrCompactFailed = errors.New("could not compact the database")
 	// ErrUnsupportedFormat is returned by [OpenStorage] for a database
 	// written in a newer layout than this version of the package knows.
-	ErrUnsupportedFormat = errors.New("database format is not supported")
+	ErrUnsupportedFormat = engine.ErrUnsupportedFormat
 	// ErrUpgradeFailed is returned by [OpenStorage], wrapping the cause,
 	// for a database written by an older version whose key wrapping and
 	// values could not be upgraded, for example because the disk is full

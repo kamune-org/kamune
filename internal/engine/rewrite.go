@@ -311,15 +311,32 @@ func syncDir(dir string) {
 
 // resolvePath resolves symbolic links in path, so the lock file sits next
 // to the real database and a rewrite replaces the target of a link rather
-// than the link. A path that does not exist yet is returned unchanged.
+// than the link. Resolve dangling final links before exclusive creation.
 func resolvePath(path string) (string, error) {
-	real, err := filepath.EvalSymlinks(path)
-	switch {
-	case err == nil:
-		return real, nil
-	case errors.Is(err, fs.ErrNotExist):
-		return path, nil
-	default:
-		return "", err
+	for range 255 {
+		real, err := filepath.EvalSymlinks(path)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return real, err
+		}
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink == 0 {
+			return "", ErrUnsupportedFormat
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(target) {
+			dir, _ := filepath.Split(path)
+			target = dir + target
+		}
+		path = target
 	}
+	return "", errors.New("too many symbolic links")
 }
