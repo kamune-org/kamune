@@ -186,12 +186,19 @@ func TestV3RelayTwoStreams(t *testing.T) {
 			}
 			v3Exchange(t, l1, d1, []byte("old"))
 			v3Exchange(t, l2, d2, []byte("new"))
+			a.NoError(d1.Err())
 			a.NoError(l1.Close())
 			select {
 			case <-d1.Done():
 			case <-time.After(5 * time.Second):
 				t.Fatal("old dialer still connected")
 			}
+			cause := d1.Err()
+			a.Error(cause)
+			a.ErrorIs(d1.WriteBytes([]byte("late")), cause)
+			a.NoError(d1.Close())
+			a.ErrorIs(d1.Err(), cause)
+			a.NoError(l2.Err())
 			a.NoError(l2.SetDeadline(time.Now()))
 			_, err = l2.ReadBytes()
 			a.ErrorIs(err, os.ErrDeadlineExceeded)

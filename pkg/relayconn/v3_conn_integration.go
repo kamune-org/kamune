@@ -127,6 +127,15 @@ func (c *V3TestConn) Accept(ctx context.Context) (time.Time, error) {
 	return at, nil
 }
 
+// Err reports the original terminal cause without starting a second
+// reader. A peer can retire an idle session on Done, distinguishing
+// transport loss from failed record authentication or malformed input.
+func (c *V3TestConn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
 func (c *V3TestConn) stop(err error) {
 	c.mu.Lock()
 	c.stopLocked(err)
@@ -262,6 +271,9 @@ func (c *V3TestConn) ReadBytes() ([]byte, error) {
 		}
 		if data != nil {
 			if _, err := c.grant.Check(); err != nil {
+				if cause := c.Err(); cause != nil {
+					return nil, cause
+				}
 				return nil, net.ErrClosed
 			}
 			return data, nil
@@ -281,8 +293,9 @@ func (c *V3TestConn) write(f relaywire.Frame) error {
 	defer c.writeMu.Unlock()
 	c.mu.Lock()
 	if c.err != nil {
+		err := c.err
 		c.mu.Unlock()
-		return net.ErrClosed
+		return err
 	}
 	if _, msg := f.(relaywire.Message); msg && !c.accepted {
 		c.mu.Unlock()
