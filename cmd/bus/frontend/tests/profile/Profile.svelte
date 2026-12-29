@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Storage from '../../src/lib/v3/Storage.svelte';
-  import Fingerprint from '../../src/lib/v3/Fingerprint.svelte';
-  import type { Mode, Ready, V3Service } from '../../src/lib/v3/storage';
+  import Storage from '../../src/lib/Storage.svelte';
+  import Fingerprint from '../../src/lib/Fingerprint.svelte';
+  import type { Mode, Ready, V3Service } from '../../src/lib/storage';
 
   let { service }: { service: Pick<V3Service, 'Select' | 'Submit' | 'Cancel'> } = $props();
   let opened = $state<{ ready: Ready; mode: Mode; saveFailed: boolean }>();

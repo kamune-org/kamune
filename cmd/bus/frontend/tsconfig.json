@@ -21,7 +21,7 @@
     "tests/comparison/*.ts",
     "src/main.ts",
     "src/**/*.d.ts",
-    "src/lib/v3/**/*",
+    "src/lib/**/*",
     "bindings/**/*.ts",
     "bindings/**/*.d.ts"
   ]

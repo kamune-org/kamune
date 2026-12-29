@@ -1,41 +1,49 @@
-// Package main serves the Kamune v3 JSON protocol over stdio.
+//go:build !kamune_v3_profile || kamune_v3_integration
+
 package main
 
-import "encoding/json"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 
-const maxScanTokenSize = 1 << 20
-
-type (
-	ID   string
-	CMD  string
-	Evt  string
-	MapS = map[string]string
+	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-const (
-	CmdOpenStorage      CMD = "open_storage"
-	CmdSubmitPassphrase CMD = "submit_passphrase"
-	CmdChangePassphrase CMD = "change_passphrase"
-	CmdVerifyResponse   CMD = "verify_response"
-	CmdShutdown         CMD = "shutdown"
-	EvtReady            Evt = "ready"
-	EvtVerifyPeer       Evt = "verify_peer"
-	EvtError            Evt = "error"
-	EvtResponse         Evt = "response"
-)
-
-// Command represents an incoming command from stdin
-type Command struct {
-	Type   string          `json:"type"` // Always "cmd"
-	CMD    CMD             `json:"cmd"`
-	ID     ID              `json:"id"`
-	Params json.RawMessage `json:"params"`
+func main() {
+	if len(os.Args) != 1 {
+		os.Exit(2)
+	}
+	if err := serve(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
 
-// Event represents an outgoing event to stdout
-type Event struct {
-	Data any    `json:"data"`
-	Type string `json:"type"`
-	Evt  Evt    `json:"evt"`
-	ID   ID     `json:"id,omitempty"`
+func serve() error {
+	relay, err := relayconn.LocalV3Relay()
+	if err != nil {
+		return errors.New("check KAMUNE_V3_RELAY_ACCESS (public or private)")
+	}
+	defer relay.Access.Close()
+	ctx, stop := signal.NotifyContext(context.Background(),
+		os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	in, err := processStream(os.Stdin)
+	if err != nil {
+		return errors.New("could not open daemon input")
+	}
+	out, err := processStream(os.Stdout)
+	if err != nil {
+		_ = in.Close()
+		return errors.New("could not open daemon output")
+	}
+	if err := runV3Daemon(ctx, in, out, relay); err != nil &&
+		!errors.Is(err, context.Canceled) {
+		return errors.New("daemon stopped unexpectedly")
+	}
+	return nil
 }

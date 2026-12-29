@@ -2,7 +2,7 @@
 
 **Experimental.** Bus, the terminal client and the daemon use peer
 version `0x03`. The Go application entry point is
-[client.NewV3](../pkg/client/v3_integration.go). The v2 root API, peer
+[client.NewV3](../pkg/client/client.go). The v2 root API, peer
 resumption secrets and automatic database upgrades have been removed.
 
 [RFC006](rfc/RFC006_protocol-rework.md) defines the shared contracts.
@@ -161,7 +161,7 @@ verify each contact and deployment again and issue new invitations.
 There is no import or upgrade path.
 
 Persistent profiles require a nonempty passphrase. Saving it in the OS
-keychain is optional. The [built-in engine](../internal/engine/v3.go)
+keychain is optional. The [built-in engine](../internal/engine/store.go)
 checks format and identity before writable reopen. Creation is exclusive.
 Incognito uses a separate in-memory identity. A failed reopen cannot
 create a replacement profile.

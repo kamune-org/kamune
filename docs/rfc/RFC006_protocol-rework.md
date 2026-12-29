@@ -669,7 +669,7 @@ Never expose session secrets through this interface. This choice requires
 no negotiation and leaves the wire format and verification rules unchanged.
 
 Applications decide whether to discard, retain or export signed messages.
-The default [chat history](../../pkg/client/v3_history_integration.go)
+The default [chat history](../../pkg/client/history.go)
 stores ordinary local records without signed envelopes. Verification
 requires no persistent history.
 

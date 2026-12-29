@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import ComparisonText from '../../src/lib/v3/ComparisonText.svelte';
+  import ComparisonText from '../../src/lib/ComparisonText.svelte';
   import { difference, summary, type Pair, type Result } from './scoring';
 
   let { cases }: { cases: Pair[] } = $props();
