@@ -61,14 +61,19 @@ func TestDomains(t *testing.T) {
 	a.Len(labels, 66)
 	a.Len(names, len(labels))
 	a.Len(prefixes, len(labels))
-	seen := make(map[string]bool)
+	var seen []string
 	for i, l := range labels {
 		a.Equal(names[i], string(l))
 		p := l.Prefix()
 		a.Equal(prefixes[i], hex.EncodeToString(p), l)
 		a.Equal(len(l), int(p[0]))
-		a.False(seen[string(p)], l)
-		seen[string(p)] = true
+		// All framed domains, including the signing contexts, must be
+		// prefix-free across roles and protocols.
+		for _, other := range seen {
+			a.False(strings.HasPrefix(string(p), other), l)
+			a.False(strings.HasPrefix(other, string(p)), l)
+		}
+		seen = append(seen, string(p))
 
 		// Retired peer, relay, broker and token families, and the
 		// unchanged UDP path, must stay outside the registry.

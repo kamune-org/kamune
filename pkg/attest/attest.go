@@ -1,5 +1,5 @@
-// Package attest defines the hybrid public identity and signature
-// contexts shared by peers and deployments.
+// Package attest defines the hybrid public identity shared by peers
+// and deployments.
 package attest
 
 import (
