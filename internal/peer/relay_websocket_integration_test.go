@@ -74,6 +74,7 @@ func privateWebSockets(t testing.TB) (*liveRelay, *liveRelay) {
 		t.Cleanup(server.Close)
 		address, err := serviceaddr.Parse("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", serviceaddr.Relay, serviceaddr.Manual)
 		a.NoError(err)
+		r.client.AccessEndpoint = address.Key()
 		r.target = engine.V3TestRelayTarget{Address: address, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 		return r
 	}

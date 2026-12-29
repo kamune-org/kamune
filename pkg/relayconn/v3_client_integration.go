@@ -25,6 +25,9 @@ import (
 type V3TestClient struct {
 	Certificate *x509.Certificate
 	Access      relayleg.V3TestAccess
+	// Local authorization for this credential, never learned from a
+	// handshake, imported link, saved route or deployment fingerprint.
+	AccessEndpoint serviceaddr.Key
 }
 
 type V3TestRefusalError struct{ Reason relaywire.Reason }
@@ -38,12 +41,24 @@ var (
 	ErrV3Outcome     = errors.New("relay registration outcome unknown")
 )
 
+// Check validates the local policy before starting a client. The
+// actual route is checked again for every carrier, including retries.
+func (c V3TestClient) Check() error {
+	if c.AccessEndpoint.Transport() == serviceaddr.UDP {
+		return serviceaddr.ErrEndpoint
+	}
+	return c.Access.CheckClient(c.AccessEndpoint != (serviceaddr.Key{}))
+}
+
 func (c V3TestClient) open(
 	ctx context.Context, key serviceaddr.Key,
 ) (relayleg.V3TestCarrier, error) {
 	var zero relayleg.V3TestCarrier
-	if err := c.Access.Check(); err != nil {
+	if err := c.Check(); err != nil {
 		return zero, err
+	}
+	if c.AccessEndpoint != (serviceaddr.Key{}) && c.AccessEndpoint != key {
+		return zero, serviceaddr.ErrEndpoint
 	}
 	u, err := url.Parse(key.String())
 	if err != nil {

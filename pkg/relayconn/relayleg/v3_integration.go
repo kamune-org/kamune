@@ -22,6 +22,15 @@ type V3TestAccess = ServiceAccess
 type V3TestRecords = ServiceRecords
 type V3TestCarrier ServiceCarrier
 
+// Unscoped access is allowed only when explicitly configured public.
+func (a ServiceAccess) CheckClient(scoped bool) error {
+	mode, err := a.mode()
+	if err != nil || mode == v3Private && !scoped {
+		return errV3Access
+	}
+	return nil
+}
+
 func V3TestPublic() V3TestAccess { return PublicAccess() }
 
 func V3TestPrivate(key string) (V3TestAccess, error) {

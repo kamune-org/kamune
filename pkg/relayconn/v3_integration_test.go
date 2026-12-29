@@ -98,6 +98,7 @@ func (r testRelay) endpoint(t *testing.T, scheme string) (V3TestClient, engine.V
 	}
 	addr, err := serviceaddr.Parse(address, serviceaddr.Relay, serviceaddr.Manual)
 	a.NoError(err)
+	c.AccessEndpoint = addr.Key()
 	return c, engine.V3TestRelayTarget{Address: addr, Installation: servicepin.Installation{1}, Mode: relaywire.Create}
 }
 
@@ -302,4 +303,42 @@ func TestV3RelayCancelAccept(t *testing.T) {
 	}
 	_, err = l.Share()
 	a.Error(err)
+}
+
+func TestV3RelayAccessEndpoint(t *testing.T) {
+	a := require.New(t)
+	key := func(raw string) serviceaddr.Key {
+		k, err := serviceaddr.ParseKey(raw)
+		a.NoError(err)
+		return k
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // A missed check would reach transport setup with a canceled context.
+	allowed := key("wss://relay.example:443/a")
+	for _, private := range []bool{false, true} {
+		r := newTestRelay(t, private)
+		c := V3TestClient{Access: r.access}
+		if private {
+			a.Error(c.Check())
+			_, err := c.open(ctx, allowed)
+			a.Error(err)
+			a.NotErrorIs(err, context.Canceled)
+		} else {
+			a.NoError(c.Check())
+		}
+		c.AccessEndpoint = key("udp://relay.example:443")
+		a.ErrorIs(c.Check(), serviceaddr.ErrEndpoint)
+		c.AccessEndpoint = allowed
+		a.NoError(c.Check())
+		for _, other := range []string{
+			"ws://relay.example:443/a", "wss://relay.example:443/b",
+			"wss://relay.example:444/a", "wss://other.example:443/a",
+		} {
+			_, err := c.open(ctx, key(other))
+			a.ErrorIs(err, serviceaddr.ErrEndpoint, other)
+		}
+		c.Access.Close()
+		a.Error(c.Check())
+	}
+	a.Error((V3TestClient{AccessEndpoint: allowed}).Check())
 }
