@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "bindings:v3": "cd .. && wails3 generate bindings -clean=true -time-type=Date -ts -f=-tags=kamune_v3_integration -d frontend/tests/dist/bindings",
+    "check:v3": "npm run bindings:v3 && svelte-check --tsconfig tests/window/tsconfig.json && vite build --config tests/window/vite.config.js",
     "trial": "node tests/comparison/build.mjs",
     "build:dev": "vite build --minify false --mode development",
     "build": "vite build",

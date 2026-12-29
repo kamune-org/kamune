@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kamune-org/kamune/cmd/bus/internal/window"
 	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/pkg/client"
@@ -164,7 +165,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 			br, err := b.Submit(choice.ID, pass, false, false)
 			a.NoError(err)
 			pool.Install(b.profiles)
-			var sel V3Choice
+			var sel window.V3Choice
 			d.call("open_storage", args{"mode": mode, "path": filepath.Join(dir, "daemon")}, "response", &sel)
 			var dr client.V3Ready
 			d.call("submit_passphrase", args{"selection_id": sel.ID, "passphrase": pass,
@@ -232,7 +233,7 @@ func pairedWorkflow(t *testing.T, binary, service string) {
 					"deployment": base64.StdEncoding.EncodeToString(raw), "issue": false, "expires": 0, "allow_private_peers": false, "link": link}, "response", &question)
 				a.Equal(br.OwnFingerprint, question.Inviter)
 				d.call("confirm_invitation", args{"profile_id": dp, "request_id": question.ID, "accepted": true}, "response", &dh)
-				var comparison V3Comparison
+				var comparison window.V3Comparison
 				d.read("verify_peer", &comparison)
 				a.Equal(br.OwnFingerprint, comparison.Peer)
 				d.call("verify_response", args{"request_id": comparison.ID, "accepted": true}, "response", nil)

@@ -7,7 +7,7 @@
     onReady,
   }: {
     service: V3Service;
-    onReady: (result: Ready, saveFailed: boolean) => void;
+    onReady: (result: Ready, saveFailed: boolean, mode: Mode) => void;
   } = $props();
   let mode = $state<Mode>('reopen');
   let path = $state('');
@@ -52,7 +52,7 @@
       const save = !saved && remember;
       const result = await service.Submit(choice.selection_id, saved ? '' : pass, saved, save);
       choice = undefined;
-      if (!closed) onReady(result, save && !result.saved);
+      if (!closed) onReady(result, save && !result.saved, mode);
     } catch (err) {
       error = String(err);
       if (mode === 'incognito') choice = undefined;

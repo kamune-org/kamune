@@ -33,8 +33,8 @@ export type History = {
     peer_fingerprint: string;
     archived: boolean;
     messages: {
-      stored: string;
-      sent: string;
+      stored: Date;
+      sent: Date;
       data: string | number[];
       owner: number;
       local: boolean;
@@ -45,7 +45,7 @@ export type History = {
 export type Rotation = {
   changed: boolean;
   reopen: boolean;
-  keychain: 'saved' | 'removed' | 'failed' | 'unchanged';
+  keychain: string;
 };
 
 export type Chat = { profile_id: string; contact_id: string; chat_id: string; address: string };
@@ -183,6 +183,5 @@ export interface V3Service {
   Select(mode: Mode, path: string): Promise<Choice>;
   Submit(id: string, passphrase: string, saved: boolean, remember: boolean): Promise<Ready>;
   Cancel(id: string): Promise<void>;
-  NextComparison(): Promise<Comparison>;
   AnswerComparison(id: string, accepted: boolean): Promise<void>;
 }

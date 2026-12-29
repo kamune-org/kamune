@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { V3Service } from './storage';
 
-  let { service, profile }: { service: V3Service; profile: string } = $props();
+  let { service, profile, reopen }: { service: V3Service; profile: string; reopen: () => void } =
+    $props();
   let pending = $state(false);
   let locked = $state(false);
   let status = $state('');
@@ -24,7 +25,7 @@
       const result = await service.ChangePassphrase(profile, old, next, data.has('save'));
       locked = result.reopen;
       status = 'Passphrase changed.';
-      if (locked) status += ' Reopen this profile with the new passphrase.';
+      if (locked) reopen();
       if (result.keychain === 'saved') status += ' Saved to the OS keychain.';
       else if (result.keychain === 'removed')
         status += ' No passphrase is saved in the OS keychain.';

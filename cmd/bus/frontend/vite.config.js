@@ -28,7 +28,7 @@ const csp = [
 
 // contentSecurityPolicy puts csp first in the head of the built page. The
 // dev server's page goes without it, so that Vite's hot reload works.
-function contentSecurityPolicy() {
+export function contentSecurityPolicy() {
   return {
     name: 'bus-content-security-policy',
     apply: 'build',

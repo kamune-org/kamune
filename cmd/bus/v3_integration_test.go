@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/kamune-org/kamune/cmd/bus/internal/window"
 	"github.com/kamune-org/kamune/internal/clienttest"
 	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
@@ -22,7 +23,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/relayconn"
 )
 
-func testV3Service(t *testing.T, ctx context.Context) *V3Service {
+func testV3Service(t *testing.T, ctx context.Context) *v3Session {
 	t.Helper()
 	a := require.New(t)
 	v, err := newV3Service(ctx, relayconn.V3TestClient{})
@@ -80,7 +81,7 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	open := func(ref byte) (*V3Service, client.V3Ready, *peer.V3TestApplication) {
+	open := func(ref byte) (*v3Session, client.V3Ready, *peer.V3TestApplication) {
 		v := testV3Service(t, ctx)
 		s, err := v.Select("incognito", "")
 		a.NoError(err)
@@ -102,13 +103,13 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	x, y := make(chan result, 1), make(chan result, 1)
 	go func() { c, err := listen.Accept(ctx, ln); y <- result{c, err} }()
 	go func() { c, err := dial.Dial(ctx, addr); x <- result{c, err} }()
-	first, err := left.NextComparison()
+	first, err := window.Comparison(left.profiles.Next(ctx))
 	a.NoError(err)
 	a.Equal("01000000000000000000000000000000", first.Contact)
 	a.Equal(own.OwnFingerprint, first.Own)
 	a.Equal(other.OwnFingerprint, first.Peer)
 	a.NoError(left.AnswerComparison(first.ID, true))
-	second, err := right.NextComparison()
+	second, err := window.Comparison(right.profiles.Next(ctx))
 	a.NoError(err)
 	a.Equal(first.Peer, second.Own)
 	a.Equal(first.Own, second.Peer)
@@ -271,7 +272,7 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 func TestV3EnglishFingerprints(t *testing.T) {
 	a := require.New(t)
 	clienttest.CheckFingerprints(t, func(q peerprompt.Question) {
-		got, err := comparison(q, nil)
+		got, err := window.Comparison(q, nil)
 		a.NoError(err)
 		a.Equal(q.Own, got.Own)
 		a.Equal(q.Peer, got.Peer)

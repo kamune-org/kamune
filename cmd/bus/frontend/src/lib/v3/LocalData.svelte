@@ -8,12 +8,21 @@
     service,
     profile,
     persistent,
-  }: { service: V3Service; profile: string; persistent: boolean } = $props();
+    revision,
+    reopen,
+  }: {
+    service: V3Service;
+    profile: string;
+    persistent: boolean;
+    revision: number;
+    reopen: () => void;
+  } = $props();
   let settings = $state<Settings>();
   let history = $state<History>();
   let warning = $state('');
   let status = $state('');
   let busy = $state(false);
+  let refresh = $state(0);
 
   function decode(data: string | number[]) {
     const bytes =
@@ -28,16 +37,14 @@
     const api = service;
     let closed = false;
     settings = undefined;
-    history = undefined;
     busy = false;
     status = '';
     warning = '';
-    void Promise.all([api.Settings(selected), api.History(selected)])
-      .then(([prefs, h]) => {
+    void api
+      .Settings(selected)
+      .then((prefs) => {
         if (closed) return;
         settings = prefs;
-        history = h;
-        if (h.warning) warning = h.warning;
       })
       .catch(() => {
         if (!closed) status = 'Could not load this profile.';
@@ -48,6 +55,28 @@
         if (!closed) warning = code;
       })
       .catch(() => {});
+    return () => {
+      closed = true;
+    };
+  });
+
+  // Discard the earlier snapshot on replacement or return from chat.
+  // Keep just one wait for history warnings per open profile.
+  $effect(() => {
+    void revision;
+    void refresh;
+    let closed = false;
+    history = undefined;
+    void service
+      .History(profile)
+      .then((h) => {
+        if (closed) return;
+        history = h;
+        if (h.warning) warning = h.warning;
+      })
+      .catch(() => {
+        if (!closed) status = 'Could not refresh history.';
+      });
     return () => {
       closed = true;
     };
@@ -99,6 +128,7 @@
   {/if}
   <p role="status">{status}</p>
   <h2>Saved conversations</h2>
+  <button onclick={() => refresh++}>Refresh history</button>
   {#if warning}
     <p role="alert">
       {warning === 'history_full' ? 'History is full. ' : ''}Some new messages could not be saved.
@@ -117,7 +147,7 @@
           {#if i > 0 && thread.messages[i - 1]?.owner !== m.owner}<p>Conversation continued</p>{/if}
           <p>
             <strong>{m.local ? 'You' : 'Peer'}</strong> ·
-            <time datetime={m.stored}>{new Date(m.stored).toLocaleString()}</time>
+            <time datetime={m.stored.toISOString()}>{m.stored.toLocaleString()}</time>
           </p>
           <p dir="auto">{decode(m.data)}</p>
         {/each}
@@ -127,7 +157,7 @@
 </section>
 
 {#if persistent}
-  {#key profile}<Passphrase {service} {profile} />{/key}
+  {#key profile}<Passphrase {service} {profile} {reopen} />{/key}
 {/if}
 
 <style>
