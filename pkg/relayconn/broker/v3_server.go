@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -52,6 +53,13 @@ func Serve(ctx context.Context, pc *net.UDPConn,
 	if !ok || local.Addr().IsUnspecified() || pc.RemoteAddr() != nil {
 		return errV3Source
 	}
+	return servePacketsV3(ctx, pc, local, signer, lease)
+}
+
+func servePacketsV3(
+	ctx context.Context, pc net.PacketConn, local netip.AddrPort,
+	signer peercred.BrokerSigner, lease time.Duration,
+) error {
 	setup, cfg, limits := serviceCapsV3()
 	cfg.lease.interval = lease
 	s, err := setupWithRegistryV3(clock.Real(), local,

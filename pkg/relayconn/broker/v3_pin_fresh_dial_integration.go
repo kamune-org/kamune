@@ -168,3 +168,17 @@ func knownDialResultV3(t v3Terminal) bool {
 	}
 	return false
 }
+
+func retryRegisterV3(state v3HandleState) bool {
+	t := state.end
+	if state.available || state.expired || state.canceled || !t.complete ||
+		t.request != v3Register || t.response != v3Refused ||
+		t.cause != errV3Denied { //nolint:errorlint // A joined failure is never definitive.
+		return false
+	}
+	switch t.reason {
+	case v3Busy, v3Unavailable, v3Capacity, v3Quota:
+		return true
+	}
+	return false
+}

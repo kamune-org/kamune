@@ -152,3 +152,25 @@ func (a *pinLaunchV3) dialPair() (peer.V3TestBrokerStream, error) {
 	_ = a.p.driver.endpoint.Close()
 	return zero, err
 }
+
+func (a *pinLaunchV3) openPair(ctx context.Context) (peer.V3TestBrokerStream, error) {
+	// Use the pending peer's child, including shutdown of its owner.
+	a.ctx = ctx
+	if a.v.response.role == v3Listen {
+		return a.acceptPair()
+	}
+	return a.dialPair()
+}
+
+// A refusal before dispatch still spends the launch. Once claimed,
+// only the selected path driver may release its job and socket.
+func (a *pinLaunchV3) dropUnusedPair() {
+	if !a.pair.claimed.CompareAndSwap(false, true) {
+		return
+	}
+	a.pair.retire()
+	if a.v.response.role == v3Dial {
+		_ = a.p.driver.endpoint.Close()
+	}
+	a.done()
+}

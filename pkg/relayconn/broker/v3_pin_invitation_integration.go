@@ -195,6 +195,10 @@ func (p *pinnedV3) startOrder(ctx context.Context, imported *engine.V3TestBroker
 // approval to withdraw revokes sharing immediately. A lease ending
 // before the delivery wait leaves only match correlation.
 func (p *pinnedV3) share(h *v3Handle) (string, uint64, error) {
+	return p.offer(h, true)
+}
+
+func (p *pinnedV3) offer(h *v3Handle, release bool) (string, uint64, error) {
 	o := p.owner
 	c := o.c
 	c.mu.Lock()
@@ -230,9 +234,13 @@ func (p *pinnedV3) share(h *v3Handle) (string, uint64, error) {
 		return "", 0, errV3Trust
 	}
 	a := &r.assoc
-	text, err := s.link.Share(at, r.link, a.instance.value, a.expiry)
-	if err != nil {
-		return "", 0, err
+	var text string
+	if release {
+		var err error
+		text, err = s.link.Share(at, r.link, a.instance.value, a.expiry)
+		if err != nil {
+			return "", 0, err
+		}
 	}
 	now, err := o.authorize(at, c.active)
 	if err != nil {

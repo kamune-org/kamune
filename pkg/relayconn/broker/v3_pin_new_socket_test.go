@@ -15,53 +15,8 @@ import (
 	"github.com/kamune-org/kamune/pkg/attest"
 )
 
-// Confine this network to pre-bound udp4 loopback sockets.
-// Simulate fixed external endpoints with documentation addresses.
-// Every datagram still traverses the kernel. The normal policy, including
-// rejection of an actual loopback Match, remains in force above this.
-type nativePeerSocketV3 struct {
-	net.PacketConn
-	local   netip.AddrPort
-	in, out map[netip.AddrPort]netip.AddrPort
-}
-
 func nativePeerSocketsV3(t testing.TB, extra ...netip.AddrPort) map[netip.AddrPort]net.PacketConn {
-	t.Helper()
-	in, out := make(map[netip.AddrPort]netip.AddrPort), make(map[netip.AddrPort]netip.AddrPort)
-	pcs := make(map[netip.AddrPort]net.PacketConn)
-	for _, addr := range append([]netip.AddrPort{serverAddrV3, clientAddrV3, otherAddrV3}, extra...) {
-		pc := loopbackV3(t)
-		physical := addressOfV3(t, pc)
-		in[physical], out[addr] = addr, physical
-		pcs[addr] = &nativePeerSocketV3{PacketConn: pc, local: addr, in: in, out: out}
-	}
-	return pcs
-}
-
-func (s *nativePeerSocketV3) LocalAddr() net.Addr {
-	return net.UDPAddrFromAddrPort(s.local)
-}
-
-func (s *nativePeerSocketV3) WriteTo(raw []byte, to net.Addr) (int, error) {
-	addr, ok := udpAddressV3(to)
-	dst, known := s.out[addr]
-	if !ok || !known || !dst.Addr().IsLoopback() {
-		return 0, errV3Destination
-	}
-	return s.PacketConn.WriteTo(raw, net.UDPAddrFromAddrPort(dst))
-}
-
-func (s *nativePeerSocketV3) ReadFrom(raw []byte) (int, net.Addr, error) {
-	for {
-		n, from, err := s.PacketConn.ReadFrom(raw)
-		if err != nil {
-			return n, nil, err
-		}
-		src, ok := udpAddressV3(from)
-		if addr, known := s.in[src]; ok && known {
-			return n, net.UDPAddrFromAddrPort(addr), nil
-		}
-	}
+	return V3TestSockets(t, append([]netip.AddrPort{serverAddrV3, clientAddrV3, otherAddrV3}, extra...)...)
 }
 
 type savedNewPeerV3 struct {

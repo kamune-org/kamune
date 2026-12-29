@@ -30,6 +30,7 @@ type V3TestConn struct {
 	readEnd, writeEnd, at, cutoff time.Time
 	ttl, session                  time.Duration
 	mu, writeMu                   sync.Mutex
+	expiry                        uint64
 	accepted, writing             bool
 }
 
@@ -44,6 +45,7 @@ func newV3TestConn(
 		ctx: ctx, cancel: cancel, records: r, grant: g, lost: lost,
 		in:    make(chan []byte, 8),
 		ready: make(chan struct{}), changed: make(chan struct{}),
+		expiry:  ack.Expiry,
 		ttl:     time.Duration(ack.TTL) * time.Second,
 		session: time.Duration(ack.SessionTTL) * time.Second,
 	}
@@ -65,6 +67,10 @@ func newV3TestConn(
 	}()
 	go c.pump()
 	return c
+}
+
+func (c *V3TestConn) InvitationExpiry() uint64 {
+	return c.expiry
 }
 
 func (c *V3TestConn) TTL() time.Duration        { return c.ttl }
