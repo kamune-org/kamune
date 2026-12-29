@@ -115,6 +115,62 @@ func examples() []operationCase {
 	}
 }
 
+// RFC011 §3.2 and RFC006 §12.2 describe what a passive observer
+// can infer from protected datagrams, including the shared channel.
+func TestRegistrationVisibility(t *testing.T) {
+	_, client, service := pairRecords(t, testLimits())
+	for i, tc := range []struct {
+		name                          string
+		role, use                     byte
+		register, registered, matched int
+	}{
+		{"reusable listen", roleListen, useReusable, 105, 97, 116},
+		{"reusable dial", roleDial, useReusable, 105, 97, 116},
+		{"one-time listen", roleListen, useOnce, 121, 121, 140},
+		{"one-time dial", roleDial, useOnce, 137, 121, 140},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := require.New(t)
+			id := uint64(i + 1)
+			tuple := opTuple{id, 1, id}
+			rid := routingID{value: [32]byte{byte(id)}}
+			ref := registrationRef{value: [16]byte{byte(id)}}
+			join := operation{kind: opRegister, opTuple: tuple, role: tc.role, use: tc.use, rid: rid}
+			grant := operation{kind: opRegistered, opTuple: tuple, ref: ref, self: clientAddr, lease: 60}
+			match := operation{kind: opMatched, opTuple: tuple, role: tc.role, ref: ref,
+				self: clientAddr, peer: otherAddr, match: matchID{value: [16]byte{byte(id + 4)}}}
+			if tc.use == useOnce {
+				join.created, join.expiry = 1800000000, 1800000600
+				grant.instance = instanceID{value: [16]byte{byte(id + 8)}}
+				grant.expiry = join.expiry
+				match.instance, match.expiry = grant.instance, grant.expiry
+				if tc.role == roleDial {
+					join.instance = grant.instance
+				}
+			}
+			check := func(op operation, direction byte, size int) {
+				t.Helper()
+				from, to := client, service
+				if direction == s2C {
+					from, to = to, from
+				}
+				body, err := op.encode(direction, tc.use)
+				a.NoError(err)
+				packet := seal(t, from, body)
+				a.Len(packet, size)
+				a.Equal(client.ch.id[:], packet[6:22])
+				for _, field := range [][]byte{rid.value[:], ref.value[:], match.match.value[:], grant.instance.value[:]} {
+					a.False(bytes.Contains(packet, field), "clear registration identifier")
+				}
+				opened(t, to, packet, body)
+			}
+			check(join, c2S, tc.register)
+			check(grant, s2C, tc.registered)
+			check(match, s2C, tc.matched)
+		})
+	}
+}
+
 func TestOperationLengths(t *testing.T) {
 	for _, tc := range examples() {
 		t.Run(tc.name, func(t *testing.T) {

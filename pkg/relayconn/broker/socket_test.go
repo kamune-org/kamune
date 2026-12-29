@@ -188,6 +188,19 @@ func TestEndpointLoopback(t *testing.T) {
 		servers[i].close()
 	}
 	left, right := endpoints[0].PacketConn(), endpoints[2].PacketConn()
+	// Check the native UDP reader before delivering the next path
+	// datagram. A truncated packet must not reach either queue.
+	other := loopback(t)
+	before := endpoints[2].stats()
+	for _, size := range []int{1501, 8192} {
+		n, err := other.WriteTo(make([]byte, size), right.LocalAddr())
+		a.NoError(err)
+		a.Equal(size, n)
+	}
+	a.Eventually(func() bool {
+		return endpoints[2].stats().oversize == before.oversize+2
+	}, 3*time.Second, time.Millisecond)
+	a.Equal(before.readErrors, endpoints[2].stats().readErrors)
 	a.NoError(right.SetReadDeadline(time.Now().Add(5 * time.Second)))
 	_, err := left.WriteTo([]byte{0}, right.LocalAddr())
 	a.NoError(err)
