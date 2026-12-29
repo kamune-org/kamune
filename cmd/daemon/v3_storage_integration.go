@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/zalando/go-keyring"
 
@@ -17,10 +18,12 @@ import (
 // Test dispatcher for the v3 stdio contract. No fallback to the v2
 // handler, including on malformed input or an unsuccessful unlock.
 type v3Daemon struct {
-	d        *Daemon
-	storage  *client.V3Client
-	watching string
-	mu       sync.Mutex
+	d          *Daemon
+	storage    *client.V3Client
+	watching   string
+	shutdownID ID
+	pumps      sync.WaitGroup
+	mu         sync.Mutex
 }
 
 func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
@@ -67,12 +70,18 @@ func (v *v3Daemon) handleLine(line []byte) {
 	fields := map[string]any{
 		"type": &cmd.Type, "id": &cmd.ID, "cmd": &cmd.CMD, "params": &cmd.Params,
 	}
-	if len(line) > maxScanTokenSize || !v3Fields(line, fields) ||
+	if len(line) > maxScanTokenSize || !utf8.Valid(line) ||
+		!v3Fields(line, fields) ||
 		len(fields) != 0 || cmd.Type != "cmd" || cmd.ID == "" {
 		v.d.emitError("", "invalid_json", "invalid v3 command")
 		return
 	}
 	switch cmd.CMD {
+	case CmdShutdown:
+		if v3Fields(cmd.Params, map[string]any{}) {
+			v.shutdownID = cmd.ID
+			return
+		}
 	case CmdOpenStorage:
 		var p v3OpenParams
 		params := map[string]any{"mode": &p.Mode, "path": &p.Path}
@@ -151,18 +160,33 @@ func (v *v3Daemon) open(id ID, p v3OpenParams) {
 func (v *v3Daemon) submit(id ID, p v3SubmitParams) {
 	pass := []byte(p.Passphrase)
 	defer clear(pass)
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	ready, err := v.storage.Submit(p.ID, pass, p.Use, p.Save)
 	if err != nil {
 		v.fail(id, err)
 		return
 	}
 	v.d.emit(EvtReady, id, ready)
-	go func() {
-		code, err := v.storage.WaitHistoryWarning(v.d.ctx, p.ID)
+	profile := v.storage.Active()
+	v.pumps.Go(func() {
+		code, err := v.storage.WaitHistoryWarning(v.d.ctx, ready.ProfileID)
 		if err == nil {
-			v.d.emit("history_warning", "", v3HistoryWarning{p.ID, code})
+			v.publish(profile, func() {
+				v.d.emit("history_warning", "", v3HistoryWarning{ready.ProfileID, code})
+			})
 		}
-	}()
+	})
+}
+
+// An event can already be in hand when a profile switch starts.
+// Serialize the final check and write with publication of ready.
+func (v *v3Daemon) publish(profile *client.V3Profile, send func()) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.d.ctx.Err() == nil && v.storage.Active() == profile {
+		send()
+	}
 }
 
 type v3HistoryWarning struct {
@@ -258,6 +282,8 @@ func (v *v3Daemon) changePassphrase(cmd Command) {
 	old, next := []byte(p.Old), []byte(p.New)
 	defer clear(old)
 	defer clear(next)
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	result, err := v.storage.ChangePassphrase(p.ProfileID, old, next, p.Save)
 	if err != nil {
 		code := "rotation_failed"

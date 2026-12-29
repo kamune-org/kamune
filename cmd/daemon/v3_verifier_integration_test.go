@@ -122,8 +122,7 @@ func newV3App(t *testing.T, relay relayconn.V3TestClient) *v3App {
 	a.NoError(err)
 	v := &v3App{service: service, output: out}
 	v.stop = sync.OnceFunc(func() {
-		d.cancel()
-		a.NoError(service.storage.Close())
+		a.NoError(service.close())
 	})
 	t.Cleanup(v.stop)
 	return v

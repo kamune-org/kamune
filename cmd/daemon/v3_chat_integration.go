@@ -196,29 +196,30 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 // to one connection. Neither reader occupies the stdio command loop.
 func (v *v3Daemon) watch(h client.V3ChatHandle) {
 	v.mu.Lock()
+	profile := v.storage.Active()
 	if v.watching != h.ProfileID {
 		v.watching = h.ProfileID
-		go func() {
+		v.pumps.Go(func() {
 			for {
 				q, err := v.storage.NextFor(v.d.ctx, h.ProfileID)
 				if err != nil {
 					return
 				}
-				v.emitQuestion(q)
+				v.publish(profile, func() { v.emitQuestion(q) })
 			}
-		}()
+		})
 	}
 	v.mu.Unlock()
-	go func() {
+	v.pumps.Go(func() {
 		for {
 			e, err := v.storage.NextChat(v.d.ctx, h.ProfileID, h.ChatID)
 			if err != nil {
 				return
 			}
-			v.d.emit("chat_update", "", e)
+			v.publish(profile, func() { v.d.emit("chat_update", "", e) })
 			if e.Terminal() {
 				return
 			}
 		}
-	}()
+	})
 }

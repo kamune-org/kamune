@@ -39,7 +39,7 @@ func TestV3StdioPeer(t *testing.T) {
 	defer d.cancel()
 	v, err := d.v3Client(relayconn.V3TestClient{Access: access})
 	a.NoError(err)
-	defer func() { a.NoError(v.storage.Close()) }()
+	defer func() { a.NoError(v.close()) }()
 	var installed bool
 	for reader.Scan() {
 		if len(reader.Bytes()) == 0 {
