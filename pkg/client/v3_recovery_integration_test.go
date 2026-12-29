@@ -11,7 +11,7 @@ import (
 	"github.com/kamune-org/kamune/pkg/client"
 )
 
-func (m *managedChat) revoke(t *testing.T) {
+func (m *managedChat) revoke(t testing.TB) {
 	t.Helper()
 	a := require.New(t)
 	q, err := m.c.BeginRevoke(m.h.ProfileID, m.h.ContactID)
@@ -19,7 +19,7 @@ func (m *managedChat) revoke(t *testing.T) {
 	a.NoError(m.c.ConfirmRevoke(m.h.ProfileID, q.ID, true))
 }
 
-func openCheck(t *testing.T, x, y *managedChat, left, right string) {
+func openCheck(t testing.TB, x, y *managedChat, left, right string) {
 	t.Helper()
 	request := func(m *managedChat, purpose, addr string, listen bool) {
 		m.h = m.ui.Open(client.V3ChatRequest{ProfileID: m.h.ProfileID, ContactID: m.h.ContactID,

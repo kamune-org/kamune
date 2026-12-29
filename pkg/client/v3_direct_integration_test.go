@@ -15,18 +15,25 @@ import (
 
 func pairedClients(t *testing.T) (managedChat, managedChat) {
 	t.Helper()
-	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
 	b, bus := endpoint(t, ctx, client.Bus)
 	d, daemon := endpoint(t, ctx, client.Daemon)
 	x, y := managedChat{c: b, ui: bus}, managedChat{c: d, ui: daemon}
+	pairTCP(t, &x, &y)
+	return x, y
+}
+
+func pairTCP(t testing.TB, x, y *managedChat) string {
+	t.Helper()
+	a := require.New(t)
 	x.open("127.0.0.1:0", true, false)
 	y.open(x.h.Address, false, false)
 	y.ui.Verify()
 	x.ui.Verify()
-	x.next(t, "new")
-	y.next(t, "new")
+	id := x.next(t, "new").SessionID
+	a.NotEmpty(id)
+	a.Equal(id, y.next(t, "new").SessionID)
 	a.NoError(x.command("pair", ""))
 	a.NoError(x.command("approve_pair", x.next(t, "pair_request").RequestID))
 	a.NoError(y.command("approve_pair", y.next(t, "pair_request").RequestID))
@@ -34,7 +41,7 @@ func pairedClients(t *testing.T) (managedChat, managedChat) {
 	y.next(t, "paired")
 	a.NoError(x.command("close", ""))
 	y.next(t, "closed")
-	return x, y
+	return id
 }
 
 func (m managedChat) udpRequest() client.V3DirectUDPRequest {

@@ -1,5 +1,5 @@
 ---
-name: V3 storage
+name: V3 storage and clients
 
 "on":
   push:
@@ -11,15 +11,17 @@ permissions:
 
 jobs:
   native:
-    name: Storage on ${{ matrix.os }}
+    name: V3 integration on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 50
     env:
       CGO_ENABLED: '1'
+      # Legacy client tests assume Unix permission bits and chmod.
+      CLIENT_TESTS: ${{ startsWith(matrix.os, 'windows-') && '^TestV3' || '.' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -39,65 +41,90 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Add-Content -Path $env:GITHUB_PATH -Value $bin
-      - name: Run native storage tests under the race detector
-        run: |
-          go version
-          go test -race -count=1 -v -run '^TestV3' ./internal/engine
-      - name: Check deployment pins and invitation endpoints
-        run: >-
-          go test -race -count=1 ./internal/servicepin
-          ./internal/serviceaddr ./internal/invitation ./internal/brokerrid
-      - name: Check durable transitions and UDP admission
-        run: go test -race -count=1 ./internal/peerstate ./internal/udppath
-      - name: Check native relay and broker exchanges and frozen vectors
-        run: >-
-          go test -race -count=1 -run '^(TestV3|FuzzV3)'
-          ./pkg/relayconn/relayleg ./pkg/relayconn/broker
-      - name: Check locked passphrase rotation and crash recovery
-        run: >-
-          go test -race -count=1 -v -tags kamune_v3_integration
-          -run '^TestV3Rotation' ./internal/engine
-      - name: Check protected broker registrations and trust
-        run: >-
-          go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile|Client|Replacement)' ./internal/engine
-          ./internal/invitation ./pkg/relayconn/broker
-      - name: Check peer ownership against both backends
-        run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
-      - name: Check relay deployment and live application workflows
+      - name: Check native storage, protocol vectors and client workflows
+        run: go test -race -count=1 -timeout 20m -tags kamune_v3_integration ./...
+      - name: Check relay and broker deployments
         working-directory: cmd/relay
+        run: go test -race -count=1 -tags kamune_v3_integration ./...
+      - name: Check terminal storage, pairing and peer verification
+        working-directory: cmd/tui
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          . ./internal/config ./internal/deployment ./run
-      - name: Check scoped peer comparison deadlines
-        run: go test -race -count=1 ./internal/peerprompt
-      - name: Check client storage, profile switches and legacy refusal
-        run: go test -race -count=1 -tags kamune_v3_integration ./pkg/client
-      - name: Check terminal storage and peer verification
-        working-directory: cmd/tui
-        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
+          -run '${{ env.CLIENT_TESTS }}' ./...
+      - name: Check daemon commands, schemas and peer verification
+        working-directory: cmd/daemon
+        run: >-
+          go test -race -count=1 -tags kamune_v3_integration
+          -run '${{ env.CLIENT_TESTS }}' ./...
       - name: Prepare embedded assets for Bus Go tests
         working-directory: cmd/bus
         shell: bash
         run: |
           mkdir -p frontend/dist
           touch frontend/dist/index.html
-      - name: Check Bus storage and peer verification
+      - name: Check Bus and persistent Bus-to-daemon workflows
         if: runner.os != 'Linux'
         working-directory: cmd/bus
-        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
+        run: >-
+          go test -race -count=1 -tags kamune_v3_integration
+          -run '${{ env.CLIENT_TESTS }}' ./...
       - name: Check Bus without GTK
         if: runner.os == 'Linux'
         working-directory: cmd/bus
         env:
           CGO_ENABLED: '0'
+        run: go test -count=1 -tags server,kamune_v3_integration ./...
+      - name: Vet all five integration modules
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          for module in . cmd/relay cmd/tui cmd/daemon cmd/bus; do
+            (cd "$module" && go vet -tags kamune_v3_integration ./...)
+          done
+      - name: Measure encrypted client workflows without race instrumentation
+        if: runner.os == 'macOS'
         run: >-
-          go test -count=1 -tags server,kamune_v3_integration
-          -run '^TestV3' .
-      - name: Check daemon storage and direct and relayed verification
-        working-directory: cmd/daemon
-        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
-      - name: Check live UDP chat and verifier capacity
-        run: >-
-          go test -race -count=1
-          -run '^TestUDP(EndToEnd|ExhaustionFromManySources)$' .
+          go test -tags kamune_v3_integration -run '^$'
+          -bench '^BenchmarkV3(Clients|ChatCapacity)$'
+          -benchmem -benchtime=3x ./pkg/client
+
+  window:
+    name: Bus bindings, comparison trial and invitation QR
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: cmd/bus
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: cmd/bus/go.mod
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Prepare Wails and frontend dependencies
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.23
+          mkdir -p frontend/dist
+          touch frontend/dist/index.html
+          npm ci --prefix frontend
+      - name: Check the shipping frontend separately
+        run: |
+          wails3 generate bindings -clean=true -time-type=Date
+          npm run check --prefix frontend
+          npm run build --prefix frontend
+      - name: Build the isolated integration window and offline study
+        working-directory: cmd/bus/frontend
+        run: |
+          npm run check:v3
+          npm run trial
+          node --test tests/*.test.*
+      - name: Verify generated method IDs and chat through Wails dispatch
+        run: |
+          go vet -tags kamune_v3_integration,kamune_v3_window ./...
+          go test -race -tags kamune_v3_integration,kamune_v3_window \
+            -run '^TestV3Window$' -count=1 .

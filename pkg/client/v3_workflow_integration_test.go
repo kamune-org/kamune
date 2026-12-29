@@ -27,6 +27,12 @@ func openProfile(t *testing.T, ctx context.Context, app uint8, store client.V3St
 	c, err := client.NewV3(ctx, app, relayconn.V3TestClient{}, client.V3Keychain{})
 	a.NoError(err)
 	t.Cleanup(func() { a.NoError(c.Close()) })
+	return c, selectProfile(t, ctx, c, store)
+}
+
+func selectProfile(t testing.TB, ctx context.Context, c *client.V3Client, store client.V3StorageRequest) clienttest.Adapter {
+	t.Helper()
+	a := require.New(t)
 	s, err := c.Select(store)
 	a.NoError(err)
 	var password []byte
@@ -35,7 +41,7 @@ func openProfile(t *testing.T, ctx context.Context, app uint8, store client.V3St
 	}
 	ready, err := c.Submit(s.ID(), password, false, false)
 	a.NoError(err)
-	return c, clienttest.Adapter{Ready: ready, Contact: strings.Repeat("0a", 16),
+	return clienttest.Adapter{Ready: ready, Contact: strings.Repeat("0a", 16),
 		Open: func(r client.V3ChatRequest) client.V3ChatHandle {
 			h, err := c.StartChat(r)
 			a.NoError(err)
@@ -107,7 +113,7 @@ func (m *managedChat) command(op, id string) error {
 	})
 }
 
-func (m *managedChat) next(t *testing.T, kind string) client.V3ChatEvent {
+func (m *managedChat) next(t testing.TB, kind string) client.V3ChatEvent {
 	t.Helper()
 	e := m.ui.Next(m.h)
 	require.New(t).Equal(kind, e.Kind)
