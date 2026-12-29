@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -220,4 +221,65 @@ func TestV3KeychainFailureLeavesStoreOpen(t *testing.T) {
 	a.NotEqual(ready.ProfileID, got.ProfileID)
 	a.Equal(ready.OwnFingerprint, got.OwnFingerprint)
 	a.Equal(1, calls)
+}
+
+func TestV3ClientRotationKeychain(t *testing.T) {
+	a := require.New(t)
+	var saves, deletes int
+	var account string
+	c := newClient(t, V3Keychain{
+		Set: func(s, key, pass string) error {
+			a.Equal(v3KeychainService, s)
+			a.NotEmpty(key)
+			a.Equal("first", pass)
+			account = key
+			saves++
+			return os.ErrPermission
+		},
+		Delete: func(s, key string) error {
+			a.Equal(v3KeychainService, s)
+			a.Equal(account, key)
+			deletes++
+			return os.ErrPermission
+		},
+	})
+	path := filepath.Join(t.TempDir(), "db")
+	choice, err := c.Select(V3StorageRequest{Mode: V3Create, Path: path})
+	a.NoError(err)
+	info, err := c.Submit(choice.ID(), []byte("old"), false, false)
+	a.NoError(err)
+	pending, err := c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	a.NoError(err)
+	_, err = c.ChangePassphrase(info.ProfileID, []byte("wrong"), []byte("first"), true)
+	a.ErrorIs(err, ErrV3Unlock)
+	a.Zero(saves)
+	a.Zero(deletes)
+	p := c.Active()
+	result, err := c.ChangePassphrase(info.ProfileID, []byte("old"), []byte("first"), true)
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+		a.Zero(saves)
+		a.Zero(deletes)
+		return
+	}
+	a.NoError(err)
+	a.Equal(V3Rotation{Changed: true, Keychain: "failed"}, result)
+	a.Same(p, c.Active())
+	_, err = pending.Unlock([]byte("first"))
+	a.ErrorIs(err, ErrV3Selection)
+	result, err = c.ChangePassphrase(info.ProfileID, []byte("first"), []byte("second"), false)
+	a.NoError(err)
+	a.Equal(V3Rotation{Changed: true, Keychain: "failed"}, result)
+	a.Equal(1, saves)
+	a.Equal(1, deletes)
+	reopen, err := c.Select(V3StorageRequest{Mode: V3Reopen, Path: path})
+	a.NoError(err)
+	fresh, err := reopen.Unlock([]byte("second"))
+	a.NoError(err)
+	a.Equal(p.Identity(), fresh.Identity())
+	inc, err := c.Select(V3StorageRequest{Mode: V3Incognito})
+	a.NoError(err)
+	active, err := c.Submit(inc.ID(), nil, false, false)
+	a.NoError(err)
+	_, err = c.ChangePassphrase(active.ProfileID, []byte("second"), []byte("third"), true)
+	a.ErrorIs(err, ErrV3Selection)
 }

@@ -23,6 +23,13 @@ type v3Daemon struct {
 func (d *Daemon) v3Client(relay relayconn.V3TestClient) (*v3Daemon, error) {
 	c, err := client.NewV3(d.ctx, client.Daemon, relay, client.V3Keychain{
 		Get: keyring.Get, Set: keyring.Set,
+		Delete: func(service, account string) error {
+			err := keyring.Delete(service, account)
+			if errors.Is(err, keyring.ErrNotFound) {
+				return nil
+			}
+			return err
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -80,6 +87,9 @@ func (v *v3Daemon) handleLine(line []byte) {
 			v.submit(cmd.ID, p)
 			return
 		}
+	case CmdChangePassphrase:
+		v.changePassphrase(cmd)
+		return
 	case "get_history", "get_settings", "set_settings":
 		v.localData(cmd)
 		return
@@ -212,6 +222,46 @@ func (v *v3Daemon) localData(cmd Command) {
 	}
 	if err != nil {
 		v.d.emitError(cmd.ID, "profile_unavailable", "check the selected profile")
+		return
+	}
+	v.d.emit(EvtResponse, cmd.ID, result)
+}
+
+type v3RotateParams struct {
+	ProfileID string `json:"profile_id"`
+	Old       string `json:"old_passphrase"`
+	New       string `json:"new_passphrase"`
+	Save      bool   `json:"save_to_keychain"`
+}
+
+func (v *v3Daemon) changePassphrase(cmd Command) {
+	var p v3RotateParams
+	fields := map[string]any{
+		"profile_id": &p.ProfileID, "old_passphrase": &p.Old,
+		"new_passphrase": &p.New, "save_to_keychain": &p.Save,
+	}
+	if !v3Fields(cmd.Params, fields) || len(fields) != 0 {
+		v.d.emitError(cmd.ID, "invalid_params", "invalid rotation request")
+		return
+	}
+	old, next := []byte(p.Old), []byte(p.New)
+	defer clear(old)
+	defer clear(next)
+	result, err := v.storage.ChangePassphrase(p.ProfileID, old, next, p.Save)
+	if err != nil {
+		code := "rotation_failed"
+		switch {
+		case errors.Is(err, client.ErrV3Busy):
+			code = "storage_busy"
+		case errors.Is(err, client.ErrV3Selection):
+			code = "stale_selection"
+		case errors.Is(err, client.ErrV3Unlock):
+			code = "wrong_passphrase"
+		case errors.Is(err, client.ErrV3SamePassphrase),
+			errors.Is(err, client.ErrV3Passphrase):
+			code = "invalid_params"
+		}
+		v.d.emitError(cmd.ID, code, "passphrase unchanged")
 		return
 	}
 	v.d.emit(EvtResponse, cmd.ID, result)

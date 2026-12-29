@@ -233,10 +233,19 @@ func TestV3RejectIncompleteOrInconsistentStore(t *testing.T) {
 		mutate("missing "+name, ErrV3Format, func(b *bolt.Bucket) error {
 			return b.Delete(key)
 		})
-		mutate("truncated "+name, ErrV3Format, func(b *bolt.Bucket) error {
+		want := ErrV3Format
+		if name == "client" {
+			// One byte shorter is a legal length (e.g. a preference
+			// changed from false to true). Authentication must reject it.
+			want = ErrV3Client
+		}
+		mutate("truncated "+name, want, func(b *bolt.Bucket) error {
 			return b.Put(key, b.Get(key)[1:])
 		})
 	}
+	mutate("oversized client", ErrV3Format, func(b *bolt.Bucket) error {
+		return b.Put([]byte("client"), make([]byte, v3ClientLimit+v3Overhead+1))
+	})
 	mutate("pre-history store", ErrV3Format, func(b *bolt.Bucket) error {
 		return b.Put([]byte("format"), []byte{3, 1, 1, 4})
 	})

@@ -53,10 +53,14 @@ jobs:
         run: >-
           go test -race -count=1 -run '^(TestV3|FuzzV3)'
           ./pkg/relayconn/relayleg ./pkg/relayconn/broker
+      - name: Check locked passphrase rotation and crash recovery
+        run: >-
+          go test -race -count=1 -v -tags kamune_v3_integration
+          -run '^TestV3Rotation' ./internal/engine
       - name: Check protected broker registrations and trust
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile|Client|Replacement|Rotation)' ./internal/engine
+          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile|Client|Replacement)' ./internal/engine
           ./internal/invitation ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer

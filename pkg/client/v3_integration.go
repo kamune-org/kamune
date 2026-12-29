@@ -53,8 +53,9 @@ type V3StorageRequest struct {
 // Clients may provide OS keychain operations. Only the library chooses
 // the namespace and account. There is no path or v2 account fallback.
 type V3Keychain struct {
-	Get func(service, account string) (string, error)
-	Set func(service, account, pass string) error
+	Delete func(service, account string) error
+	Get    func(service, account string) (string, error)
+	Set    func(service, account, pass string) error
 }
 
 type V3Client struct{ *v3ClientState }

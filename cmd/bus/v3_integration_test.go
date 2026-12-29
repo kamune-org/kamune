@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 
+	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peer"
 	"github.com/kamune-org/kamune/pkg/client"
 )
@@ -145,4 +148,31 @@ func TestV3BusComparisonAndChat(t *testing.T) {
 	a.Empty(h.Conversations)
 	a.Error(l.chat.Send([]byte("retired")))
 	a.Error(left.AnswerComparison(first.ID, true))
+}
+
+func TestV3BusRotate(t *testing.T) {
+	keyring.MockInit()
+	a := require.New(t)
+	path := filepath.Join(t.TempDir(), "db")
+	v := testV3Service(t, t.Context())
+	choice, err := v.Select("create", path)
+	a.NoError(err)
+	ready, err := v.Submit(choice.ID, "old", false, true)
+	a.NoError(err)
+	a.True(ready.Saved)
+	result, err := v.ChangePassphrase(ready.ProfileID, "old", "next", true)
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+		return
+	}
+	a.NoError(err)
+	a.Equal(client.V3Rotation{Changed: true, Keychain: "saved"}, result)
+	a.NoError(v.ServiceShutdown())
+	v = testV3Service(t, t.Context())
+	choice, err = v.Select("reopen", path)
+	a.NoError(err)
+	reopened, err := v.Submit(choice.ID, "", true, false)
+	a.NoError(err)
+	a.Equal(ready.OwnFingerprint, reopened.OwnFingerprint)
+	_, err = v.ChangePassphrase(ready.ProfileID, "next", "another", true)
+	a.ErrorIs(err, client.ErrV3Selection)
 }

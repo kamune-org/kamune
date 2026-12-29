@@ -147,6 +147,29 @@ func (r V3TestReplacement) Approve(ctx context.Context) error {
 	return r.commit(ctx)
 }
 
+var ErrStorageBusy = errors.New("close active chats and attempts first")
+
+// Serialize rekeying with new attempts, publication and detachment.
+// Keep the same identity and coordinator after a successful rotation.
+func (a *V3TestApplication) RotateStorage(
+	ctx context.Context, f *engine.V3TestFile, store *engine.V3TestOwner,
+	old, next []byte,
+) (*engine.V3TestFile, error) {
+	o := a.relay.peers.owner
+	o.book.mu.Lock()
+	defer o.book.mu.Unlock()
+	if err := o.available(); err != nil {
+		return nil, err
+	}
+	if store == nil || !o.book.key.SameActive(store.Key) {
+		return nil, ErrPinChanged
+	}
+	if len(o.pending) != 0 || len(o.links) != 0 {
+		return nil, ErrStorageBusy
+	}
+	return f.Rotate(ctx, store, old, next)
+}
+
 func (a *V3TestApplication) Prompts() *peerprompt.Scope { return a.prompts }
 
 func (a *V3TestApplication) Close() error {

@@ -62,6 +62,18 @@ the terminal and Bus test builds. It requires a Go test binary.
   daemon. Setting `disable_history` stops new saves without clearing
   shared history or affecting session, pairing or verification state.
 
+- Close chats and connection attempts, then use `change_passphrase`
+  with `profile_id`, `old_passphrase`, `new_passphrase` and
+  `save_to_keychain`. Both passphrases must be nonempty and different.
+  An error leaves the passphrase unchanged. A response with `changed`
+  true means the new passphrase applies even if `keychain` reports
+  `failed` or `unchanged`. If `reopen` is true, reopen manually.
+  Otherwise the OS entry is updated or removed according to the flag.
+  Existing backups still require their previous passphrase. Only the
+  selected database is authoritative after interruption. Never promote
+  a temporary sibling. Platforms that cannot replace a locked database
+  safely refuse the operation.
+
 Run the workflows from `cmd/daemon` with
 `go test -race -tags kamune_v3_integration -run '^TestV3' .`.
 

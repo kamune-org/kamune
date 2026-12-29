@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/kamune-org/kamune/internal/engine"
 	"github.com/kamune-org/kamune/internal/peercred"
 	"github.com/kamune-org/kamune/internal/peerpin"
 	"github.com/kamune-org/kamune/internal/peerprompt"
@@ -62,6 +64,20 @@ func TestV3TerminalStorage(t *testing.T) {
 	_, err = p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, []byte{})
 	a.ErrorIs(err, client.ErrV3Passphrase)
 	a.Same(next, c.Active())
+	ready, err := next.Ready()
+	a.NoError(err)
+	change := scripted(&out, []string{"three", "four", "typo", "three", "four", "four"}, nil)
+	a.ErrorIs(change.changePassphraseV3(c, ready.ProfileID), errNoPassphrase)
+	err = change.changePassphraseV3(c, ready.ProfileID)
+	if os.PathSeparator == '\\' && errors.Is(err, engine.ErrV3Reopen) {
+		return
+	}
+	a.NoError(err)
+	a.NotContains(out.String(), "four")
+	a.Contains(out.String(), "Passphrase changed")
+	fresh, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, []byte("four"))
+	a.NoError(err)
+	a.Equal(next.Identity(), fresh.Identity())
 }
 
 func TestV3TerminalChat(t *testing.T) {

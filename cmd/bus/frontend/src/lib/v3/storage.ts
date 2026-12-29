@@ -42,7 +42,19 @@ export type History = {
   }[];
 };
 
+export type Rotation = {
+  changed: boolean;
+  reopen: boolean;
+  keychain: 'saved' | 'removed' | 'failed' | 'unchanged';
+};
+
 export interface V3Service {
+  ChangePassphrase(
+    profile: string,
+    oldPass: string,
+    newPass: string,
+    save: boolean
+  ): Promise<Rotation>;
   History(profile: string): Promise<History>;
   WaitHistoryWarning(profile: string): Promise<string>;
   Settings(profile: string): Promise<Settings>;

@@ -168,21 +168,6 @@ func (h v3Header) ad(key string, identity []byte) []byte {
 
 func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	var zero attest.PublicIdentity
-	b, err := tx.CreateBucket([]byte(v3Bucket))
-	if err != nil {
-		return zero, err
-	}
-	h := v3Header{id: randomBytes(32), salt: randomBytes(32)}
-	wrap, err := h.wrapCipher(pass)
-	if err != nil {
-		return zero, err
-	}
-	secret := randomBytes(32)
-	defer clear(secret)
-	data, err := h.dataCipher(secret)
-	if err != nil {
-		return zero, err
-	}
 	ed := randomBytes(ed25519.SeedSize)
 	defer clear(ed)
 	ml := randomBytes(mldsa.PrivateKeySize)
@@ -193,42 +178,78 @@ func initializeV3(tx *bolt.Tx, pass []byte) (attest.PublicIdentity, error) {
 	}
 	defer key.Close()
 	id := key.Identity()
-	wire, err := id.MarshalBinary()
-	if err != nil {
+	snapshot := v3Snapshot{
+		id: randomBytes(32), ed: ed, ml: ml,
+		ledger: peerstate.NewLedger(id), services: servicepin.New(),
+		client: new(v3ClientData),
+	}
+	if err := snapshot.write(tx, pass); err != nil {
 		return zero, err
 	}
-	pins := data.EncryptWithAD([]byte{0}, h.pinAD(wire))
-	empty, err := peerstate.NewLedger(id).Encode()
+	return id, nil
+}
+
+// Creation and rotation use the same writer. Each new file gets its
+// own salt and data key. Only rotation preserves the keychain account.
+type v3Snapshot struct {
+	ledger     *peerstate.Ledger
+	client     *v3ClientData
+	services   servicepin.Book
+	pins       v3PinTable
+	id, ed, ml []byte
+}
+
+func (d v3Snapshot) write(tx *bolt.Tx, pass []byte) error {
+	b, err := tx.CreateBucket([]byte(v3Bucket))
 	if err != nil {
-		return zero, err
+		return err
 	}
-	services, err := servicepin.New().Encode()
+	h := v3Header{id: d.id, salt: randomBytes(32)}
+	wrap, err := h.wrapCipher(pass)
 	if err != nil {
-		return zero, err
+		return err
 	}
-	client, err := new(v3ClientData).encode()
+	secret := randomBytes(32)
+	defer clear(secret)
+	data, err := h.dataCipher(secret)
 	if err != nil {
-		return zero, err
+		return err
 	}
-	defer clear(client)
+
+	local := d.ledger.Local
+	wire, err := local.MarshalBinary()
+	if err != nil {
+		return err
+	}
 	for key, value := range map[string][]byte{
-		"client":   data.EncryptWithAD(client, h.clientAD(wire)),
 		"format":   []byte(v3Format),
 		"id":       h.id,
 		"salt":     h.salt,
 		"wrapped":  wrap.EncryptWithAD(secret, h.ad("wrapped", nil)),
 		"identity": data.EncryptWithAD(wire, h.ad("identity", nil)),
-		"ed25519":  data.EncryptWithAD(ed, h.ad("ed25519", wire)),
-		"mldsa65":  data.EncryptWithAD(ml, h.ad("mldsa65", wire)),
-		"pins":     pins,
-		"peers":    data.EncryptWithAD(empty, h.peerAD(wire, pins)),
-		"services": data.EncryptWithAD(services, h.serviceAD(wire)),
+		"ed25519":  data.EncryptWithAD(d.ed, h.ad("ed25519", wire)),
+		"mldsa65":  data.EncryptWithAD(d.ml, h.ad("mldsa65", wire)),
 	} {
 		if err := b.Put([]byte(key), value); err != nil {
-			return zero, err
+			return err
 		}
 	}
-	return id, nil
+	p := v3PinCipher{cipher: data, ad: h.pinAD(wire)}
+	if err := p.save(b, d.pins); err != nil {
+		return err
+	}
+	if err := p.savePeers(b, d.ledger); err != nil {
+		return err
+	}
+	if err := p.saveServices(b, local, d.services); err != nil {
+		return err
+	}
+	raw, err := d.client.encode()
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	return p.saveClient(b, local, raw)
 }
 
 // Reject earlier layouts, nested buckets and invalid sizes before the

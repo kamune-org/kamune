@@ -185,3 +185,40 @@ func (p prompter) settingsV3(c *client.V3Client, id string) error {
 	_, err = c.Settings(id, &s)
 	return err
 }
+
+func (p prompter) changePassphraseV3(c *client.V3Client, id string) error {
+	old, err := p.secret("Current passphrase: ")
+	defer clear(old)
+	if err != nil {
+		return err
+	}
+	next, err := p.secret("New passphrase: ")
+	defer clear(next)
+	if err != nil {
+		return err
+	}
+	if len(old) == 0 || len(next) == 0 {
+		return client.ErrV3Passphrase
+	}
+	repeat, err := p.secret("Repeat new passphrase: ")
+	defer clear(repeat)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(next, repeat) {
+		return errNoPassphrase
+	}
+	result, err := c.ChangePassphrase(id, old, next, false)
+	if err != nil {
+		return err
+	}
+	message := "Passphrase changed."
+	if result.Reopen {
+		message += " Reopen the database with the new passphrase."
+	}
+	if result.Keychain != "removed" {
+		message += " Update any saved passphrase separately."
+	}
+	_, err = fmt.Fprintln(p.out, message)
+	return err
+}

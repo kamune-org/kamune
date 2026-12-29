@@ -43,6 +43,8 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/change_passphrase", v3RotateParams{}},
+		{"events/passphrase_changed", client.V3Rotation{}},
 		{"commands/get_history", v3ProfileParams{}},
 		{"commands/get_settings", v3ProfileParams{}},
 		{"commands/set_settings", v3SettingsParams{}},
@@ -496,6 +498,9 @@ func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
 	a.NoError(err)
 	info, err := v.profile.Ready()
 	a.NoError(err)
+	var busy MapS
+	v.command(t, CmdChangePassphrase, v3RotateParams{ProfileID: info.ProfileID, Old: testPassphrase, New: "changed"}, EvtError, &busy)
+	a.Equal("storage_busy", busy["code"])
 	raw, err := next.own().MarshalBinary()
 	a.NoError(err)
 	r := client.V3ReplacementRequest{ProfileID: info.ProfileID, ContactID: fmt.Sprintf("%x", v.ref), Identity: base64.StdEncoding.EncodeToString(raw)}
@@ -553,4 +558,78 @@ func TestV3ReplacementRequiresSeparateApproval(t *testing.T) {
 	a.True(live.Messages[0].Local)
 	a.False(live.Messages[1].Local)
 	a.NotEqual(archive.SessionID, live.SessionID)
+}
+
+func TestV3DaemonRotate(t *testing.T) {
+	a := require.New(t)
+	path := filepath.Join(t.TempDir(), "db")
+	a.NoError(engine.V3TestCreate(path, []byte(testPassphrase)))
+	v := openV3App(t, path, relayconn.V3TestClient{})
+	info, err := v.profile.Ready()
+	a.NoError(err)
+	// Fill the store through the actual TCP chat and daemon event path.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	remote := openV3App(t, "", relayconn.V3TestClient{})
+	x, y := directV3(t, ctx, v, remote)
+	v.answer(t, v.ask(t, ctx, remote, "initiator", false), true, "")
+	remote.answer(t, remote.ask(t, ctx, v, "responder", false), true, "")
+	left, right := waitV3(t, x), waitV3(t, y)
+	a.NoError(left.err)
+	a.NoError(right.err)
+	defer left.chat.Interrupt()
+	defer right.chat.Interrupt()
+	for i := range 5 {
+		data := bytes.Repeat([]byte{byte(1 + i)}, 50<<10)
+		sent := make(chan error, 1)
+		go func() { sent <- left.chat.Send(data) }()
+		msg, err := right.chat.Next()
+		a.NoError(err)
+		a.NoError(<-sent)
+		a.True(bytes.Equal(data, msg.Data))
+	}
+	left.chat.Interrupt()
+	right.chat.Interrupt()
+	d := v.service.d
+	a.Eventually(func() bool {
+		d.outputMu.Lock()
+		defer d.outputMu.Unlock()
+		return v.output.Len() > 0
+	}, 5*time.Second, 10*time.Millisecond)
+	var warning v3HistoryWarning
+	v.read(t, "history_warning", "", &warning)
+	a.Equal(v3HistoryWarning{ProfileID: info.ProfileID, Code: "history_full"}, warning)
+	var saved client.V3History
+	v.command(t, "get_history", v3ProfileParams{info.ProfileID}, EvtResponse, &saved)
+	a.Equal(warning.Code, saved.Warning)
+	a.Len(saved.Conversations, 1)
+	a.Len(saved.Conversations[0].Messages, 3)
+	params := v3RotateParams{ProfileID: info.ProfileID, Old: "wrong", New: "new test passphrase"}
+	var failure MapS
+	v.command(t, CmdChangePassphrase, params, EvtError, &failure)
+	a.Equal("wrong_passphrase", failure["code"])
+	params.Old = testPassphrase
+	params.New = ""
+	v.command(t, CmdChangePassphrase, params, EvtError, &failure)
+	a.Equal("invalid_params", failure["code"])
+	if os.PathSeparator == '\\' {
+		return
+	} // Native locked publication is filesystem-dependent.
+	params.New = "new test passphrase"
+	var changed client.V3Rotation
+	v.command(t, CmdChangePassphrase, params, EvtResponse, &changed)
+	a.Equal(client.V3Rotation{Changed: true, Keychain: "removed"}, changed)
+	v.stop()
+	v = newV3App(t, relayconn.V3TestClient{})
+	var q v3SelectionData
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: path}, EvtResponse, &q)
+	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: q.ID, Passphrase: testPassphrase}, EvtError, &failure)
+	a.Equal("wrong_passphrase", failure["code"])
+	var again client.V3Ready
+	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: q.ID, Passphrase: params.New}, EvtReady, &again)
+	a.Equal(info.OwnFingerprint, again.OwnFingerprint)
+	var history client.V3History
+	v.command(t, "get_history", v3ProfileParams{again.ProfileID}, EvtResponse, &history)
+	a.Empty(history.Warning)
+	a.Equal(saved.Conversations, history.Conversations)
 }

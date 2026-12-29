@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-passphrase_changed",
+  "title": "passphrase_changed data",
+  "type": "object",
+  "properties": {
+    "changed": {
+      "const": true
+    },
+    "reopen": {
+      "type": "boolean"
+    },
+    "keychain": {
+      "enum": [
+        "saved",
+        "removed",
+        "unchanged",
+        "failed"
+      ]
+    }
+  },
+  "required": [
+    "changed",
+    "reopen",
+    "keychain"
+  ],
+  "additionalProperties": false
+}

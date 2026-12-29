@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 
 	"github.com/zalando/go-keyring"
 
@@ -22,6 +23,13 @@ type V3Service struct {
 func newV3Service(ctx context.Context) (*V3Service, error) {
 	keys := client.V3Keychain{
 		Get: keyring.Get, Set: keyring.Set,
+		Delete: func(service, account string) error {
+			err := keyring.Delete(service, account)
+			if errors.Is(err, keyring.ErrNotFound) {
+				return nil
+			}
+			return err
+		},
 	}
 	c, err := client.NewV3(ctx, client.Bus, relayconn.V3TestClient{}, keys)
 	if err != nil {
@@ -110,4 +118,13 @@ func (v *V3Service) SaveSettings(
 
 func (v *V3Service) WaitHistoryWarning(profile string) (string, error) {
 	return v.profiles.WaitHistoryWarning(v.ctx, profile)
+}
+
+func (v *V3Service) ChangePassphrase(
+	profile, oldPass, newPass string, save bool,
+) (client.V3Rotation, error) {
+	old, next := []byte(oldPass), []byte(newPass)
+	defer clear(old)
+	defer clear(next)
+	return v.profiles.ChangePassphrase(profile, old, next, save)
 }

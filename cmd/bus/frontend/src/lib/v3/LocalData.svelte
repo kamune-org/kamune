@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { Settings, History, V3Service } from './storage';
 
-  let { service, profile }: { service: V3Service; profile: string } = $props();
+  import Passphrase from './Passphrase.svelte';
+
+  let {
+    service,
+    profile,
+    persistent,
+  }: { service: V3Service; profile: string; persistent: boolean } = $props();
   let settings = $state<Settings>();
   let history = $state<History>();
   let warning = $state('');
@@ -118,6 +124,10 @@
     {:else}<p>No saved messages.</p>{/each}
   {/if}
 </section>
+
+{#if persistent}
+  {#key profile}<Passphrase {service} {profile} />{/key}
+{/if}
 
 <style>
   section {
