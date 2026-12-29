@@ -408,6 +408,10 @@ func TestConfig_Validate_RejectsNoServersEnabled(t *testing.T) {
 func TestNew_EnvVar(t *testing.T) {
 	a := require.New(t)
 	t.Setenv(EnvKey, `
+[server]
+version=3
+access="public"
+endpoints=["ws://example.org:18888/ws"]
 [diagnose]
 enabled = true
 address = "0.0.0.0:19090"
@@ -462,7 +466,7 @@ func TestDefaultDataDir(t *testing.T) {
 	a.NoError(err)
 	dir, err := DefaultDataDir()
 	a.NoError(err)
-	a.Equal(filepath.Join(base, "kamune-relay"), dir)
+	a.Equal(filepath.Join(base, "kamune-relay-v3"), dir)
 
 	if runtime.GOOS != "linux" {
 		return
@@ -478,7 +482,12 @@ func TestNew_DataDir(t *testing.T) {
 	a := require.New(t)
 	t.Setenv(EnvKey, `
 [server]
+version=3
+access="public"
 data_dir = "/var/lib/kamune-relay"
+[tcp]
+enabled=true
+address="127.0.0.1:7777"
 `)
 	cfg, err := New("")
 	a.NoError(err)
@@ -518,54 +527,21 @@ func TestServer_Level(t *testing.T) {
 	}
 }
 
-// TestNew_RejectsUnknownKeys checks that a key no setting has is an error
-// naming it, rather than being dropped: a misspelt or misplaced password
-// would otherwise start the relay in open mode.
 func TestNew_RejectsUnknownKeys(t *testing.T) {
-	tests := []struct {
-		name string
-		toml string
-		keys []string
-	}{
-		{
-			name: "misspelt password",
-			toml: "[server]\npasword = \"s3cret\"\n",
-			keys: []string{"server.pasword"},
-		},
-		{
-			name: "password in the wrong table",
-			toml: "[session]\npassword = \"s3cret\"\n",
-			keys: []string{"session.password"},
-		},
-		{
-			name: "keys the relay does not have",
-			toml: "[server]\naddress = \"127.0.0.1:8888\"\n" +
-				"expose_ip = false\n[rate_limit]\nenabled = true\n",
-			keys: []string{
-				"server.address", "server.expose_ip", "rate_limit.enabled",
-			},
-		},
-		{
-			name: "unknown table",
-			toml: "[http]\nenabled = true\n",
-			keys: []string{"http"},
-		},
-		{
-			name: "top-level key",
-			toml: "password = \"s3cret\"\n",
-			keys: []string{"password"},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			a := require.New(t)
-			t.Setenv(EnvKey, tc.toml)
-			_, err := New("")
-			a.ErrorIs(err, ErrUnknownKey)
-			for _, key := range tc.keys {
-				a.Contains(err.Error(), key)
-			}
-		})
+	for _, text := range []string{
+		"[server]\npasword='s3cret'",
+		"[session]\npassword='s3cret'",
+		"[server]\npassword=''",
+		"[server]\nexpose_ip=false",
+		"[http]\nenabled=true",
+		"password='s3cret'",
+		"[server]\nAccess='public'",
+	} {
+		t.Setenv(EnvKey, text)
+		_, err := New("")
+		a := require.New(t)
+		a.ErrorIs(err, ErrUnknownKey)
+		a.NotContains(err.Error(), "s3cret")
 	}
 }
 

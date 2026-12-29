@@ -3,8 +3,6 @@ package run
 import (
 	"context"
 	"crypto/tls"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,214 +10,38 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
-	"github.com/kamune-org/kamune/cmd/relay/internal/broker"
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
+	"github.com/kamune-org/kamune/cmd/relay/internal/deployment"
 	"github.com/kamune-org/kamune/cmd/relay/internal/handlers"
-	"github.com/kamune-org/kamune/cmd/relay/internal/ratelimit"
-	"github.com/kamune-org/kamune/cmd/relay/internal/services"
 )
 
 func Run(cfgPath string) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	cfg, err := config.New(cfgPath)
 	if err != nil {
-		return fmt.Errorf("new config: %w", err)
+		return err
 	}
+	defer cfg.Access.Close()
+	d, err := deployment.Load(cfg.Server.DataDir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
 	level, err := cfg.Server.Level()
 	if err != nil {
-		return fmt.Errorf("invalid config: %w", err)
+		return err
 	}
 	slog.SetLogLoggerLevel(level)
-
-	srvc, err := services.New(ctx, cfg)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt,
+		syscall.SIGTERM)
+	defer stop()
+	server, err := bind(ctx, cfg, d)
 	if err != nil {
-		return fmt.Errorf("new service: %w", err)
+		return err
 	}
-	warnSharedRateLimit(cfg)
-
-	h := handlers.New(ctx, srvc, cfg)
-
-	// Prepare fallible shared resources before launching any listener. This
-	// keeps startup atomic: a bad later certificate or broker address cannot
-	// leave an earlier HTTP or TCP listener running.
-	certs := &certStore{dataDir: cfg.Server.DataDir}
-	var tlsCfg *tls.Config
-	if cfg.TLS.Enabled {
-		tlsCfg, err = certs.serverConfig(
-			"tls", cfg.TLS.CertFile, cfg.TLS.KeyFile,
-		)
-		if err != nil {
-			return fmt.Errorf("load tls config: %w", err)
-		}
-	}
-
-	var wssCfg *tls.Config
-	if cfg.WSS.Enabled {
-		wssCfg, err = certs.serverConfig(
-			"wss", cfg.WSS.CertFile, cfg.WSS.KeyFile,
-		)
-		if err != nil {
-			return fmt.Errorf("load wss config: %w", err)
-		}
-	}
-
-	var br *broker.Broker
-	if cfg.Broker.Enabled {
-		br, err = newBroker(ctx, cfg)
-		if err != nil {
-			return fmt.Errorf("new broker: %w", err)
-		}
-	}
-
-	errCh := make(chan error, 5)
-	var wg sync.WaitGroup
-	var httpServers []*http.Server
-
-	// 1. Diagnose server (HTTP, /health only).
-	if cfg.Diagnose.Enabled {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/health", h.HealthHandler)
-		diagnoseServer := &http.Server{
-			Addr:              cfg.Diagnose.Address,
-			Handler:           mux,
-			ReadHeaderTimeout: 30 * time.Second,
-			ReadTimeout:       30 * time.Second,
-			WriteTimeout:      30 * time.Second,
-		}
-		httpServers = append(httpServers, diagnoseServer)
-		wg.Go(func() {
-			slog.Info(
-				"starting diagnose server",
-				slog.String("address", diagnoseServer.Addr),
-			)
-			if err := diagnoseServer.ListenAndServe(); err != nil &&
-				!errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("diagnose: %w", err)
-			}
-		})
-	}
-
-	// 2. Plain WS server. Build a single mux shared with the WSS
-	// server below; the same /ws route is exposed on both addresses.
-	var wsMux *http.ServeMux
-	if cfg.WS.Enabled || cfg.WSS.Enabled {
-		wsMux = http.NewServeMux()
-		wsMux.HandleFunc("/ws", h.WebSocketHandler)
-	}
-	if cfg.WS.Enabled {
-		wsServer := newWSServer(cfg.WS.Address, wsMux, nil)
-		httpServers = append(httpServers, wsServer)
-		wg.Go(func() {
-			slog.Info(
-				"starting ws server", slog.String("address", wsServer.Addr),
-			)
-			if err := listenWS(wsServer, h); err != nil &&
-				!errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("ws: %w", err)
-			}
-		})
-	}
-
-	// 3. Raw TCP server.
-	if cfg.TCP.Enabled {
-		wg.Go(func() {
-			if err := handlers.ServeTCP(
-				ctx, srvc.Hub(), cfg.TCP.Address,
-			); err != nil {
-				errCh <- fmt.Errorf("tcp: %w", err)
-			}
-		})
-	}
-
-	// 4. Raw TLS server (kamune-over-TLS).
-	if cfg.TLS.Enabled {
-		wg.Go(func() {
-			if err := handlers.ServeTLS(
-				ctx, srvc.Hub(), cfg.TLS.Address, tlsCfg,
-			); err != nil {
-				errCh <- fmt.Errorf("tls: %w", err)
-			}
-		})
-	}
-
-	// 5. WSS server (WebSocket over TLS).
-	if cfg.WSS.Enabled {
-		// wsMux is shared with [ws] when both are enabled.
-		wssServer := newWSServer(cfg.WSS.Address, wsMux, wssCfg)
-		httpServers = append(httpServers, wssServer)
-		wg.Go(func() {
-			slog.Info(
-				"starting wss server", slog.String("address", wssServer.Addr),
-			)
-			if err := listenWS(wssServer, h); err != nil &&
-				!errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("wss: %w", err)
-			}
-		})
-	}
-
-	// 6. Broker (UDP signaling). The socket is already bound, so a Run
-	// error is a runtime failure, not a startup one. It is logged instead
-	// of sent to errCh: a broker fault must not take down the TCP, TLS
-	// and WS listeners.
-	if br != nil {
-		wg.Go(func() {
-			slog.Info(
-				"starting broker",
-				slog.String("address", br.Addr().String()),
-			)
-			if err := br.Run(ctx); err != nil {
-				slog.Error("broker stopped", slog.Any("error", err))
-			}
-		})
-	}
-
-	exitCh := make(chan os.Signal, 1)
-	signal.Notify(exitCh, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(exitCh)
-
-	// shutdown is the canonical teardown sequence used by both the
-	// signal path and the startup-error path. It cancels the context
-	// (which unblocks acceptLoop goroutines for TCP/TLS), shuts down
-	// every http.Server in turn, and waits for all goroutines to exit.
-	shutdown := func() error {
-		cancel()
-		if br != nil {
-			_ = br.Close()
-		}
-		var errs []error
-		for _, srv := range httpServers {
-			shutdownCtx, shutdownCancel := context.WithTimeout(
-				context.Background(), 5*time.Second,
-			)
-			if err := srv.Shutdown(shutdownCtx); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", srv.Addr, err))
-			}
-			shutdownCancel()
-		}
-		wg.Wait()
-		return errors.Join(errs...)
-	}
-
-	select {
-	case err := <-errCh:
-		if sErr := shutdown(); sErr != nil {
-			slog.Error("shutdown after startup failure", slog.Any("error", sErr))
-		}
-		return fmt.Errorf("starting server: %w", err)
-	case sig := <-exitCh:
-		slog.Info("shutting down", slog.String("signal", sig.String()))
-		if err := shutdown(); err != nil {
-			return err
-		}
-		return nil
-	}
+	return server.serve()
 }
 
 const (
@@ -326,15 +148,6 @@ func warnSharedRateLimit(cfg config.Config) {
 	}
 }
 
-// listenWS binds srv.Addr and serves srv on it with serveWS.
-func listenWS(srv *http.Server, h *handlers.Handler) error {
-	ln, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		return err
-	}
-	return serveWS(srv, ln, h)
-}
-
 // serveWS serves srv on ln, over TLS when srv has a TLS config. Each
 // connection from a direct peer is charged to its rate-limit key as it is
 // accepted, before any TLS or HTTP work (see handlers.Handler.Listener).
@@ -345,34 +158,4 @@ func serveWS(srv *http.Server, ln net.Listener, h *handlers.Handler) error {
 		return srv.ServeTLS(ln, "", "")
 	}
 	return srv.Serve(ln)
-}
-
-// newBroker binds the UDP broker with its own rate limiters, which are
-// closed when ctx ends.
-func newBroker(
-	ctx context.Context, cfg config.Config,
-) (*broker.Broker, error) {
-	return broker.New(cfg.Broker, newBrokerLimits(ctx, cfg.RateLimit))
-}
-
-// newBrokerLimits builds one limiter for echo and one for REGISTER from the
-// [rate_limit] settings and closes them when ctx ends. Neither shares the
-// hub's limiter: UDP source addresses are unverified, so spoofed packets
-// would otherwise lock the named address out of TCP, TLS and WS. Echo and
-// REGISTER do not share one either, so a spray of spoofed echoes cannot
-// evict REGISTER histories.
-func newBrokerLimits(
-	ctx context.Context, rl config.RateLimit,
-) broker.Limits {
-	if !rl.IsEnabled() {
-		return broker.Limits{}
-	}
-	newAllow := func() broker.AllowFunc {
-		limiter := ratelimit.New(
-			int(rl.Quota), rl.TimeWindow, rl.MaxEntries,
-		)
-		context.AfterFunc(ctx, limiter.Close)
-		return limiter.Allow
-	}
-	return broker.Limits{Echo: newAllow(), Register: newAllow()}
 }

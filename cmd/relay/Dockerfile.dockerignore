@@ -1,0 +1,16 @@
+# The root ignore file excludes every command, including this module.
+# Send only build inputs. Keep local TOML, certificates and deployment
+# state outside the image context.
+**
+!go.mod
+!go.sum
+!*.go
+!internal/**/*.go
+!pkg/**/*.go
+!pkg/fingerprint/english_v1.txt
+!cmd/relay/go.mod
+!cmd/relay/go.sum
+!cmd/relay/VERSION
+!cmd/relay/**/*.go
+!cmd/relay/assets/config.toml
+**/*_test.go

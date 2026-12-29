@@ -11,29 +11,36 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
 type Config struct {
-	Server    Server    `toml:"server"`
-	Diagnose  Diagnose  `toml:"diagnose"`
-	Session   Session   `toml:"session"`
-	RateLimit RateLimit `toml:"rate_limit"`
-	WS        WS        `toml:"ws"`
-	TCP       TCP       `toml:"tcp"`
-	TLS       TLS       `toml:"tls"`
-	WSS       WSS       `toml:"wss"`
-	Broker    Broker    `toml:"broker"`
+	Access    relayleg.ServiceAccess `toml:"-"`
+	Server    Server                 `toml:"server"`
+	Diagnose  Diagnose               `toml:"diagnose"`
+	Session   Session                `toml:"session"`
+	RateLimit RateLimit              `toml:"rate_limit"`
+	WS        WS                     `toml:"ws"`
+	TCP       TCP                    `toml:"tcp"`
+	TLS       TLS                    `toml:"tls"`
+	WSS       WSS                    `toml:"wss"`
+	Broker    Broker                 `toml:"broker"`
 }
 
 type Server struct {
-	Password string `toml:"password"`
+	Version   int      `toml:"version"`
+	Mode      string   `toml:"access"`
+	AccessKey *string  `toml:"access_key"`
+	Endpoints []string `toml:"endpoints"`
+	Password  string   `toml:"-"` // Only used by the legacy handler tests.
 	// ClientIPHeader is the one request header read for the client address
 	// when the TCP peer is in TrustedProxies. X-Forwarded-For is read from
 	// the right, skipping trusted hops. Any other header must hold a single
 	// address that the proxy sets itself. Empty means
 	// DefaultClientIPHeader.
 	ClientIPHeader string `toml:"client_ip_header"`
-	// DataDir is where the relay keeps state across restarts: the
+	// DataDir holds the deployment identity and the
 	// self-signed certificate it creates for a [tls] or [wss] listener
 	// with no cert_file and key_file. Keeping it lets clients pin the
 	// certificate. Empty means DefaultDataDir.
@@ -61,8 +68,8 @@ func (s Server) Level() (slog.Level, error) {
 }
 
 // DefaultDataDir returns the directory used when server.data_dir is
-// empty: kamune-relay in the user's configuration directory, such as
-// ~/.config/kamune-relay on Linux (see os.UserConfigDir).
+// empty: kamune-relay-v3 in the user's configuration directory, such as
+// ~/.config/kamune-relay-v3 on Linux (see os.UserConfigDir).
 func DefaultDataDir() (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -70,7 +77,7 @@ func DefaultDataDir() (string, error) {
 			"no default data dir, set server.data_dir: %w", err,
 		)
 	}
-	return filepath.Join(dir, "kamune-relay"), nil
+	return filepath.Join(dir, "kamune-relay-v3"), nil
 }
 
 // DefaultClientIPHeader is the client address header read from a trusted
@@ -314,7 +321,7 @@ func New(path string) (Config, error) {
 	if path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return Config{}, fmt.Errorf("reading config %q: %w", path, err)
+			return Config{}, errors.New("cannot read relay configuration")
 		}
 		data = raw
 	} else {
@@ -327,12 +334,16 @@ func New(path string) (Config, error) {
 		data = []byte(raw)
 	}
 
+	defer clear(data)
 	cfg := Config{
 		Server: Server{
 			ClientIPHeader: DefaultClientIPHeader,
 		},
+		Broker: Broker{RegistrationTTL: time.Minute},
 		Session: Session{
-			HandshakeTimeout: DefaultHandshakeTimeout,
+			TokenTTL: 10 * time.Minute, SessionTTL: time.Hour,
+			MaxConcurrentSessions: 1024,
+			HandshakeTimeout:      DefaultHandshakeTimeout,
 		},
 		RateLimit: RateLimit{
 			TimeWindow: defaultRateLimitWindow,
@@ -342,19 +353,42 @@ func New(path string) (Config, error) {
 	}
 	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
-		return Config{}, fmt.Errorf("unmarshal: %w", err)
+		// TOML diagnostics can reproduce the offending secret.
+		return Config{}, errors.New("invalid relay configuration")
 	}
-	// A misspelt or misplaced key would otherwise be dropped in silence,
-	// and a dropped password starts the relay in open mode.
-	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		keys := make([]string, len(undecoded))
-		for i, key := range undecoded {
-			keys[i] = key.String()
+	if len(md.Undecoded()) > 0 {
+		return Config{}, ErrUnknownKey
+	}
+	// Reject case aliases, including a second spelling of access.
+	for _, key := range md.Keys() {
+		if key.String() != strings.ToLower(key.String()) {
+			return Config{}, ErrUnknownKey
 		}
-		return Config{}, fmt.Errorf(
-			"%w: %s (check the spelling and the [table] each is in)",
-			ErrUnknownKey, strings.Join(keys, ", "),
-		)
+	}
+	if cfg.Server.Version != 3 || cfg.Validate() != nil || !cfg.validService() {
+		return Config{}, errors.New("invalid v3 service settings")
+	}
+	if cfg.Server.DataDir == "" {
+		cfg.Server.DataDir, err = DefaultDataDir()
+		if err != nil {
+			return Config{}, err
+		}
+	}
+	key := cfg.Server.AccessKey
+	cfg.Server.AccessKey = nil
+	switch {
+	case cfg.Server.Mode == "public" && key == nil:
+		cfg.Access = relayleg.PublicAccess()
+	case cfg.Server.Mode == "private" && key != nil && cfg.hasRelay():
+		if cfg.exposesKey(*key) {
+			return Config{}, errors.New("relay access key must be separate")
+		}
+		cfg.Access, err = relayleg.PrivateAccess(*key)
+		if err != nil {
+			return Config{}, err
+		}
+	default:
+		return Config{}, errors.New("invalid relay access policy")
 	}
 	return cfg, nil
 }

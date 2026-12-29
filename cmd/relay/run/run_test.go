@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
+	"github.com/kamune-org/kamune/cmd/relay/internal/deployment"
 	"github.com/kamune-org/kamune/cmd/relay/internal/handlers"
 	"github.com/kamune-org/kamune/cmd/relay/internal/services"
 )
@@ -31,7 +32,15 @@ func TestRun_PreflightFailureDoesNotStartEarlierListener(t *testing.T) {
 
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "relay.toml")
+	state := filepath.Join(dir, "identity")
+	a.NoError(deployment.Init(state))
 	cfg := fmt.Sprintf(`
+[server]
+version=3
+access="public"
+data_dir=%q
+endpoints=["tls://localhost:8890"]
+
 [diagnose]
 enabled = true
 address = %q
@@ -46,9 +55,7 @@ key_file = %q
 token_ttl = "1m"
 max_concurrent_sessions = 10
 
-[rate_limit]
-disabled = true
-`, address, filepath.Join(dir, "missing.crt"), filepath.Join(dir, "missing.key"))
+`, state, address, filepath.Join(dir, "missing.crt"), filepath.Join(dir, "missing.key"))
 	a.NoError(os.WriteFile(cfgPath, []byte(cfg), 0600))
 
 	err = Run(cfgPath)

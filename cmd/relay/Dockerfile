@@ -1,7 +1,9 @@
 # Build context: repo root
 #   docker build -f cmd/relay/Dockerfile -t kamune-relay .
 #
-# Default config is included; the container runs with no args or env vars.
+# Initialize a fresh named volume once before starting the service.
+#   docker run --rm -v kamune-relay:/var/lib/kamune-relay kamune-relay -init
+# To display the pinned routes, use -identity with the same volume.
 # Override it by mounting a config at /etc/relay.toml. To use
 # KAMUNE_RELAY_CONFIG instead, replace the entrypoint so relay runs without -c.
 # The default config serves tls on 8890 and wss on 8891 (publish them with
@@ -10,15 +12,15 @@
 #
 # The relay logs to stderr. Docker's default json-file driver keeps that log
 # without limit, so cap it when running the container, for example:
-#   docker run --log-opt max-size=10m --log-opt max-file=3 kamune-relay
+#   docker run --log-opt max-size=10m --log-opt max-file=3 \
+#     -v kamune-relay:/var/lib/kamune-relay kamune-relay
 #
 # The relay runs as the unprivileged user relay (uid 10001) and needs no
 # capabilities, as every default port is above 1024. It writes only to its
-# home, the volume /var/lib/kamune-relay: the self-signed certificate for
-# [tls] and [wss] goes in .config/kamune-relay there (see server.data_dir).
-# Mount a named volume at /var/lib/kamune-relay so the certificate, and the
-# fingerprint clients pin, survive re-creating the container. The rest of
-# the file system can be read-only:
+# home, the volume /var/lib/kamune-relay. Keep both signing keys and
+# the self-signed TLS certificate under .config/kamune-relay-v3 there.
+# Reuse the volume across restarts. The remaining filesystem can be
+# mounted read-only.
 #   docker run --read-only --cap-drop=ALL \
 #     -v kamune-relay:/var/lib/kamune-relay kamune-relay
 

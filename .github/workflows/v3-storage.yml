@@ -60,6 +60,11 @@ jobs:
           ./internal/invitation ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
+      - name: Check relay deployment and live application workflows
+        working-directory: cmd/relay
+        run: >-
+          go test -race -count=1 -tags kamune_v3_integration
+          . ./internal/config ./internal/deployment ./run
       - name: Check live UDP chat and verifier capacity
         run: >-
           go test -race -count=1

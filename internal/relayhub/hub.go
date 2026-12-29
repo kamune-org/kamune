@@ -50,6 +50,14 @@ func New(l Limits) (*Hub, error) {
 	}, nil
 }
 
+// SessionCount includes waiting and joined sessions under the same
+// capacity limit. The health endpoint never receives a token or ID.
+func (h *Hub) SessionCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.live)
+}
+
 func (h *Hub) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

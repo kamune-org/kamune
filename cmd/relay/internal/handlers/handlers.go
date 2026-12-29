@@ -117,11 +117,27 @@ func (h *Handler) warnSharedLimit(peer string) {
 	})
 }
 
-func (h *Handler) HealthHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{
-		"status":       "ok",
-		"uptime":       time.Since(h.service.StartedAt()).String(),
-		"sessionCount": h.service.SessionCount(),
+// RelayWebSocket supplies the trusted client address to the shared
+// limiter. Only the immediate TCP peer can authorize forwarded headers.
+func (h *Handler) RelayWebSocket(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req := r.WithContext(r.Context())
+		req.RemoteAddr = net.JoinHostPort(h.clientIP(r), "0")
+		next.ServeHTTP(clearingHijacker{w}, req)
 	})
+}
+
+func (h *Handler) HealthHandler(w http.ResponseWriter, r *http.Request) {
+	Health(h.service.StartedAt(), h.service.SessionCount)(w, r)
+}
+
+func Health(start time.Time, count func() int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":       "ok",
+			"uptime":       time.Since(start).String(),
+			"sessionCount": count(),
+		})
+	}
 }
