@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -128,7 +129,8 @@ type v3Pending struct {
 	cancel   context.CancelFunc
 	stop     func() bool
 	v3ServicePlan
-	phase v3Phase
+	remote netip.AddrPort // Frozen broker address for this setup only.
+	phase  v3Phase
 }
 
 // A single owner per open lifetime, including incognito. Protect all

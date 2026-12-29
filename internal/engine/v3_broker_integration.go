@@ -4,7 +4,10 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,8 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 	"github.com/kamune-org/kamune/pkg/attest"
 )
+
+var ErrV3BrokerAddress = errors.New("broker IPv4 resolution failed")
 
 // Only the tagged broker test driver may supply verified wire events.
 // No test credential, address or public identifier is a proof.
@@ -34,8 +39,7 @@ type V3TestBrokerTarget struct {
 
 func (t V3TestBrokerTarget) target() (v3ServiceTarget, error) {
 	k := t.Address.Key()
-	remote, err := netip.ParseAddrPort(strings.TrimPrefix(k.String(), "udp://"))
-	if err != nil || !remote.Addr().Is4() || k.Transport() != serviceaddr.UDP {
+	if k.Transport() != serviceaddr.UDP {
 		return v3ServiceTarget{}, ErrV3ServiceTrust
 	}
 	var op v3Operation
@@ -148,6 +152,94 @@ type V3TestBrokerExchange struct {
 	target   v3ServiceTarget
 }
 
+// Preserve the canonical service key for pins and registration. A
+// DNS answer selects only the physical destination of this ticket.
+func (x V3TestBrokerSetup) Resolve() (netip.AddrPort, error) {
+	return x.resolve(net.DefaultResolver.LookupNetIP)
+}
+
+type lookupBrokerIP func(context.Context, string, string) ([]netip.Addr, error)
+
+func (x V3TestBrokerSetup) resolve(
+	lookup lookupBrokerIP,
+) (netip.AddrPort, error) {
+	var zero netip.AddrPort
+	s := x.store
+	if !testing.Testing() || s == nil {
+		return zero, ErrV3TestOnly
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.trust.pending[x.ticket]
+	if p == nil || p.phase != v3Handshake || p.pathDone != nil ||
+		p.target.role != serviceaddr.Broker || p.action == 0 ||
+		p.want.pin == (attest.PublicIdentity{}) {
+		return zero, ErrV3Request
+	}
+	check := func() error {
+		if s.trust.pending[x.ticket] != p || p.pathDone != nil {
+			return ErrV3Request
+		}
+		if err := x.trial.check(); err != nil {
+			return err
+		}
+		return s.serviceCheck(p.ctx)
+	}
+	if err := check(); err != nil {
+		return zero, err
+	}
+	if x.restart != nil {
+		return x.restart.attempt.Remote, nil
+	}
+	if p.remote.IsValid() {
+		return p.remote, nil
+	}
+	key := strings.TrimPrefix(p.target.address.Key().String(), "udp://")
+	if ip, err := netip.ParseAddrPort(key); err == nil && ip.Addr().Is4() {
+		return ip, nil
+	}
+	host, port, err := net.SplitHostPort(key)
+	if err != nil {
+		return zero, ErrV3ServiceTrust
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return zero, ErrV3ServiceTrust
+	}
+	// Neither caller nor resolver can extend the original setup budget.
+	ctx := p.ctx
+	s.mu.Unlock()
+	ips, err := lookup(ctx, "ip4", host)
+	s.mu.Lock()
+	if failure := check(); failure != nil {
+		return zero, failure
+	}
+	if p.remote.IsValid() {
+		return p.remote, nil
+	}
+	if err != nil || len(ips) == 0 || !ips[0].Unmap().Is4() {
+		s.retireRequest(x.ticket)
+		return zero, ErrV3BrokerAddress
+	}
+	p.remote = netip.AddrPortFrom(ips[0].Unmap(), uint16(n))
+	return p.remote, nil
+}
+
+func (x V3TestBrokerSetup) matchesRemote(
+	p *v3Pending, remote netip.AddrPort,
+) bool {
+	if !remote.Addr().Is4() || remote.Port() == 0 {
+		return false
+	}
+	if x.restart != nil {
+		return remote == x.restart.attempt.Remote
+	}
+	if p.remote.IsValid() {
+		return remote == p.remote
+	}
+	return p.target.address.Key().String() == "udp://"+remote.String()
+}
+
 // Claim once, after generating the attempt and before sending Probe.
 // Copies of the setup handle all address the same pending entry.
 func (x V3TestBrokerSetup) Claim(
@@ -173,7 +265,7 @@ func (x V3TestBrokerSetup) Claim(
 		t.role != serviceaddr.Broker || lost == nil || servicePathLost(lost) ||
 		a.Socket == 0 || a.Attempt == [16]byte{} ||
 		!a.Local.Addr().Is4() || a.Local.Port() == 0 || a.Local == a.Remote ||
-		t.address.Key().String() != "udp://"+a.Remote.String() ||
+		!x.matchesRemote(p, a.Remote) ||
 		(t.operation == v3Dial && a.Role != V3TestDial) ||
 		(t.operation == v3Listen && a.Role != V3TestListen) {
 		s.retireRequest(x.ticket)
