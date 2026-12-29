@@ -18,9 +18,6 @@ import (
 // individual fields to exercise specific failure modes.
 func validConfig() Config {
 	return Config{
-		Server: Server{
-			Password: "",
-		},
 		Diagnose: Diagnose{
 			Enabled: true,
 			Address: "127.0.0.1:0",

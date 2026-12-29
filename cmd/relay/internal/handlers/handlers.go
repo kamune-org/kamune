@@ -12,13 +12,11 @@ import (
 
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
 	"github.com/kamune-org/kamune/cmd/relay/internal/ratelimit"
-	"github.com/kamune-org/kamune/cmd/relay/internal/services"
 )
 
 type Handler struct {
-	service *services.Service
 	// connLimiter limits ws and wss connections per peer at accept. It is
-	// kept apart from the hub's limiter, which WebSocketHandler charges
+	// kept apart from the hub's limiter, which the relay charges
 	// per request, so one session from a direct peer does not spend two
 	// units of the same quota.
 	connLimiter    *ratelimit.RateLimiter
@@ -36,7 +34,7 @@ type Handler struct {
 // New returns the handler of the ws and wss listeners. The rate limiter
 // it keeps for them is closed when ctx ends.
 func New(
-	ctx context.Context, service *services.Service, cfg config.Config,
+	ctx context.Context, cfg config.Config,
 ) *Handler {
 	trustedProxies := make([]*net.IPNet, 0, len(cfg.Server.TrustedProxies))
 	for _, cidr := range cfg.Server.TrustedProxies {
@@ -58,7 +56,6 @@ func New(
 		context.AfterFunc(ctx, connLimiter.Close)
 	}
 	return &Handler{
-		service:        service,
 		connLimiter:    connLimiter,
 		clientIPHeader: http.CanonicalHeaderKey(header),
 		trustedProxies: trustedProxies,
@@ -125,10 +122,6 @@ func (h *Handler) RelayWebSocket(next http.Handler) http.Handler {
 		req.RemoteAddr = net.JoinHostPort(h.clientIP(r), "0")
 		next.ServeHTTP(clearingHijacker{w}, req)
 	})
-}
-
-func (h *Handler) HealthHandler(w http.ResponseWriter, r *http.Request) {
-	Health(h.service.StartedAt(), h.service.SessionCount)(w, r)
 }
 
 func Health(start time.Time, count func() int) http.HandlerFunc {

@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +27,10 @@ func TestRelayApplication(t *testing.T) {
 	a := require.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
+	out := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(out, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	c, d := serviceFixture(t)
 	id := d.Identity()
 	s, stop := launch(t, c, d)
@@ -151,4 +157,11 @@ func TestRelayApplication(t *testing.T) {
 	exchange(l, r, "invitation accepted")
 	exchange(r, l, "confirmed")
 	stop()
+	logged := out.String()
+	a.Contains(logged, "relay authentication failed")
+	// The startup proxy warning names the configured listener.
+	const local = `"address":"127.0.0.1:0"`
+	a.NotContains(strings.ReplaceAll(logged, local, ""), "127.0.0.1")
+	a.NotContains(logged, text)
+	a.NotContains(logged, "invitation accepted")
 }

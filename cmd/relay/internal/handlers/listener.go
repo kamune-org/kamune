@@ -9,7 +9,7 @@ import "net"
 // this, a wss client could make the relay sign a TLS handshake for every
 // connection it opens, however far over quota it is, by never sending a
 // request. A trusted proxy's connections are not charged, as its address
-// is shared by its clients; WebSocketHandler limits their requests by
+// is shared by its clients; the relay limits their requests by
 // client address instead.
 func (h *Handler) Listener(ln net.Listener) net.Listener {
 	if h.connLimiter == nil {

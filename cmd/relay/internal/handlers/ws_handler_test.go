@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
-	"github.com/kamune-org/kamune/cmd/relay/internal/services"
-	"github.com/kamune-org/kamune/pkg/exchange"
-	"github.com/kamune-org/kamune/pkg/relayconn/pb"
+	"github.com/kamune-org/kamune/internal/admit"
+	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/relayhub"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
 // testConfig returns a config that passes Validate, with the rate limiter
@@ -37,14 +40,27 @@ func testConfig(quota uint64) config.Config {
 	}
 }
 
-// newTestHandler builds a Handler over a real Service for cfg.
 func newTestHandler(t *testing.T, cfg config.Config) *Handler {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	srvc, err := services.New(ctx, cfg)
-	require.New(t).NoError(err)
-	return New(ctx, srvc, cfg)
+	return New(t.Context(), cfg)
+}
+
+// Exercise the real admission path behind the trusted proxy middleware.
+func relayWS(t *testing.T, cfg config.Config) http.Handler {
+	t.Helper()
+	a := require.New(t)
+	d, err := peercred.DeploymentFromSeeds(make([]byte, 32), append([]byte{1}, make([]byte, 31)...))
+	a.NoError(err)
+	t.Cleanup(d.Close)
+	hub, err := relayhub.New(relayhub.Limits{Sessions: 2, Queue: 2, TTLSecs: 60})
+	a.NoError(err)
+	t.Cleanup(hub.Close)
+	access := relayleg.PublicAccess()
+	t.Cleanup(access.Close)
+	rate := admit.Rate{PerSecond: 1.0 / 60, Burst: int(cfg.RateLimit.Quota)}
+	service, err := relayconn.NewService(hub, access, d.Relay(), 8, rate)
+	a.NoError(err)
+	return New(t.Context(), cfg).RelayWebSocket(service.WebSocket(t.Context()))
 }
 
 func TestHandler_ClientIPHeaderFromConfig(t *testing.T) {
@@ -82,7 +98,8 @@ func TestHandler_ClientIPHeaderFromConfig(t *testing.T) {
 func TestWebSocketHandler_RateLimitsIPv6ByPrefix(t *testing.T) {
 	cfg := testConfig(1)
 	cfg.Server.TrustedProxies = []string{"127.0.0.0/8"}
-	h := newTestHandler(t, cfg)
+	h := relayWS(t, cfg)
+	log := captureLog(t, slog.LevelInfo)
 
 	tests := []struct {
 		client  string
@@ -98,62 +115,13 @@ func TestWebSocketHandler_RateLimitsIPv6ByPrefix(t *testing.T) {
 			"127.0.0.1:1234", headerLine{"X-Forwarded-For", tc.client},
 		)
 		w := httptest.NewRecorder()
-		h.WebSocketHandler(w, r)
+		h.ServeHTTP(w, r)
+		a.NotContains(log.String(), tc.client)
 		if tc.limited {
-			a.Equal(http.StatusTooManyRequests, w.Code, tc.client)
+			a.Equal(http.StatusServiceUnavailable, w.Code, tc.client)
 		} else {
-			a.NotEqual(http.StatusTooManyRequests, w.Code, tc.client)
+			a.NotEqual(http.StatusServiceUnavailable, w.Code, tc.client)
 		}
-	}
-}
-
-// dialWS opens a WebSocket to the /ws route of srv.
-func dialWS(t *testing.T, srv *httptest.Server) *wsAdapter {
-	t.Helper()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, url, nil)
-	require.New(t).NoError(err)
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	return &wsAdapter{conn: conn}
-}
-
-func TestWebSocketHandler_UpgradeOutlivesRequestTimeouts(t *testing.T) {
-	a := require.New(t)
-	h := newTestHandler(t, testConfig(0))
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", h.WebSocketHandler)
-	srv := httptest.NewUnstartedServer(mux)
-	// The request timeouts must not carry over to the hijacked socket.
-	const timeout = 300 * time.Millisecond
-	srv.Config.ReadTimeout = timeout
-	srv.Config.WriteTimeout = timeout
-	srv.Start()
-	t.Cleanup(srv.Close)
-
-	listener, reg := dialClientRW(
-		t, dialWS(t, srv), "", "", pb.Register_MODE_CREATE, nil,
-	)
-	dialer, _ := dialClientRW(
-		t, dialWS(t, srv), "", "", pb.Register_MODE_JOIN, reg.GetToken(),
-	)
-
-	time.Sleep(3 * timeout)
-
-	for _, dir := range []struct {
-		from, to *exchange.Channel
-		data     string
-	}{
-		{from: listener, to: dialer, data: "listener to dialer"},
-		{from: dialer, to: listener, data: "dialer to listener"},
-	} {
-		sendFrame(t, dir.from, &pb.Frame{
-			Kind: &pb.Frame_Msg{Msg: &pb.Message{Data: []byte(dir.data)}},
-		})
-		got := readFrame(t, dir.to)
-		a.NotNil(got.GetMsg(), "expected Msg frame, got %T", got.Kind)
-		a.Equal(dir.data, string(got.GetMsg().GetData()))
 	}
 }
 
@@ -229,9 +197,8 @@ func TestHandler_Listener(t *testing.T) {
 }
 
 func TestWebSocketHandler_Origin(t *testing.T) {
-	h := newTestHandler(t, testConfig(0))
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", h.WebSocketHandler)
+	mux.Handle("/ws", relayWS(t, testConfig(10)))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	addr := strings.TrimPrefix(srv.URL, "http://")

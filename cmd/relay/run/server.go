@@ -89,7 +89,7 @@ func bind(
 	if err != nil {
 		return nil, err
 	}
-	h := handlers.New(ctx, nil, c)
+	h := handlers.New(ctx, c)
 	mux := http.NewServeMux()
 	mux.Handle("/ws", s.track(h.RelayWebSocket(service.WebSocket(ctx))))
 	warnSharedRateLimit(c)

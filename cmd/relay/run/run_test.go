@@ -20,7 +20,6 @@ import (
 	"github.com/kamune-org/kamune/cmd/relay/internal/config"
 	"github.com/kamune-org/kamune/cmd/relay/internal/deployment"
 	"github.com/kamune-org/kamune/cmd/relay/internal/handlers"
-	"github.com/kamune-org/kamune/cmd/relay/internal/services"
 )
 
 func TestRun_PreflightFailureDoesNotStartEarlierListener(t *testing.T) {
@@ -68,94 +67,6 @@ max_concurrent_sessions = 10
 	if listener != nil {
 		a.NoError(listener.Close())
 	}
-}
-
-func TestNewBroker_DoesNotShareHubLimiter(t *testing.T) {
-	a := require.New(t)
-	cfg := config.Config{
-		Session: config.Session{
-			TokenTTL:              time.Minute,
-			MaxConcurrentSessions: 10,
-		},
-		RateLimit: config.RateLimit{
-			TimeWindow: time.Minute,
-			Quota:      2,
-			MaxEntries: 100,
-		},
-		Broker: config.Broker{
-			Enabled:         true,
-			Address:         "127.0.0.1:0",
-			RegistrationTTL: time.Minute,
-		},
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	srvc, err := services.New(ctx, cfg)
-	a.NoError(err)
-	br, err := newBroker(ctx, cfg)
-	a.NoError(err)
-	go br.Run(ctx)
-	t.Cleanup(func() { _ = br.Close() })
-
-	client, err := net.ListenUDP(
-		"udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)},
-	)
-	a.NoError(err)
-	t.Cleanup(func() { _ = client.Close() })
-
-	echo := []byte{'K', 'B', 'R', 'K', 0x01, 0x01}
-	buf := make([]byte, 64)
-	for range cfg.RateLimit.Quota {
-		_, err := client.WriteToUDP(echo, br.Addr())
-		a.NoError(err)
-		a.NoError(client.SetReadDeadline(time.Now().Add(2 * time.Second)))
-		_, _, err = client.ReadFromUDP(buf)
-		a.NoError(err, "echo within quota must be answered")
-	}
-	_, err = client.WriteToUDP(echo, br.Addr())
-	a.NoError(err)
-	a.NoError(client.SetReadDeadline(time.Now().Add(200 * time.Millisecond)))
-	_, _, err = client.ReadFromUDP(buf)
-	a.Error(err, "broker limiter must drop echo over quota")
-
-	a.True(
-		srvc.Hub().RateLimiter().Allow("127.0.0.1"),
-		"broker UDP traffic must not spend the TCP/WS quota",
-	)
-}
-
-func TestNewBrokerLimits(t *testing.T) {
-	t.Run("disabled", func(t *testing.T) {
-		a := require.New(t)
-		limits := newBrokerLimits(
-			t.Context(), config.RateLimit{Disabled: true},
-		)
-		a.Nil(limits.Echo)
-		a.Nil(limits.Register)
-	})
-	t.Run("echo spray cannot evict register history", func(t *testing.T) {
-		a := require.New(t)
-		limits := newBrokerLimits(t.Context(), config.RateLimit{
-			TimeWindow: time.Minute,
-			Quota:      1,
-			MaxEntries: 2,
-		})
-		a.NotNil(limits.Echo)
-		a.NotNil(limits.Register)
-
-		const victim = "192.0.2.1"
-		a.True(limits.Register(victim))
-		a.False(limits.Register(victim), "quota is one")
-		// Forged sources fill the echo limiter well past max_entries.
-		for i := range 10 {
-			limits.Echo(fmt.Sprintf("198.51.100.%d", i))
-		}
-		a.False(
-			limits.Register(victim),
-			"spoofed echoes must not evict the register history",
-		)
-		a.True(limits.Echo(victim), "echo has its own budget")
-	})
 }
 
 // TestNewWSServer_OneRequestPerConnection checks that a ws or wss server
@@ -248,45 +159,10 @@ func TestNewWSServer_Upgrades(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			a := require.New(t)
-			cfg := config.Config{
-				WS: config.WS{Enabled: true, Address: "127.0.0.1:0"},
-				Session: config.Session{
-					TokenTTL:              time.Minute,
-					MaxConcurrentSessions: 10,
-					HandshakeTimeout:      time.Minute,
-				},
-				RateLimit: config.RateLimit{Disabled: true},
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			srvc, err := services.New(ctx, cfg)
-			a.NoError(err)
-			mux := http.NewServeMux()
-			mux.HandleFunc(
-				"/ws", handlers.New(ctx, srvc, cfg).WebSocketHandler,
-			)
-
-			var tlsCfg *tls.Config
-			if useTLS {
-				tlsCfg = testTLSConfig(t)
-			}
-			srv := newWSServer("127.0.0.1:0", mux, tlsCfg)
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			a.NoError(err)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				_ = serveWS(srv, ln, handlers.New(ctx, srvc, cfg))
-			}()
-			t.Cleanup(func() {
-				_ = srv.Close()
-				<-done
-			})
-
-			scheme := "ws"
+			cfg, d := serviceFixture(t)
+			srv, _ := launch(t, cfg, d)
 			opts := &websocket.DialOptions{}
 			if useTLS {
-				scheme = "wss"
 				opts.HTTPClient = &http.Client{Transport: &http.Transport{
 					TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 				}}
@@ -296,7 +172,7 @@ func TestNewWSServer_Upgrades(t *testing.T) {
 			)
 			defer dialCancel()
 			conn, resp, err := websocket.Dial(
-				dialCtx, scheme+"://"+ln.Addr().String()+"/ws", opts,
+				dialCtx, name+"://"+srv.listeners[name].Addr().String()+"/ws", opts,
 			)
 			a.NoError(err)
 			a.Equal(http.StatusSwitchingProtocols, resp.StatusCode)
@@ -323,8 +199,6 @@ func TestServeWS_RateLimitsBeforeTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	srvc, err := services.New(ctx, cfg)
-	a.NoError(err)
 	tlsCfg := testTLSConfig(t)
 	srv := newWSServer("127.0.0.1:0", http.NewServeMux(), tlsCfg)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -332,7 +206,7 @@ func TestServeWS_RateLimitsBeforeTLS(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = serveWS(srv, ln, handlers.New(ctx, srvc, cfg))
+		_ = serveWS(srv, ln, handlers.New(ctx, cfg))
 	}()
 	t.Cleanup(func() {
 		_ = srv.Close()

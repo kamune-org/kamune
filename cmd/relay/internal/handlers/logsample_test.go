@@ -41,7 +41,7 @@ func TestWebSocketHandler_RejectionsDoNotFloodLog(t *testing.T) {
 
 	cfg := testConfig(1)
 	cfg.Server.TrustedProxies = []string{"127.0.0.0/8"}
-	h := newTestHandler(t, cfg)
+	h := relayWS(t, cfg)
 
 	const requests = 500
 	for i := range requests {
@@ -49,19 +49,17 @@ func TestWebSocketHandler_RejectionsDoNotFloodLog(t *testing.T) {
 			"127.0.0.1:1234", headerLine{"X-Forwarded-For", "203.0.113.9"},
 		)
 		w := httptest.NewRecorder()
-		h.WebSocketHandler(w, r)
+		h.ServeHTTP(w, r)
 		if i > 0 {
-			a.Equal(http.StatusTooManyRequests, w.Code)
+			a.Equal(http.StatusServiceUnavailable, w.Code)
 		}
 	}
 
 	logged := out.String()
-	a.False(
-		strings.Contains(logged, "failed to accept"),
-		"a request that is not an upgrade is logged at debug",
-	)
+	a.NotContains(logged, "203.0.113.9")
+	a.Contains(logged, "relay setup rate limited")
 	a.Less(
-		strings.Count(logged, "rate limit exceeded"), requests/10,
+		strings.Count(logged, "relay setup rate limited"), requests/10,
 		"rejections must be sampled, not logged one by one",
 	)
 }

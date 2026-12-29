@@ -33,7 +33,6 @@ type Server struct {
 	Mode      string   `toml:"access"`
 	AccessKey *string  `toml:"access_key"`
 	Endpoints []string `toml:"endpoints"`
-	Password  string   `toml:"-"` // Only used by the legacy handler tests.
 	// ClientIPHeader is the one request header read for the client address
 	// when the TCP peer is in TrustedProxies. X-Forwarded-For is read from
 	// the right, skipping trusted hops. Any other header must hold a single
