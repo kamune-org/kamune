@@ -4,6 +4,7 @@ package relayleg
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 
@@ -11,6 +12,11 @@ import (
 
 	"github.com/kamune-org/kamune/pkg/attest"
 )
+
+// ErrV3HandshakeRejected identifies a rejected relay reply. A silent
+// transport close cannot identify an access failure. Keep it distinct
+// from a malformed reply, a registration refusal and peer rejection.
+var ErrV3HandshakeRejected = errors.New("relay handshake rejected")
 
 type V3TestAccess = ServiceAccess
 type V3TestRecords = ServiceRecords
@@ -57,12 +63,15 @@ func (c V3TestCarrier) Begin(
 		return r, id, err
 	}
 	raw, err := c.wire.read(ctx, v3Bounds{v3ServerSize, v3ServerSize})
+	if errors.Is(err, errV3Framing) {
+		return r, id, errors.Join(ErrV3HandshakeRejected, err)
+	}
 	if err != nil {
 		return r, id, err
 	}
 	proven, err := attempt.finish(raw)
 	if err != nil {
-		return r, id, err
+		return r, id, errors.Join(ErrV3HandshakeRejected, err)
 	}
 	defer proven.discard()
 	id = proven.client.id
