@@ -264,34 +264,42 @@ func TestV3RelayInvitationLive(t *testing.T) {
 }
 
 func TestV3RelayNoRelease(t *testing.T) {
-	a := require.New(t)
-	r := newTestRelay(t, true)
-	o := v3User(t)
-	client, target := r.endpoint(t, "tls")
-	token := func(context.Context, [32]byte) (relaywire.Token, error) {
-		t.Fatal("untrusted token request")
-		return relaywire.Token{}, nil
+	for _, scheme := range []string{"tls", "wss"} {
+		t.Run(scheme, func(t *testing.T) {
+			a := require.New(t)
+			r := newTestRelay(t, true)
+			o := v3User(t)
+			client, target := r.endpoint(t, scheme)
+			token := func(context.Context, [32]byte) (relaywire.Token, error) {
+				t.Fatal("untrusted token request")
+				return relaywire.Token{}, nil
+			}
+			for _, tc := range []string{"certificate", "binder", "pin"} {
+				c, id := client, r.id
+				switch tc {
+				case "certificate":
+					c.Certificate = &x509.Certificate{}
+				case "binder":
+					c.Access = relayleg.PublicAccess()
+				case "pin":
+					id = o.Key.Identity()
+				}
+				x, err := o.Relays().Begin(t.Context(), target, id)
+				a.NoError(err)
+				_, _, err = c.Connect(x, token)
+				a.Error(err, tc)
+				if tc == "certificate" {
+					var invalid *tls.CertificateVerificationError
+					a.ErrorAs(err, &invalid)
+				}
+				var refusal *V3RefusalError
+				a.False(errors.As(err, &refusal))
+			}
+			target.Automatic = true
+			_, err := o.Relays().Begin(t.Context(), target, attest.PublicIdentity{})
+			a.ErrorIs(err, engine.ErrV3ServiceTrust)
+		})
 	}
-	for _, tc := range []string{"certificate", "binder", "pin"} {
-		c, id := client, r.id
-		switch tc {
-		case "certificate":
-			c.Certificate = &x509.Certificate{}
-		case "binder":
-			c.Access = relayleg.PublicAccess()
-		case "pin":
-			id = o.Key.Identity()
-		}
-		x, err := o.Relays().Begin(t.Context(), target, id)
-		a.NoError(err)
-		_, _, err = c.Connect(x, token)
-		a.Error(err)
-		var refusal *V3RefusalError
-		a.False(errors.As(err, &refusal))
-	}
-	target.Automatic = true
-	_, err := o.Relays().Begin(t.Context(), target, attest.PublicIdentity{})
-	a.ErrorIs(err, engine.ErrV3ServiceTrust)
 }
 
 func TestV3RelayCancelAccept(t *testing.T) {
