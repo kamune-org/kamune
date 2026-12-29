@@ -29,6 +29,7 @@ const (
 // policy is protected by Server.mu. Static listeners have a nil stamp
 // and no controller. Their initial configuration cannot be replaced.
 type policy struct {
+	guard      DirectGuard
 	stamp      *stamp
 	generation [32]byte
 	phase      phase
@@ -47,7 +48,7 @@ type Direct struct {
 func NewFirstContact(
 	pc net.PacketConn, cfg Config, peer netip.Addr,
 ) (*Server, Direct, error) {
-	return newDirect(pc, cfg, peer, [32]byte{}, nil)
+	return newDirect(pc, cfg, peer, [32]byte{}, nil, DirectGuard{})
 }
 
 // NewPaired starts a dedicated listener for a confirmed, eligible pair.
@@ -59,7 +60,38 @@ func NewPaired(
 	if !validPair(generation, key) {
 		return nil, Direct{}, ErrPolicy
 	}
-	return newDirect(pc, cfg, peer, generation, key)
+	return newDirect(pc, cfg, peer, generation, key, DirectGuard{})
+}
+
+// DirectGuard captures close-only signals before the first datagram.
+// The worker and Accept check them synchronously under the path lock.
+// Cleanup of the server can then run outside the caller's owner lock.
+type DirectGuard struct {
+	Owner, Pair, Listener <-chan struct{}
+}
+
+func (g DirectGuard) live() bool {
+	select {
+	case <-g.Owner:
+	case <-g.Pair:
+	case <-g.Listener:
+	default:
+		return true
+	}
+	return false
+}
+
+// NewBoundPair ties a paired listener to its original authority.
+// A replacement must obtain a fresh guard and a fresh listener.
+func (g DirectGuard) NewBoundPair(
+	pc net.PacketConn, cfg Config, peer netip.Addr,
+	generation [32]byte, key []byte,
+) (*Server, Direct, error) {
+	if g.Owner == nil || g.Pair == nil || g.Listener == nil ||
+		!g.live() || !validPair(generation, key) {
+		return nil, Direct{}, ErrPolicy
+	}
+	return newDirect(pc, cfg, peer, generation, key, g)
 }
 
 func validPair(generation [32]byte, key []byte) bool {
@@ -70,7 +102,7 @@ func validPair(generation [32]byte, key []byte) bool {
 
 func newDirect(
 	pc net.PacketConn, cfg Config, peer netip.Addr,
-	generation [32]byte, key []byte,
+	generation [32]byte, key []byte, guard DirectGuard,
 ) (*Server, Direct, error) {
 	peer = peer.Unmap()
 	if cfg.KnockKey != nil || checkTarget(netip.AddrPortFrom(peer, 1)) != nil {
@@ -81,7 +113,7 @@ func newDirect(
 		return src.Addr() == peer && (allow == nil || allow(src))
 	}
 	cfg.KnockKey = key
-	p := policy{stamp: new(stamp), generation: generation}
+	p := policy{stamp: new(stamp), generation: generation, guard: guard}
 	s, err := newServer(pc, cfg, p)
 	if err != nil {
 		return nil, Direct{}, err
@@ -99,7 +131,7 @@ func (d Direct) Permits(p *Path) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return d.currentLocked() && s.policy.phase == admitting &&
+	return d.currentLocked() && s.admitsLocked(d.stamp) &&
 		p.entry.state == stateAccepted && s.liveLocked(p, d.stamp)
 }
 

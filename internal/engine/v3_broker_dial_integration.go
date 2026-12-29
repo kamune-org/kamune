@@ -69,7 +69,7 @@ func (p V3TestLedger) SelectBrokerDial(
 			!want.matches(view.Identity()) {
 			return ErrV3ServiceTrust
 		}
-		w, err := s.brokerEpoch(ctx, pin, l.Peers[pin.Identity])
+		w, err := s.pairEpoch(ctx, pin, l.Peers[pin.Identity])
 		if err != nil {
 			return err
 		}

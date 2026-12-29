@@ -114,11 +114,13 @@ func (o *localOwner) disconnect(r records) error {
 	}
 	if raw != nil {
 		// A stalled peer cannot hold a drained scope open forever.
-		// Only the direct TCP driver owns connections here.
 		if w, ok := r.wire.(interface{ SetWriteDeadline(time.Time) error }); ok {
 			err = w.SetWriteDeadline(time.Now().Add(finishBudget))
 			if err == nil {
 				err = writeFrame(r.wire, raw)
+				if s, ok := r.wire.(stream); ok && err == nil {
+					s.lingerClose()
+				}
 			}
 		} else {
 			err = ErrState

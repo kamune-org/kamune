@@ -15,6 +15,10 @@ func (x *setup) correlate(req request) sharedDisposition {
 		if req.mode == wantNew && req.id == "" {
 			return sharedUnrelatedNew
 		}
+		if d := x.paired.direct; d != nil && d.driver == x &&
+			x.side == listener && x.slot != nil && req.id.valid() {
+			return sharedMatched
+		}
 		return sharedInvalid
 	}
 	if x.slot == nil {
@@ -85,11 +89,12 @@ func (x *setup) contention(id sessionID) (bool, error) {
 // The matching attempt may have an older snapshot than the currently
 // attached owner. Only its original witness may reach Respond.
 func (x *setup) respondPrior(req request) (outcome, error) {
-	if x.paired == nil {
+	if x.paired == nil || x.paired.direct != nil {
 		if err := x.prior(req.id); err != nil {
 			return 0, err
 		}
-	} else if !x.paired.permitsPrior(x) {
+	}
+	if x.paired != nil && !x.paired.permitsPrior(x) {
 		return 0, peerstate.ErrOwner
 	}
 	var reply peerstate.Outcome

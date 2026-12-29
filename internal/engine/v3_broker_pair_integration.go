@@ -63,7 +63,7 @@ func (p V3TestLedger) CaptureBrokerPair(
 	}
 	var got V3TestBrokerPair
 	err := p.Read(&pin, func(l *peerstate.Ledger) error {
-		epoch, err := p.store.brokerEpoch(ctx, pin, l.Peers[pin.Identity])
+		epoch, err := p.store.pairEpoch(ctx, pin, l.Peers[pin.Identity])
 		if err != nil {
 			return err
 		}
@@ -82,9 +82,31 @@ func (p V3TestLedger) CaptureBrokerPair(
 	return got, nil
 }
 
-// Both pre-channel and active selections observe the same original
+// CaptureDirectPair requires no service grant. The epoch can only
+// invalidate a direct path, never authorize a peer or a session.
+func (p V3TestLedger) CaptureDirectPair(
+	ctx context.Context, pin peerpin.Revision,
+) (peerstate.PairRevision, <-chan struct{}, error) {
+	var zero peerstate.PairRevision
+	if !testing.Testing() || p.testLedgerOwner == nil || p.store == nil ||
+		pin.Contact != (peerpin.Contact{1}) || pin.Number == 0 {
+		return zero, nil, peerpin.ErrChanged
+	}
+	var e *v3PairEpoch
+	err := p.Read(&pin, func(l *peerstate.Ledger) error {
+		var err error
+		e, err = p.store.pairEpoch(ctx, pin, l.Peers[pin.Identity])
+		return err
+	})
+	if err != nil {
+		return zero, nil, err
+	}
+	return e.before, e.done, nil
+}
+
+// Direct paths and service selections observe the same original
 // contact epoch. Only a validated ledger read may install a witness.
-func (s *v3Context) brokerEpoch(
+func (s *v3Context) pairEpoch(
 	ctx context.Context, pin peerpin.Revision, r *peerstate.Relationship,
 ) (*v3PairEpoch, error) {
 	if r == nil || !r.Automatic(r.PairRevision) {

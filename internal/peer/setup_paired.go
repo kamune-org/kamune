@@ -5,13 +5,23 @@ import (
 	"time"
 
 	"github.com/kamune-org/kamune/internal/peerstate"
+	"github.com/kamune-org/kamune/internal/udppath"
 )
+
+// An explicit paired direct setup has no service search or shared
+// discovery window. Only the original listener can admit its path.
+type directPairPath struct {
+	driver   *setup
+	path     *udppath.Path
+	original udppath.Direct
+}
 
 // Additional constraints on a setup over an explicitly paired route.
 // The revision and epoch come from before registration. Neither a
 // fresh pin lookup nor a successful path may replace that selection.
 // The owner book protects the single post-suspension refusal.
 type pairedSetup struct {
+	direct                         *directPairPath
 	reconnect                      *reconnectSetup
 	owner, epoch, disabled, caller <-chan struct{}
 	end                            time.Time
@@ -41,6 +51,12 @@ func (p *pairedSetup) policy() error {
 	if p.owner == nil || p.disabled == nil || p.caller == nil ||
 		p.end.IsZero() {
 		return ErrRouting
+	}
+	if d := p.direct; d != nil && p.refusal == 0 {
+		if p.reconnect != nil || d.driver == nil ||
+			d.driver.side == listener && !d.original.Permits(d.path) {
+			return ErrRouting
+		}
 	}
 	now := time.Now()
 	if r := p.reconnect; r != nil {

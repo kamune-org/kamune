@@ -164,6 +164,11 @@ func (l *selectedListener) prepare(
 // An explicitly paired path never authorizes recovery. The full
 // independent pin, generation and session checks still apply.
 func (p *pairedSetup) permitsPrior(x *setup) bool {
+	if d := p.direct; d != nil {
+		return d.driver == x && p.reconnect == nil &&
+			x.plan.Requested != "" && x.plan.Before == p.before &&
+			x.pin.Identity == p.before.Remote
+	}
 	r := p.reconnect
 	if r == nil || r.search == nil {
 		return false

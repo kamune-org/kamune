@@ -66,7 +66,7 @@ func (p V3TestLedger) SelectRelay(
 		if !v.Associated() || v.Number() == 0 || !want.matches(v.Identity()) {
 			return ErrV3ServiceTrust
 		}
-		e, err := s.brokerEpoch(ctx, pin, l.Peers[pin.Identity])
+		e, err := s.pairEpoch(ctx, pin, l.Peers[pin.Identity])
 		if err != nil {
 			return err
 		}

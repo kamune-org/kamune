@@ -46,17 +46,35 @@ func openBrokerKCP(
 	p *udppath.Path, snapshot association,
 ) (brokerStream, error) {
 	start := time.Now()
+	w, err := openPathKCP(p)
+	if err != nil {
+		return brokerStream{}, err
+	}
+	return brokerStream{
+		wire: w, start: start,
+		path: brokerPath(p.RemoteAddr(), true, snapshot),
+	}, nil
+}
+
+// The KCP session owns exactly one path. Install the session and its
+// packet limits before releasing any queued datagrams to its reader.
+func openPathKCP(p *udppath.Path) (stream, error) {
 	s, err := kcp.NewConn4(p.Conv(), p.RemoteUDPAddr(), nil, 0, 0, true, p)
 	if err != nil {
-		return brokerStream{}, errors.Join(err, p.Close())
+		return stream{}, errors.Join(err, p.Close())
 	}
 	if !s.SetMtu(udppath.KCPMTU) {
-		return brokerStream{}, errors.Join(ErrState, s.Close())
+		return stream{}, errors.Join(ErrState, s.Close())
 	}
 	s.SetACKNoDelay(true)
 	p.Start()
-	return brokerStream{
-		wire: stream{s}, start: start,
-		path: brokerPath(p.RemoteAddr(), true, snapshot),
-	}, nil
+	return stream{s}, nil
+}
+
+// A successful KCP write only queues the final record. Allow a bounded
+// drain before closing the path, without delaying abrupt interruption.
+func (s stream) lingerClose() {
+	if k, ok := s.Conn.(*kcp.UDPSession); ok {
+		time.Sleep(udppath.CloseLinger(k.GetSRTT()))
+	}
 }

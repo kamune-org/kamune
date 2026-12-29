@@ -734,7 +734,8 @@ func (s *Server) stopLocked() {
 }
 
 func (s *Server) admitsLocked(rev *stamp) bool {
-	return !s.closing && s.policy.phase == admitting && s.policy.stamp == rev
+	return !s.closing && s.policy.phase == admitting && s.policy.stamp == rev &&
+		s.policy.guard.live()
 }
 
 // A path closing outside the lock signals done before it sends CLOSE

@@ -238,6 +238,44 @@ func TestDirectRechecksWorkerRevision(t *testing.T) {
 	}
 }
 
+func TestDirectGuardBeforeCleanup(t *testing.T) {
+	for i, label := range []string{"owner", "pair", "listener"} {
+		t.Run(label, func(t *testing.T) {
+			a := require.New(t)
+			signals := [3]chan struct{}{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+			g := DirectGuard{signals[0], signals[1], signals[2]}
+			n := udptest.New()
+			pc, err := n.Listen("203.0.113.10:0")
+			a.NoError(err)
+			addr := netip.MustParseAddr(directIP)
+			key := bytes.Repeat([]byte{2}, 32)
+			gen := [32]byte{1}
+			s, d, err := g.NewBoundPair(pc, Config{Clock: testClock()}, addr, gen, key)
+			a.NoError(err)
+			defer s.Close()
+			c := newRawClient(t, n, directIP, listenAddr(s))
+			c.knock = key
+			c.data(c.establish(1), 1, []byte("accepted"))
+			p := acceptWithin(t, s)
+			defer p.Close()
+			a.True(d.Permits(p))
+			c.data(c.establish(2), 1, []byte("pending"))
+			eventually(t, func() bool { return s.queuedCount() == 1 }, "handoff not queued")
+			// No watcher or server shutdown is required to stop admission.
+			close(signals[i])
+			a.False(d.Permits(p))
+			s.mu.Lock()
+			q, stale := s.popLocked()
+			s.mu.Unlock()
+			a.NotNil(q)
+			defer q.Close()
+			a.True(stale)
+			_, _, err = g.NewBoundPair(pc, Config{}, addr, gen, key)
+			a.ErrorIs(err, ErrPolicy)
+		})
+	}
+}
+
 func TestDirectRejectsClosingHandoff(t *testing.T) {
 	a := require.New(t)
 	n := udptest.New()
