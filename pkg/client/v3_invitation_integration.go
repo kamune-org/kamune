@@ -315,7 +315,9 @@ func (c *V3Client) ConfirmInvitation(
 			if r.Listen {
 				target.Role = engine.V3TestListen
 			}
-			chat, route, err := b.Invite(ctx, x.app, target, i.deployment, expiry, ready)
+			chat, route, err := b.Invite(
+				ctx, x.app, target, i.deployment, expiry, nil, ready,
+			)
 			*x.route = route
 			return chat, err
 		}

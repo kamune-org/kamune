@@ -143,7 +143,7 @@ func (p *pinnedV3) failure(h *v3Handle, err error) error {
 func (c V3TestClient) Invite(
 	ctx context.Context, app *peer.V3TestApplication,
 	target engine.V3TestBrokerTarget, deployment attest.PublicIdentity,
-	expiry uint64, ready func(uint64, func() (string, error)),
+	expiry uint64, established func(), ready func(uint64, func() (string, error)),
 ) (peer.V3TestBrokerChat, V3TestRoute, error) {
 	var zero peer.V3TestBrokerChat
 	var route V3TestRoute
@@ -203,6 +203,10 @@ func (c V3TestClient) Invite(
 		return zero, route, errors.Join(ErrV3Setup, err)
 	}
 	defer func() { _ = paths.close(context.WithoutCancel(ctx)) }()
+	// Ready commits the service pin. Register may still block or fail.
+	if established != nil {
+		established()
+	}
 	route.origin, err = p.origin()
 	if err != nil {
 		return zero, route, err
