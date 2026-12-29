@@ -1,5 +1,32 @@
 # Relay Protocol
 
+## Current relay and broker
+
+The [relay executable](../cmd/relay/README.md) uses
+[RFC009](rfc/RFC009_relay-leg-v2.md) and
+[RFC011](rfc/RFC011_broker-v2.md). Use its operator guide for deployment
+initialization, configuration, access keys and limits. The v2 client
+applications still require a separate v2 deployment during the transition.
+
+One installation signs with Ed25519 and ML-DSA-65. Relay and broker have
+distinct service IDs, proofs and authenticated channels. All TCP, TLS,
+WS and WSS legs require the inner handshake. A private relay requires a
+generated access key. Its broker remains public. Neither role authenticates
+a peer on the other peer's behalf.
+
+A forwarding relay observes source addresses, traffic patterns, tokens
+and matches. A broker observes registered addresses, matches, channel
+associations and derived registration identifiers. Observers can infer
+some roles and uses from packet lengths. An operator who actively dials a
+peer can learn that listener's identity before acceptance. See
+[RFC006 §12](rfc/RFC006_protocol-rework.md#12-metadata-confidentiality)
+for the disclosure order and the information available to each role.
+
+## Previous v2 implementation
+
+The remainder of this document describes the legacy installation. Its
+password, certificate options and startup instructions apply only to v2.
+
 Kamune includes a relay server for NAT traversal. The relay is a **blind
 token-based session switch**: a listener connects, receives a random token,
 shares it out of band, and the dialer connects with that token. The relay
