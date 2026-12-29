@@ -166,6 +166,11 @@ func TestV3PinnedReconnectRefusal(t *testing.T) {
 			f, prior := pairedFixtureV3(t, true, false)
 			l, d := f.newContacts(t, false)
 			ctx := timedPairCtxV3(t)
+			var verified time.Time
+			l.check.prompt = func(ctx context.Context) error {
+				verified = time.Now()
+				return ctx.Err()
+			}
 			s := standingStartV3(t, ctx, l, l.check.verify)
 			standingLeaseV3(t, ctx, l, 1)
 			// Only one peer may have observed a loss so far. The
@@ -178,13 +183,20 @@ func TestV3PinnedReconnectRefusal(t *testing.T) {
 				loseChatV3(t, ctx, prior)
 			}
 			x := reconnectResultV3(t, ctx, d.startReconnect(ctx, prior.hi.V3TestBrokerChat))
+			reported := time.Now()
 			y := standingResultV3(t, ctx, s)
 			a.True(y.transport)
 			if what == "busy" {
 				a.ErrorIs(x.err, peerstate.ErrBusy)
 				a.ErrorIs(y.err, peerstate.ErrBusy)
 				a.True(x.retry.Busy)
-				a.GreaterOrEqual(x.retry.Delay, 250*time.Millisecond)
+				// Busy starts the backoff after listener verification.
+				// The report gives the remainder after checking the
+				// ledger again. The phase clock tests cover the exact
+				// initial delay without real socket or storage latency.
+				a.False(verified.IsZero())
+				a.GreaterOrEqual(x.retry.Delay, time.Duration(0))
+				a.GreaterOrEqual(reported.Sub(verified)+x.retry.Delay, 250*time.Millisecond)
 				a.LessOrEqual(x.retry.Delay, 300*time.Millisecond)
 			} else {
 				a.ErrorIs(x.err, peer.ErrOutcome)
