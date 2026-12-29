@@ -192,8 +192,15 @@ func TestRecordVectors(t *testing.T) {
 			a.Equal(tc.route, rec.metadata.Route)
 			a.True(bytes.Equal(data, rec.data))
 			if tc.route == chat {
-				a.Equal(meta, rec.signed.metadata)
-				a.Equal(sig, rec.signed.signature)
+				s := rec.signed
+				a.NotNil(s)
+				a.Equal(stream.key.Identity(), s.Signer)
+				a.Equal(meta, s.Metadata)
+				a.True(bytes.Equal(data, s.Data))
+				a.Equal(sig, s.Signature)
+				input := binary.AppendUvarint(bytes.Clone(s.Context), uint64(len(s.Metadata)))
+				input = append(input, s.Metadata...)
+				a.Equal(fromHex(t, out.Signed), append(input, s.Data...))
 			} else {
 				a.Nil(rec.signed)
 			}

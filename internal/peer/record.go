@@ -115,20 +115,20 @@ func (d *direction) seal(plain []byte) ([]byte, error) {
 	return d.aead.Seal(nil, nonce[:], plain, d.ad(n)), nil
 }
 
-// signedMessage is an optional copy for accepted chat only. It contains
+// SignedMessage is an optional copy for accepted chat only. It contains
 // public verification material and the original signed bytes. Nothing
 // here establishes trust in the signer or delivery of a message.
-type signedMessage struct {
-	signer    attest.PublicIdentity
-	context   []byte
-	metadata  []byte
-	data      []byte
-	signature []byte
+type SignedMessage struct {
+	Signer    attest.PublicIdentity
+	Context   []byte
+	Metadata  []byte
+	Data      []byte
+	Signature []byte
 }
 
 type record struct {
 	metadata  *pb.Metadata
-	signed    *signedMessage
+	signed    *SignedMessage
 	extension *extension
 	pair      *pairStep
 	data      []byte
@@ -158,10 +158,10 @@ func (d *direction) open(
 	d.used += uint64(size)
 	r := record{metadata: m, data: bytes.Clone(body.Data)}
 	if evidence && m.Route == chat {
-		r.signed = &signedMessage{
-			signer: id, context: domain.PeerFrameSign.Prefix(),
-			metadata: bytes.Clone(body.Metadata), data: bytes.Clone(body.Data),
-			signature: bytes.Clone(body.Signature),
+		r.signed = &SignedMessage{
+			Signer: id, Context: domain.PeerFrameSign.Prefix(),
+			Metadata: bytes.Clone(body.Metadata), Data: bytes.Clone(body.Data),
+			Signature: bytes.Clone(body.Signature),
 		}
 	}
 	return r, nil

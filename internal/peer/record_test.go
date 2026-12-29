@@ -45,8 +45,18 @@ func TestSignedApplicationRecord(t *testing.T) {
 		a.NoError(err)
 		a.Len(wire, len(plain)+16)
 		a.LessOrEqual(len(wire), maxRecord)
+		// The same input must pass the same checks and charge the
+		// same counters regardless of the requested evidence.
+		other := *recv
 		r, err := recv.open(key.Identity(), wire, evidence)
 		a.NoError(err)
+		alternate, err := other.open(key.Identity(), wire, !evidence)
+		a.NoError(err)
+		a.Equal(!evidence, alternate.signed != nil)
+		a.Equal(r.metadata, alternate.metadata)
+		a.Equal(r.data, alternate.data)
+		a.Equal(recv.count, other.count)
+		a.Equal(recv.used, other.used)
 		a.EqualValues(i+1, r.metadata.Sequence)
 		a.False(ids[r.metadata.ID])
 		ids[r.metadata.ID] = true
@@ -63,17 +73,17 @@ func TestSignedApplicationRecord(t *testing.T) {
 		a.NotNil(s)
 		body, err := parseEnvelope(plain)
 		a.NoError(err)
-		a.Equal(body.Metadata, s.metadata)
-		a.Equal(body.Data, s.data)
-		a.Equal(body.Signature, s.signature)
-		a.Equal(key.Identity(), s.signer)
-		pin, err := s.signer.MarshalBinary()
+		a.Equal(body.Metadata, s.Metadata)
+		a.Equal(body.Data, s.Data)
+		a.Equal(body.Signature, s.Signature)
+		a.Equal(key.Identity(), s.Signer)
+		pin, err := s.Signer.MarshalBinary()
 		a.NoError(err)
-		message := binary.AppendUvarint(bytes.Clone(s.context), uint64(len(s.metadata)))
-		message = append(message, s.metadata...)
-		message = append(message, s.data...)
-		a.True(ed25519.Verify(pin[2:34], message, s.signature))
-		a.NoError(peercred.VerifyFrame(s.signer, s.metadata, s.data, s.signature))
+		message := binary.AppendUvarint(bytes.Clone(s.Context), uint64(len(s.Metadata)))
+		message = append(message, s.Metadata...)
+		message = append(message, s.Data...)
+		a.True(ed25519.Verify(pin[2:34], message, s.Signature))
+		a.NoError(peercred.VerifyFrame(s.Signer, s.Metadata, s.Data, s.Signature))
 	}
 }
 
@@ -92,7 +102,7 @@ func TestEncryptedMetadataVectors(t *testing.T) {
 			a.ErrorIs(err, want)
 			if want == nil {
 				a.EqualValues(1, recv.count)
-				a.Equal(meta, got.signed.metadata)
+				a.Equal(meta, got.signed.Metadata)
 			} else {
 				a.Zero(recv.count)
 				a.Zero(recv.used)
@@ -262,10 +272,10 @@ func TestSignedRoutes(t *testing.T) {
 						}
 						s := got.signed
 						a.NotNil(s)
-						a.Equal(meta, s.metadata)
-						a.Equal(data, s.data)
-						a.Equal(signature, s.signature)
-						a.NoError(peercred.VerifyFrame(s.signer, s.metadata, s.data, s.signature))
+						a.Equal(meta, s.Metadata)
+						a.Equal(data, s.Data)
+						a.Equal(signature, s.Signature)
+						a.NoError(peercred.VerifyFrame(s.Signer, s.Metadata, s.Data, s.Signature))
 					}
 				})
 			}

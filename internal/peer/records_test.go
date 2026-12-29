@@ -197,7 +197,7 @@ func TestConnectionInstallation(t *testing.T) {
 	a.NoError(<-send)
 	a.EqualValues(1, rec.metadata.Sequence)
 	a.Equal([]byte("hello"), rec.data)
-	a.Equal(key.Identity(), rec.signed.signer)
+	a.Equal(key.Identity(), rec.signed.Signer)
 	a.EqualValues(1, out.count)
 	send = asyncSend(func() error { return client.send(closeChat, nil) })
 	rec, err = server.read(true)

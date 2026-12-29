@@ -51,6 +51,29 @@ type featureView struct {
 	remoteSpent   bool
 }
 
+type Capability struct {
+	Identifier string
+	Versions   []uint16
+}
+
+type Capabilities struct {
+	Selected      map[string]uint16
+	Local, Remote []Capability
+	RemoteSpent   bool
+}
+
+// The input already owns the version slices cloned by features.
+func offers(list advertisement) []Capability {
+	if list == nil {
+		return nil
+	}
+	out := make([]Capability, len(list))
+	for i, f := range list {
+		out[i] = Capability{Identifier: f.id, Versions: f.versions}
+	}
+	return out
+}
+
 type announcing struct {
 	done  chan struct{}
 	types handlers

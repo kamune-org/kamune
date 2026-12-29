@@ -48,6 +48,21 @@ func (c BrokerChat) Done() <-chan struct{} {
 	return c.r.done
 }
 
+// Capabilities transfers ownership of a detached discovery snapshot.
+func (c BrokerChat) Capabilities() (Capabilities, error) {
+	if c.r.recordState == nil {
+		return Capabilities{}, ErrRetired
+	}
+	v, err := c.r.features()
+	if err != nil {
+		return Capabilities{}, err
+	}
+	return Capabilities{
+		Local: offers(v.local), Remote: offers(v.remote),
+		Selected: v.selected, RemoteSpent: v.remoteSpent,
+	}, nil
+}
+
 func (c BrokerChat) Disconnect() error {
 	if c.r.recordState == nil {
 		return ErrRetired

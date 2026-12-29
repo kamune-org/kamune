@@ -7,8 +7,9 @@ package peer
 // Never return a pairing payload, generation or exporter.
 type BrokerEvent struct {
 	routingSecret
-	Pair PairAction
-	Data []byte
+	Signed *SignedMessage
+	Pair   PairAction
+	Data   []byte
 }
 
 type PairAction struct {
@@ -55,10 +56,15 @@ func (a PairAction) SameAttempt(b PairAction) bool {
 	return a.HasAttempt() && b.HasAttempt() && a.step.attempt == b.step.attempt
 }
 
+func (c BrokerChat) Next() (BrokerEvent, error) {
+	return c.ReadEvent(false)
+}
+
+// ReadEvent optionally preserves accepted chat signatures.
 // All copies share one reader across ignored records and duplicates.
 // An invalid inner operation consumes its authenticated record. Leave
 // the next sequence available unless the record layer itself retired.
-func (c BrokerChat) Next() (BrokerEvent, error) {
+func (c BrokerChat) ReadEvent(signed bool) (BrokerEvent, error) {
 	var zero BrokerEvent
 	if c.r.recordState == nil || c.reading == nil {
 		return zero, ErrRetired
@@ -68,7 +74,7 @@ func (c BrokerChat) Next() (BrokerEvent, error) {
 	}
 	defer c.reading.Store(false)
 	for {
-		got, err := c.r.read(false)
+		got, err := c.r.read(signed)
 		if err != nil {
 			return zero, err
 		}
@@ -76,7 +82,7 @@ func (c BrokerChat) Next() (BrokerEvent, error) {
 			return BrokerEvent{Pair: PairAction{step: got.pair}}, nil
 		}
 		if got.metadata.GetRoute() == chat {
-			return BrokerEvent{Data: got.data}, nil
+			return BrokerEvent{Data: got.data, Signed: got.signed}, nil
 		}
 	}
 }

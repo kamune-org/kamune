@@ -104,7 +104,7 @@ func TestBothOwnersPreserveTrust(t *testing.T) {
 		msg, err := receiver.read(true)
 		a.NoError(err)
 		a.NoError(<-sent)
-		a.Equal(bob, msg.signed.signer)
+		a.Equal(bob, msg.signed.Signer)
 		a.Equal([]byte("approved"), msg.data)
 		sender.interrupt()
 		receiver.interrupt()

@@ -45,6 +45,7 @@ type ChatHandle struct {
 }
 
 type ChatEvent struct {
+	signed    *peer.SignedMessage
 	ProfileID string `json:"profile_id"`
 	ChatID    string `json:"chat_id"`
 	ContactID string `json:"contact_id"`
@@ -106,6 +107,7 @@ type chatState struct {
 	request    string
 	relay      string
 	invitation bool
+	signatures bool
 	listen     bool
 	pairMu     sync.Mutex
 	retry      atomic.Bool
@@ -263,7 +265,8 @@ func (c *Client) prepareChat(
 	}
 	ctx, stop := context.WithCancel(c.ctx)
 	return &chatState{ctx: ctx, stop: stop, app: app, own: display(p.Identity()),
-		relay: r.RelayInstallation, listen: r.Listen,
+		signatures: p.signatures,
+		relay:      r.RelayInstallation, listen: r.Listen,
 		events: make(chan ChatEvent, 8), handle: ChatHandle{
 			ProfileID: p.id, ContactID: r.ContactID, ChatID: localID(),
 			Address: r.Address,
@@ -391,7 +394,7 @@ func (x *chatState) run(
 func (x *chatState) readChat(chat peer.BrokerChat) {
 	// This is the only reader, including while approval is outstanding.
 	for {
-		e, err := chat.Next()
+		e, err := chat.ReadEvent(x.signatures)
 		if err != nil {
 			select {
 			case <-chat.Done():
@@ -406,13 +409,17 @@ func (x *chatState) readChat(chat peer.BrokerChat) {
 			x.incoming(chat, e.Pair)
 			continue
 		}
-		x.emit(ChatEvent{Kind: "message", Data: e.Data})
+		x.emit(ChatEvent{Kind: "message", Data: e.Data, signed: e.Signed})
 	}
 }
 
 func (c *Client) lookup(profile, id string) (*chatState, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.lookupLocked(profile, id)
+}
+
+func (c *Client) lookupLocked(profile, id string) (*chatState, error) {
 	if c.active == nil || c.active.id != profile {
 		return nil, ErrSelection
 	}
@@ -496,16 +503,11 @@ func (x *chatState) deliver(e ChatEvent) bool {
 
 func (c *Client) ChatCommand(r ChatCommand) error {
 	if r.Action == "send_paired" {
-		x, err := c.lookup(r.ProfileID, r.ChatID)
-		if err != nil || x.saved == nil || r.RequestID == "" {
+		if r.RequestID == "" {
 			return ErrChat
 		}
-		s := x.saved
-		c.mu.Lock()
-		wire := x.wire.Load()
-		current := x.ctx.Err() == nil && s.attachment == r.RequestID
-		c.mu.Unlock()
-		if !current || wire == nil {
+		wire, err := c.connection(r.ProfileID, r.ChatID, r.RequestID)
+		if err != nil {
 			return ErrChat
 		}
 		return wire.Send([]byte(r.Text))

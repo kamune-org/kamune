@@ -137,7 +137,9 @@ func (r *Relay) Enroll(t *testing.T, ctx context.Context, c *client.Client) {
 	stop()
 	_, err = incoming.Wait()
 	a.Error(err)
-	<-r.sockets
+	if r.live == nil {
+		<-r.sockets
+	}
 	// A service pin grants no automatic route for an unpaired contact.
 	r.rejectSelection(t, ctx, c, client.ChatRequest{ProfileID: ready.ProfileID,
 		ContactID:         hex.EncodeToString(bytes.Repeat([]byte{9}, 16)),

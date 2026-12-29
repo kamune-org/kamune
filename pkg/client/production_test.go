@@ -26,7 +26,7 @@ func TestProductionBoundary(t *testing.T) {
 		reflect.TypeFor[*broker.Client](),
 	} {
 		for _, method := range []string{"TestBrokerSocket", "TestDropDirect",
-			"TestSocket", "Prompts", "ForContact", "Next"} {
+			"TestAdvertise", "TestSocket", "Prompts", "ForContact", "Next"} {
 			_, found := typ.MethodByName(method)
 			a.False(found, "%s exposes %s", typ, method)
 		}

@@ -36,10 +36,11 @@ func brokerPairStep(t *testing.T, from, to BrokerChat, w PairAction) PairAction 
 	a := require.New(t)
 	a.True(w.HasWrite())
 	sent := asyncSend(func() error { return from.SendPair(w) })
-	ev, err := to.Next()
+	ev, err := to.ReadEvent(true)
 	a.NoError(err)
 	a.NoError(<-sent)
 	a.Nil(ev.Data)
+	a.Nil(ev.Signed)
 	a.NotNil(ev.Pair.step)
 	return ev.Pair
 }
@@ -243,7 +244,7 @@ func TestBrokerPeerPairSingleReader(t *testing.T) {
 		reading := asyncSend(func() error { _, err := left.Next(); return err })
 		synctest.Wait()
 		copyOfLeft := left
-		_, err := copyOfLeft.Next()
+		_, err := copyOfLeft.ReadEvent(true)
 		a.ErrorIs(err, ErrState)
 		left.Interrupt()
 		a.Error(<-reading)
@@ -253,6 +254,31 @@ func TestBrokerPeerPairSingleReader(t *testing.T) {
 		a.ErrorIs(right.Send([]byte("retired")), ErrRetired)
 		a.Error(right.CommitPair(pending))
 	})
+}
+
+func TestBrokerChatInspection(t *testing.T) {
+	a := require.New(t)
+	_, left, right := brokerPairPipe(t, "pair")
+	operation(t, left.r, right.r, capabilities, []byte{65}, ErrCapabilities)
+	announce(t, right.r, left.r, advertisement{})
+	view, err := right.Capabilities()
+	a.NoError(err)
+	a.Equal(Capabilities{Local: []Capability{}, RemoteSpent: true}, view)
+
+	// Even with evidence requested, a rejected frame returns no event.
+	raw, err := left.r.out.prepare(left.r.local, chat, []byte("rejected"), time.Now())
+	a.NoError(err)
+	wire, err := left.r.out.seal(raw)
+	a.NoError(err)
+	wire[len(wire)-1] ^= 1
+	sent := asyncSend(func() error { return writeFrame(left.r.wire, wire) })
+	event, err := right.ReadEvent(true)
+	a.ErrorIs(err, ErrRecordAuth)
+	a.Zero(event)
+	a.NoError(<-sent)
+	view, err = right.Capabilities()
+	a.ErrorIs(err, ErrRetired)
+	a.Zero(view)
 }
 
 func TestBrokerPeerPairBlockedWriter(t *testing.T) {

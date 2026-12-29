@@ -19,11 +19,12 @@ type clientRuntime struct {
 }
 
 type channels struct {
-	invite *chatInvitation
-	broker broker.Client
-	chats  map[string]*chatState
-	revoke *revoke
-	app    *peer.Application
+	invite     *chatInvitation
+	broker     broker.Client
+	chats      map[string]*chatState
+	revoke     *revoke
+	app        *peer.Application
+	signatures bool
 }
 
 // New creates a network client. Select and unlock a profile before
