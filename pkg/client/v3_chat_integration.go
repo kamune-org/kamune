@@ -20,6 +20,7 @@ import (
 	"github.com/kamune-org/kamune/internal/relaywire"
 	"github.com/kamune-org/kamune/internal/serviceaddr"
 	"github.com/kamune-org/kamune/internal/servicepin"
+	"github.com/kamune-org/kamune/pkg/relayconn/broker"
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
 )
 
@@ -52,12 +53,15 @@ type V3ChatEvent struct {
 	Own       string `json:"own_fingerprint"`
 	Peer      string `json:"peer_fingerprint"`
 	Data      []byte `json:"data"`
+	Expires   uint64 `json:"expires"`
 	Paired    bool   `json:"paired"`
 }
 
 func (e V3ChatEvent) Terminal() bool {
 	switch e.Kind {
-	case "relay_handshake_rejected", "closed", "interrupted",
+	case "broker_uncertain", "broker_busy", "broker_quota", "broker_match_failed",
+		"broker_path_failed", "broker_setup_failed", "service_untrusted",
+		"relay_handshake_rejected", "closed", "interrupted",
 		"failed", "verification_failed",
 		"peer_key_mismatch", "handshake_rejected", "session_busy":
 		return true
@@ -73,26 +77,34 @@ type V3ChatCommand struct {
 	Text      string `json:"text"`
 }
 
+var ErrV3CancellationUnknown = errors.New(
+	"canceled locally, remote cancellation unconfirmed",
+)
+
 var ErrV3Chat = errors.New("chat is no longer available")
 
 type v3Chat struct {
-	ctx     context.Context
-	setup   context.Context
-	stop    context.CancelFunc
-	app     *peer.V3TestApplication
-	events  chan V3ChatEvent
-	wire    atomic.Pointer[peer.V3TestBrokerChat]
-	handle  V3ChatHandle
-	own     string
-	peer    string
-	attempt peer.V3TestPairAction
-	prompt  peer.V3TestPairPrompt
-	request string
-	relay   string
-	listen  bool
-	pairMu  sync.Mutex
-	retry   atomic.Bool
-	reading atomic.Bool
+	offer      atomic.Pointer[v3Offer]
+	route      *broker.V3TestRoute
+	budget     time.Duration
+	ctx        context.Context
+	setup      context.Context
+	stop       context.CancelFunc
+	app        *peer.V3TestApplication
+	events     chan V3ChatEvent
+	wire       atomic.Pointer[peer.V3TestBrokerChat]
+	handle     V3ChatHandle
+	own        string
+	peer       string
+	attempt    peer.V3TestPairAction
+	prompt     peer.V3TestPairPrompt
+	request    string
+	relay      string
+	invitation bool
+	listen     bool
+	pairMu     sync.Mutex
+	retry      atomic.Bool
+	reading    atomic.Bool
 }
 
 func localID() string {
@@ -104,6 +116,9 @@ func localID() string {
 // Called with the client lock. The peer owner retires the links and
 // joins its drivers. Queued work cannot move into a new profile.
 func (p *V3Profile) stopChats(contact string) {
+	if p.invite != nil && (contact == "" || p.invite.q.ContactID == contact) {
+		p.clearInvitation()
+	}
 	for id, x := range p.chats {
 		if contact == "" || x.handle.ContactID == contact {
 			delete(p.chats, id)
@@ -127,7 +142,7 @@ func (c *V3Client) StartChat(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x, prev, err := c.prepareChat(r)
+	x, prev, err := c.prepareChat(r, false)
 	if err != nil {
 		return zero, err
 	}
@@ -168,7 +183,7 @@ func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x, prev, err := c.prepareChat(r)
+	x, prev, err := c.prepareChat(r, false)
 	if err != nil {
 		return zero, err
 	}
@@ -183,7 +198,7 @@ func (c *V3Client) startRelay(r V3ChatRequest) (V3ChatHandle, error) {
 }
 
 func (c *V3Client) prepareChat(
-	r V3ChatRequest,
+	r V3ChatRequest, udp bool,
 ) (*v3Chat, *peer.V3TestBrokerChat, error) {
 	p := c.active
 	if p == nil || p.id != r.ProfileID || c.ctx.Err() != nil {
@@ -201,8 +216,9 @@ func (c *V3Client) prepareChat(
 		}
 		// Never spend a loss on a different carrier or silently
 		// change the approved relay direction or address constraint.
-		if x.relay != r.RelayInstallation || x.relay != "" &&
-			(x.listen != r.Listen || x.handle.Address != r.Address) {
+		if (x.route != nil) != udp || x.relay != r.RelayInstallation ||
+			x.relay != "" &&
+				(x.listen != r.Listen || x.handle.Address != r.Address) {
 			return nil, nil, ErrV3Chat
 		}
 		prev = x.wire.Load()
@@ -240,7 +256,9 @@ func (c *V3Client) launch(
 	p.chats[x.handle.ChatID] = x
 	var cancel context.CancelFunc
 	budget := 2 * time.Minute
-	if x.relay != "" && previous != "" {
+	if x.budget > 0 {
+		budget = x.budget
+	} else if (x.route != nil || x.relay != "") && previous != "" {
 		// The core owns the pool and stable deadlines. Leave room
 		// for a timely handoff to finish its peer handshake.
 		budget = 5 * time.Minute
@@ -273,6 +291,18 @@ func failureKind(err error) string {
 		return "session_busy"
 	case errors.Is(err, peer.ErrOutcome):
 		return "handshake_rejected"
+	case errors.Is(err, broker.ErrV3Uncertain):
+		return "broker_uncertain"
+	case errors.Is(err, broker.ErrV3Busy):
+		return "broker_busy"
+	case errors.Is(err, broker.ErrV3Quota):
+		return "broker_quota"
+	case errors.Is(err, broker.ErrV3Setup):
+		return "broker_setup_failed"
+	case errors.Is(err, broker.ErrV3Match):
+		return "broker_match_failed"
+	case errors.Is(err, broker.ErrV3Path):
+		return "broker_path_failed"
 	default:
 		return "failed"
 	}
@@ -284,8 +314,13 @@ func (x *v3Chat) run(
 ) {
 	chat, err := open(peerprompt.WithChat(setup, x.handle.ChatID))
 	cancel()
+	x.offer.Store(nil)
 	if err != nil {
-		x.emit(V3ChatEvent{Kind: failureKind(err)})
+		kind := failureKind(err)
+		if x.route != nil && errors.Is(err, engine.ErrV3ServiceTrust) {
+			kind = "service_untrusted"
+		}
+		x.emit(V3ChatEvent{Kind: kind})
 		return
 	}
 	a, err := chat.Attachment()
@@ -421,6 +456,9 @@ func (c *V3Client) ChatCommand(r V3ChatCommand) error {
 		c.forget(x)
 		if chat := x.wire.Load(); chat != nil && !x.retry.Load() {
 			return chat.Disconnect()
+		}
+		if x.wire.Load() == nil && (x.invitation || x.route != nil) {
+			return ErrV3CancellationUnknown
 		}
 		return nil
 	}

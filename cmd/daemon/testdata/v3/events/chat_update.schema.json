@@ -16,8 +16,17 @@
       "type": "string",
       "pattern": "^[0-9a-f]{32}$"
     },
+    "expires": { "type": "integer", "minimum": 0 },
     "kind": {
       "enum": [
+        "invitation_ready",
+        "broker_uncertain",
+        "broker_busy",
+        "broker_quota",
+        "broker_match_failed",
+        "broker_path_failed",
+        "broker_setup_failed",
+        "service_untrusted",
         "relay_listening",
         "relay_handshake_rejected",
         "new",
@@ -62,6 +71,7 @@
     "profile_id",
     "contact_id",
     "chat_id",
+    "expires",
     "kind",
     "session_id",
     "request_id",

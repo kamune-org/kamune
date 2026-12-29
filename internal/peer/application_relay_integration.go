@@ -154,7 +154,7 @@ func (q *ownedSearch) acceptCandidate(
 			x.plan.Received == p.shared.choice.before.Generation &&
 			errors.Is(err, ErrOutcome)
 		return zero, unrelated || p.cause == searchBusy ||
-			p.cause == searchTransport, err
+			p.cause == searchTransport || p.cause == searchElapsed, err
 	}
 	// The outcome may be fallback New. Match the authenticated
 	// request and its live wait, never the resulting session ID.

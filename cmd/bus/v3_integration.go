@@ -164,3 +164,25 @@ func (v *V3Service) RevokePair(
 func (v *V3Service) ConfirmRevocation(profile, id string, accept bool) error {
 	return v.profiles.ConfirmRevoke(profile, id, accept)
 }
+
+func (v *V3Service) BeginInvitation(
+	r client.V3InvitationRequest, link string,
+) (client.V3InvitationQuestion, error) {
+	return v.profiles.BeginInvitation(r, link)
+}
+
+func (v *V3Service) ConfirmInvitation(
+	profile, id string, accepted bool,
+) (client.V3ChatHandle, error) {
+	return v.profiles.ConfirmInvitation(profile, id, accepted)
+}
+
+func (v *V3Service) ShareInvitation(profile, id string) (string, error) {
+	return v.profiles.ShareInvitation(profile, id)
+}
+
+func (v *V3Service) ResumeBroker(
+	profile, previous string, deny bool,
+) (client.V3ChatHandle, error) {
+	return v.profiles.ResumeBroker(profile, previous, deny)
+}

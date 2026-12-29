@@ -65,6 +65,7 @@ export type Update = {
   contact_id: string;
   chat_id: string;
   kind: string;
+  expires: number;
   session_id: string;
   request_id: string;
   own_fingerprint: string;
@@ -74,7 +75,33 @@ export type Update = {
 };
 export type Revocation = { request_id: string; contact_id: string; peer_fingerprint: string };
 
+export type InvitationRequest = {
+  profile_id: string;
+  contact_id: string;
+  installation: string;
+  deployment: string;
+  issue: boolean;
+  address: string;
+  expires: number;
+  allow_private_peers: boolean;
+};
+export type InvitationQuestion = {
+  request_id: string;
+  contact_id: string;
+  address: string;
+  issue: boolean;
+  expires: number;
+  inviter_fingerprint: string;
+  deployment_fingerprint: string;
+  enrolling: boolean;
+  allow_private_peers: boolean;
+};
+
 export interface V3Service {
+  BeginInvitation(request: InvitationRequest, link: string): Promise<InvitationQuestion>;
+  ConfirmInvitation(profile: string, id: string, accepted: boolean): Promise<Chat>;
+  ShareInvitation(profile: string, chat: string): Promise<string>;
+  ResumeBroker(profile: string, previous: string, deny: boolean): Promise<Chat>;
   OpenChat(request: ChatRequest): Promise<Chat>;
   NextChat(profile: string, id: string): Promise<Update>;
   ChatCommand(request: {

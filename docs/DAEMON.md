@@ -59,6 +59,44 @@ the terminal and Bus test builds. It requires a Go test binary.
   both identities without another comparison prompt. A rejected relay
   reply is `relay_handshake_rejected`. A rejected peer handshake is
   `handshake_rejected`.
+- To create or use a one-time invitation, call `begin_invitation` with
+  `profile_id`, `contact_id`, `installation` (a local nonzero 16-byte
+  ID in lowercase hex), `deployment`, `issue`, `address`, `expires`,
+  `link` and `allow_private_peers`. For a new installation, obtain its
+  complete public deployment identity independently and supply it in
+  standard Base64. Leave `deployment` empty to use the existing pin.
+  A link alone cannot enroll or replace an installation.
+  - To issue, set `issue` to true. Supply the relay or UDP broker
+    address, an expiry in Unix seconds within 24 hours and an empty
+    link. To redeem, set `issue` to false, supply the exact invitation
+    link, leave the address empty and set the expiry to zero.
+  - Leave `allow_private_peers` false by default. For a UDP broker only,
+    true permits private or shared-carrier destinations when the
+    authenticated local mapping belongs to that group too.
+  - Preview is local. Check the returned address, expiry, service and
+    inviter fingerprints. Independently compare the four service
+    sentences before enrolling. Use `confirm_invitation` with
+    `profile_id`, `request_id` and `accepted`. Declining returns
+    `status` of `declined`. Approval starts one attempt and returns a
+    chat handle. A new preview replaces any pending one in the profile.
+    Peer verification and permanent pairing are separate decisions.
+  - For creation, wait for `invitation_ready` and show its `expires`
+    value. This is the effective deadline accepted by the service.
+    Other chat updates use zero. Only an explicit `share_invitation`
+    with `profile_id` and `chat_id` returns the complete `link`. Treat
+    it as secret. If presenting a QR code, use the same bytes. Exclude
+    commands and responses containing links from logs and history.
+    A close response with `status` of `canceled_locally` ends local
+    participation. Remote cancellation is unconfirmed.
+- After a paired UDP chat reports `interrupted`, call `resume_broker`
+  on each side with `profile_id`, `previous_chat_id` and
+  `deny_fallback`. The peer owner chooses the stable direction and
+  rechecks the original installation and contact. The response gives a
+  fresh local chat handle. Wait for `continued` or `new`.
+  `service_untrusted`, `broker_setup_failed`, `broker_busy`,
+  `broker_quota`, `broker_match_failed` and `broker_path_failed` are
+  separate from peer verification failures. `broker_uncertain` means
+  the remote outcome is unknown. Use a fresh one-time invitation.
 - Send `chat_command` with the profile and chat IDs, `action`, `text`
   and `request_id`. Leave unused fields empty. Use `send` for text.
   Incoming `message` updates carry Base64 data. Use `pair` to request
@@ -67,7 +105,7 @@ the terminal and Bus test builds. It requires a Go test binary.
   with `approve_pair` or `decline_pair`. Use `cancel_pair` to withdraw.
   Only `paired` reports local commit. This enables no service.
 - After a direct `interrupted` event, arrange an address and roles
-  again. For either carrier, pass the interrupted chat's ID as
+  again. For direct TCP or relay, pass the interrupted chat's ID as
   `previous_chat_id` to `open_chat` on each side. This
   consumes the interrupted handle. An authenticated `continued` keeps
   the session and history. `deny_fallback` forbids an agreed `new`

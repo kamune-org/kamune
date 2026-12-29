@@ -137,12 +137,13 @@ func (b *relayPeers) invite(
 	deployment, expected attest.PublicIdentity, expiry uint64,
 	verify V3TestBrokerVerifier, advertised *engine.V3TestRelayOrigin,
 ) (string, <-chan relayResult, error) {
-	share, ch, err := b.offer(ctx, target, deployment, expected, expiry,
-		verify, advertised)
-	if err != nil {
-		return "", nil, err
-	}
-	link, err := share()
+	var link string
+	ch, err := b.offer(ctx, target, deployment, expected, expiry,
+		verify, advertised, func(_ uint64, share func() (string, error)) error {
+			var err error
+			link, err = share()
+			return err
+		})
 	return link, ch, err
 }
 
@@ -150,21 +151,25 @@ func (b *relayPeers) offer(
 	ctx context.Context, target engine.V3TestRelayTarget,
 	deployment, expected attest.PublicIdentity, expiry uint64,
 	verify V3TestBrokerVerifier, advertised *engine.V3TestRelayOrigin,
-) (func() (string, error), <-chan relayResult, error) {
+	ready func(uint64, func() (string, error)) error,
+) (<-chan relayResult, error) {
 	q, err := b.begin(ctx, listener, expected, verify)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	//nolint:contextcheck // begin derives the owner-cancellable child of ctx.
 	setup, err := b.services.IssueAt(
 		q.x.ctx, target, deployment, expiry, advertised,
 	)
 	if err != nil {
-		return nil, nil, errors.Join(err, q.release())
+		return nil, errors.Join(err, q.release())
 	}
 	conn, err := b.connect(ctx, setup, nil)
 	if err != nil {
-		return nil, nil, errors.Join(err, q.release())
+		return nil, errors.Join(err, q.release())
+	}
+	if err := ready(conn.InvitationExpiry(), conn.Share); err != nil {
+		return nil, errors.Join(err, conn.Close(), q.release())
 	}
 	results := make(chan relayResult, 1)
 	go func() {
@@ -172,7 +177,7 @@ func (b *relayPeers) offer(
 		results <- relayResult{r, errors.Join(err, q.release())}
 		close(results)
 	}()
-	return conn.Share, results, nil
+	return results, nil
 }
 
 func (b *relayPeers) redeem(

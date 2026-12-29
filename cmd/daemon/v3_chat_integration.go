@@ -2,7 +2,11 @@
 
 package main
 
-import "github.com/kamune-org/kamune/pkg/client"
+import (
+	"errors"
+
+	"github.com/kamune-org/kamune/pkg/client"
+)
 
 type v3RevokeParams struct {
 	ProfileID string `json:"profile_id"`
@@ -13,6 +17,17 @@ type v3RevokeAnswer struct {
 	ProfileID string `json:"profile_id"`
 	RequestID string `json:"request_id"`
 	Accepted  bool   `json:"accepted"`
+}
+
+type v3ShareParams struct {
+	ProfileID string `json:"profile_id"`
+	ChatID    string `json:"chat_id"`
+}
+
+type v3ResumeParams struct {
+	ProfileID    string `json:"profile_id"`
+	Previous     string `json:"previous_chat_id"`
+	DenyFallback bool   `json:"deny_fallback"`
 }
 
 func (v *v3Daemon) chatCommand(cmd Command) {
@@ -26,6 +41,49 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 	var err error
 	var result any
 	switch string(cmd.CMD) {
+	case "begin_invitation":
+		var r client.V3InvitationRequest
+		var link string
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "contact_id": &r.ContactID,
+			"installation": &r.Installation, "deployment": &r.Deployment,
+			"issue": &r.Issue, "address": &r.Address, "expires": &r.Expires,
+			"allow_private_peers": &r.AllowPrivatePeers, "link": &link,
+		}) {
+			return
+		}
+		result, err = v.storage.BeginInvitation(r, link)
+	case "confirm_invitation":
+		var r v3RevokeAnswer
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "request_id": &r.RequestID,
+			"accepted": &r.Accepted,
+		}) {
+			return
+		}
+		result, err = v.storage.ConfirmInvitation(
+			r.ProfileID, r.RequestID, r.Accepted,
+		)
+		if !r.Accepted {
+			result = MapS{"status": "declined"}
+		}
+	case "share_invitation":
+		var r v3ShareParams
+		if !parse(map[string]any{"profile_id": &r.ProfileID, "chat_id": &r.ChatID}) {
+			return
+		}
+		var link string
+		link, err = v.storage.ShareInvitation(r.ProfileID, r.ChatID)
+		result = MapS{"link": link}
+	case "resume_broker":
+		var r v3ResumeParams
+		if !parse(map[string]any{
+			"profile_id": &r.ProfileID, "previous_chat_id": &r.Previous,
+			"deny_fallback": &r.DenyFallback,
+		}) {
+			return
+		}
+		result, err = v.storage.ResumeBroker(r.ProfileID, r.Previous, r.DenyFallback)
 	case "open_chat":
 		var r client.V3ChatRequest
 		if !parse(map[string]any{
@@ -36,13 +94,7 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}) {
 			return
 		}
-		var h client.V3ChatHandle
-		h, err = v.storage.StartChat(r)
-		if err == nil {
-			v.d.emit(EvtResponse, cmd.ID, h)
-			v.watch(h)
-			return
-		}
+		result, err = v.storage.StartChat(r)
 	case "chat_command":
 		var r client.V3ChatCommand
 		if !parse(map[string]any{
@@ -53,6 +105,9 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		}
 		err = v.storage.ChatCommand(r)
 		result = MapS{"status": "ok"}
+		if errors.Is(err, client.ErrV3CancellationUnknown) {
+			result, err = MapS{"status": "canceled_locally"}, nil
+		}
 	case "revoke_pair":
 		var r v3RevokeParams
 		if !parse(map[string]any{
@@ -77,6 +132,9 @@ func (v *v3Daemon) chatCommand(cmd Command) {
 		return
 	}
 	v.d.emit(EvtResponse, cmd.ID, result)
+	if h, ok := result.(client.V3ChatHandle); ok {
+		v.watch(h)
+	}
 }
 
 // Comparisons belong to the profile. Pairing and message events belong

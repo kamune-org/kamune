@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -185,10 +186,11 @@ func TestV3TerminalDisplayFailureRejects(t *testing.T) {
 
 func TestV3TerminalPairAndReconnect(t *testing.T) {
 	a := require.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	var out bytes.Buffer
 	var deferRevoke []func()
+	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
 		c, err := client.NewV3(ctx, client.Terminal, relay.Client, client.V3Keychain{})
@@ -199,11 +201,30 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 		a.NoError(err)
 		ready, err := profile.Ready()
 		a.NoError(err)
-		relay.Enroll(t, ctx, c)
+		if !inviting {
+			relay.Enroll(t, ctx, c)
+		}
 		deferRevoke = append(deferRevoke, func() {
 			a.NoError(ui.revokeV3(ctx, c, ready.ProfileID, contact))
 		})
-		return clienttest.Adapter{Ready: ready, Contact: contact,
+		return clienttest.Adapter{Ready: ready, Contact: contact, Client: c,
+			Invite: func(r client.V3InvitationRequest, link string) client.V3ChatHandle {
+				bad := r
+				bad.Issue, bad.Address, bad.Expires = true, "udp://192.0.2.1:7777", time.Now().Unix()+60
+				_, err := c.BeginInvitation(bad, "")
+				a.ErrorIs(err, client.ErrV3Request)
+				prompt := scripted(&out, nil, []string{"approve"})
+				h, err := prompt.invitationV3(ctx, c, r, link)
+				a.NoError(err)
+				return h
+			},
+			Share: func(h client.V3ChatHandle) string {
+				var explicit bytes.Buffer
+				prompt := scripted(&explicit, nil, []string{"share"})
+				a.NoError(prompt.shareInvitationV3(c, h))
+				lines := strings.Split(strings.TrimSpace(explicit.String()), "\n")
+				return lines[len(lines)-1]
+			},
 			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
 				h, err := ui.openChatV3(c, r)
 				a.NoError(err)
@@ -233,6 +254,13 @@ func TestV3TerminalPairAndReconnect(t *testing.T) {
 	for _, revoke := range deferRevoke {
 		revoke()
 	}
+	inviting = true
+	newPair := func() (clienttest.Adapter, clienttest.Adapter) {
+		return open("33000000000000000000000000000000"), open("44000000000000000000000000000000")
+	}
+	left, right = newPair()
+	relay.Invitations(t, left, right)
+	a.NotContains(out.String(), "kamune://invite/")
 	a.Contains(out.String(), "Permanent pairing saved locally.")
 	a.Contains(out.String(), "Continued conversation")
 	a.Contains(out.String(), left.Ready.OwnFingerprint)

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-resume_broker",
+  "title": "resume_broker data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "previous_chat_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "deny_fallback": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "profile_id",
+    "previous_chat_id",
+    "deny_fallback"
+  ],
+  "additionalProperties": false
+}

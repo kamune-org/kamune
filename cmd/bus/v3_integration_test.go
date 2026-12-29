@@ -181,10 +181,11 @@ func TestV3BusRotate(t *testing.T) {
 
 func TestV3BusPairAndReconnect(t *testing.T) {
 	a := require.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 
 	var deferRevoke []func()
+	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
 		v, err := newV3Service(ctx, relay.Client)
@@ -194,7 +195,9 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 		a.NoError(err)
 		ready, err := v.Submit(s.ID, "", false, false)
 		a.NoError(err)
-		relay.Enroll(t, ctx, v.profiles)
+		if !inviting {
+			relay.Enroll(t, ctx, v.profiles)
+		}
 		deferRevoke = append(deferRevoke, func() {
 			q, err := v.RevokePair(ready.ProfileID, contact)
 			a.NoError(err)
@@ -203,7 +206,24 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 			a.Error(v.ConfirmRevocation(ready.ProfileID, q.ID, true))
 		})
 		var selected client.V3ChatHandle
-		return clienttest.Adapter{Ready: ready, Contact: contact,
+		return clienttest.Adapter{Ready: ready, Contact: contact, Client: v.profiles,
+			Invite: func(req client.V3InvitationRequest, link string) client.V3ChatHandle {
+				q, err := v.BeginInvitation(req, link)
+				a.NoError(err)
+				selected, err = v.ConfirmInvitation(req.ProfileID, q.ID, true)
+				a.NoError(err)
+				return selected
+			},
+			Share: func(h client.V3ChatHandle) string {
+				link, err := v.ShareInvitation(h.ProfileID, h.ChatID)
+				a.NoError(err)
+				return link
+			},
+			Resume: func(h client.V3ChatHandle) client.V3ChatHandle {
+				next, err := v.ResumeBroker(h.ProfileID, h.ChatID, true)
+				a.NoError(err)
+				return next
+			},
 			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
 				h, err := v.OpenChat(r)
 				a.NoError(err)
@@ -237,4 +257,12 @@ func TestV3BusPairAndReconnect(t *testing.T) {
 	for _, revoke := range deferRevoke {
 		revoke()
 	}
+	inviting = true
+	newPair := func() (clienttest.Adapter, clienttest.Adapter) {
+		return open("33000000000000000000000000000000"), open("44000000000000000000000000000000")
+	}
+	left, right = newPair()
+	relay.Invitations(t, left, right)
+	left, right = newPair()
+	clienttest.BrokerInvitations(t, left, right)
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -93,13 +94,15 @@ func NewV3(
 // A profile is one lifetime, even after reopening the same file.
 // Only the client owns its store and shutdown sequence.
 type V3Profile struct {
-	chats  map[string]*v3Chat
-	revoke *v3Revoke
-	app    *peer.V3TestApplication
-	file   *engine.V3TestFile
-	owner  engine.V3TestOwner
-	path   string
-	id     string
+	invite       *v3Invitation
+	brokerSocket func(context.Context) (net.PacketConn, error)
+	chats        map[string]*v3Chat
+	revoke       *v3Revoke
+	app          *peer.V3TestApplication
+	file         *engine.V3TestFile
+	owner        engine.V3TestOwner
+	path         string
+	id           string
 }
 
 func (p *V3Profile) Identity() attest.PublicIdentity {

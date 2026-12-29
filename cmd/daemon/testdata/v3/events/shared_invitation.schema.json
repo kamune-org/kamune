@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-shared_invitation",
+  "title": "shared_invitation data",
+  "type": "object",
+  "properties": {
+    "link": {
+      "type": "string",
+      "maxLength": 834,
+      "pattern": "^kamune://invite/[A-Za-z0-9_-]+$"
+    }
+  },
+  "required": [
+    "link"
+  ],
+  "additionalProperties": false
+}

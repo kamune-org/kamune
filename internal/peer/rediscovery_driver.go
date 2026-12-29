@@ -44,11 +44,12 @@ func (x *setup) failRoute(cause attemptResult) (retryDecision, error) {
 	}
 	err := errors.Join(state, x.abandon())
 	p := x.paired.reconnect
-	if p.shared != nil {
-		return retryDecision{}, err
-	}
 	if err != nil {
 		cause = searchTerminal
+	}
+	if p.shared != nil {
+		p.cause = cause
+		return retryDecision{}, err
 	}
 	d, final := p.search.reportFor(x, p.ticket, cause)
 	return d, errors.Join(err, final)

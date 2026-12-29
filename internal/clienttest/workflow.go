@@ -16,6 +16,10 @@ import (
 )
 
 type Adapter struct {
+	Client  *client.V3Client
+	Invite  func(client.V3InvitationRequest, string) client.V3ChatHandle
+	Share   func(client.V3ChatHandle) string
+	Resume  func(client.V3ChatHandle) client.V3ChatHandle
 	Open    func(client.V3ChatRequest) client.V3ChatHandle
 	Verify  func()
 	Next    func(client.V3ChatHandle) client.V3ChatEvent

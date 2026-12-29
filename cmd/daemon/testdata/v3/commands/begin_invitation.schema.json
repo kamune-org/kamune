@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-begin_invitation",
+  "title": "begin_invitation data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "contact_id": {
+      "type": "string",
+      "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+    },
+    "address": {
+      "type": "string"
+    },
+    "issue": {
+      "type": "boolean"
+    },
+    "expires": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "allow_private_peers": {
+      "type": "boolean"
+    },
+    "installation": {
+      "type": "string",
+      "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+    },
+    "deployment": {
+      "type": "string",
+      "pattern": "^(?:[A-Za-z0-9+/]{2648})?$"
+    },
+    "link": {
+      "type": "string",
+      "maxLength": 834
+    }
+  },
+  "required": [
+    "profile_id",
+    "contact_id",
+    "address",
+    "issue",
+    "expires",
+    "allow_private_peers",
+    "installation",
+    "deployment",
+    "link"
+  ],
+  "additionalProperties": false
+}

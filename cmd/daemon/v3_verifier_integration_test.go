@@ -43,6 +43,14 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/begin_invitation", client.V3InvitationRequest{}},
+		{"commands/confirm_invitation", v3RevokeAnswer{}},
+		{"commands/share_invitation", v3ShareParams{}},
+		{"commands/resume_broker", v3ResumeParams{}},
+		{"events/invitation", client.V3InvitationQuestion{}},
+		{"events/shared_invitation", struct {
+			Link string `json:"link"`
+		}{}},
 		{"commands/open_chat", client.V3ChatRequest{}},
 		{"commands/chat_command", client.V3ChatCommand{}},
 		{"commands/revoke_pair", v3RevokeParams{}},
@@ -74,8 +82,13 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		a.NoError(json.Unmarshal(b, &schema))
 		required := requiredNames(schema)
 		sort.Strings(required)
-		a.Equal(jsonFields(tc.body), propertyNames(schema))
-		a.Equal(jsonFields(tc.body), required)
+		fields := jsonFields(tc.body)
+		if tc.file == "commands/begin_invitation" {
+			fields = append(fields, "link")
+			sort.Strings(fields)
+		}
+		a.Equal(fields, propertyNames(schema))
+		a.Equal(fields, required)
 		a.Equal(false, schema["additionalProperties"])
 	}
 }

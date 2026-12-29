@@ -25,9 +25,10 @@ func (out eventLines) Write(line []byte) (int, error) {
 
 func TestV3DaemonPairAndReconnect(t *testing.T) {
 	a := require.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	var revoke []func()
+	inviting := false
 	relay := clienttest.NewRelay(t)
 	open := func(contact string) clienttest.Adapter {
 		v := newV3App(t, relay.Client)
@@ -73,7 +74,9 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 		}
 		var ready client.V3Ready
 		command(CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
-		relay.Enroll(t, ctx, v.service.storage)
+		if !inviting {
+			relay.Enroll(t, ctx, v.service.storage)
+		}
 		revoke = append(revoke, func() {
 			var q client.V3RevokeQuestion
 			command("revoke_pair", v3RevokeParams{ready.ProfileID, contact}, EvtResponse, &q)
@@ -83,7 +86,26 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 			a.True(done["revoked"])
 		})
 		var selected client.V3ChatHandle
-		return clienttest.Adapter{Ready: ready, Contact: contact,
+		return clienttest.Adapter{Ready: ready, Contact: contact, Client: v.service.storage,
+			Invite: func(r client.V3InvitationRequest, link string) client.V3ChatHandle {
+				var q client.V3InvitationQuestion
+				command("begin_invitation", struct {
+					client.V3InvitationRequest
+					Link string `json:"link"`
+				}{r, link}, EvtResponse, &q)
+				a.Equal(contact, q.ContactID)
+				command("confirm_invitation", v3RevokeAnswer{r.ProfileID, q.ID, true}, EvtResponse, &selected)
+				return selected
+			},
+			Share: func(h client.V3ChatHandle) string {
+				var result MapS
+				command("share_invitation", v3ShareParams{h.ProfileID, h.ChatID}, EvtResponse, &result)
+				return result["link"]
+			},
+			Resume: func(h client.V3ChatHandle) client.V3ChatHandle {
+				command("resume_broker", v3ResumeParams{h.ProfileID, h.ChatID, true}, EvtResponse, &selected)
+				return selected
+			},
 			Open: func(r client.V3ChatRequest) client.V3ChatHandle {
 				command("open_chat", r, EvtResponse, &selected)
 				return selected
@@ -115,6 +137,14 @@ func TestV3DaemonPairAndReconnect(t *testing.T) {
 	for _, fn := range revoke {
 		fn()
 	}
+	inviting = true
+	newPair := func() (clienttest.Adapter, clienttest.Adapter) {
+		return open("33000000000000000000000000000000"), open("44000000000000000000000000000000")
+	}
+	left, right = newPair()
+	relay.Invitations(t, left, right)
+	left, right = newPair()
+	clienttest.BrokerInvitations(t, left, right)
 }
 
 func TestV3ChatCommandFields(t *testing.T) {

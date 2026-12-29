@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import Invitation from './Invitation.svelte';
+  import ShareInvitation from './ShareInvitation.svelte';
   import Comparison from './Comparison.svelte';
   import type { Chat, ChatAction, Revocation, Update, V3Service } from './storage';
 
@@ -9,6 +11,10 @@
   let address = $state('127.0.0.1:0');
   let listen = $state(true);
   let relay = $state(false);
+  let broker = $state(false);
+  let inviting = $state(false);
+  let expires = $state(0);
+  let fromInvite = $state(false);
   let installation = $state('');
   let relayAddress = $state('');
   let deny = $state(false);
@@ -42,6 +48,11 @@
     status = '';
     error = '';
     handle = undefined;
+    if (broker || fromInvite) {
+      relay = broker = fromInvite = false;
+      relayAddress = installation = '';
+    }
+    expires = 0;
     live = opening = interrupted = pending = paired = false;
     proposal = undefined;
     messages = [];
@@ -59,6 +70,26 @@
     messages = [...messages.slice(-99), { who, text }];
   }
 
+  function invited(h: Chat, ref: string, issued: boolean) {
+    inviting = false;
+    opening = fromInvite = true;
+    broker = h.address.startsWith('udp://');
+    relay = !broker;
+    listen = issued;
+    installation = ref;
+    relayAddress = h.address;
+    handle = h;
+    status = 'Contacting service';
+    error = '';
+    void read(h);
+  }
+
+  function cancelChat() {
+    const unconfirmed = opening && (broker || fromInvite);
+    reset();
+    if (unconfirmed) status = 'Canceled locally. Remote cancellation is unconfirmed.';
+  }
+
   async function read(h: Chat) {
     try {
       while (handle?.chat_id === h.chat_id) {
@@ -66,11 +97,16 @@
         if (handle?.chat_id !== e.chat_id || e.profile_id !== profile || e.contact_id !== contact)
           return;
         switch (e.kind) {
+          case 'invitation_ready':
+            expires = e.expires;
+            status = 'Ready to share';
+            break;
           case 'relay_listening':
             status = 'Listening at the selected relay.';
             break;
           case 'continued':
           case 'new':
+            expires = 0;
             if (e.kind === 'new') messages = [];
             status = e.kind === 'continued' ? 'Conversation continued' : 'New conversation';
             paired = e.paired;
@@ -101,13 +137,18 @@
             live = opening = pending = false;
             proposal = undefined;
             interrupted = true;
-            status = relay
-              ? 'Connection lost. Reconnect through the same relay.'
-              : 'Connection lost. Choose a role and address to reconnect.';
+            status = broker
+              ? 'Connection lost. Reconnect through the same UDP broker.'
+              : relay
+                ? 'Connection lost. Reconnect through the same relay.'
+                : 'Connection lost. Choose a role and address to reconnect.';
             return;
           default:
             reset();
-            status = 'Connection ended (' + e.kind + ').';
+            status =
+              e.kind === 'broker_uncertain'
+                ? 'Broker outcome unknown. Use a fresh invitation for a one-time attempt.'
+                : 'Connection ended (' + e.kind.replaceAll('_', ' ') + ').';
             return;
         }
       }
@@ -129,15 +170,18 @@
     error = '';
     const prior = handle;
     try {
-      const h = await service.OpenChat({
-        profile_id: profile,
-        contact_id: contact,
-        address: relay ? relayAddress : address,
-        relay_installation: relay ? installation : '',
-        listen,
-        previous_chat_id: prior?.chat_id ?? '',
-        deny_fallback: deny,
-      });
+      const h =
+        broker && prior
+          ? await service.ResumeBroker(profile, prior.chat_id, deny)
+          : await service.OpenChat({
+              profile_id: profile,
+              contact_id: contact,
+              address: relay ? relayAddress : address,
+              relay_installation: relay ? installation : '',
+              listen,
+              previous_chat_id: prior?.chat_id ?? '',
+              deny_fallback: deny,
+            });
       if (destroyed || !opening || h.profile_id !== profile || h.contact_id !== contact) {
         await command(h, 'close');
         return;
@@ -145,7 +189,13 @@
       handle = h;
       interrupted = false;
       status =
-        (relay ? 'Contacting relay ' : listen ? 'Listening on ' : 'Connecting to ') + h.address;
+        (broker
+          ? 'Contacting broker '
+          : relay
+            ? 'Contacting relay '
+            : listen
+              ? 'Listening on '
+              : 'Connecting to ') + h.address;
       void read(h);
     } catch {
       opening = false;
@@ -205,32 +255,51 @@
 <section>
   <h2>Chat</h2>
   <p>Contact <code>{contact}</code></p>
-  {#if !live && !opening}
-    <label
-      >Connection <select disabled={interrupted} bind:value={relay}>
-        <option value={false}>Direct TCP</option>
-        <option value={true}>Verified relay for a paired contact</option>
-      </select></label
-    >
-    <label
-      >Role <select disabled={interrupted && relay} bind:value={listen}
-        ><option value={true}>Listen</option><option value={false}>Dial</option></select
-      ></label
-    >
-    {#if relay}
-      <label>Relay installation ID <input disabled={interrupted} bind:value={installation} /></label
-      >
-      <label>Relay address <input disabled={interrupted} bind:value={relayAddress} /></label>
+  {#if inviting}
+    <Invitation
+      {service}
+      {profile}
+      {contact}
+      onStart={invited}
+      onCancel={() => (inviting = false)}
+    />
+  {:else if !live && !opening}
+    {#if broker}
+      <p>UDP broker <bdi>{handle?.address}</bdi></p>
     {:else}
-      <label>TCP address <input bind:value={address} /></label>
+      <label
+        >Connection <select disabled={interrupted} bind:value={relay}>
+          <option value={false}>Direct TCP</option>
+          <option value={true}>Verified relay for a paired contact</option>
+        </select></label
+      >
+      <label
+        >Role <select disabled={interrupted && relay} bind:value={listen}
+          ><option value={true}>Listen</option><option value={false}>Dial</option></select
+        ></label
+      >
+      {#if relay}
+        <label
+          >Relay installation ID <input disabled={interrupted} bind:value={installation} /></label
+        >
+        <label>Relay address <input disabled={interrupted} bind:value={relayAddress} /></label>
+      {:else}
+        <label>TCP address <input bind:value={address} /></label>
+      {/if}
     {/if}
     <label
       ><input type="checkbox" bind:checked={deny} /> Never replace an unavailable chat with a new session</label
     >
     <button onclick={connect}>{interrupted ? 'Reconnect' : 'Start chat'}</button>
+    {#if !interrupted}
+      <button onclick={() => (inviting = true)}>Create or use an invitation</button>
+    {/if}
   {/if}
   <p role="status">{status}</p>
   {#if opening && handle && !interrupted}
+    {#if expires}
+      <ShareInvitation {service} chat={handle} {expires} />
+    {/if}
     {#key handle.chat_id + comparison}<Comparison
         {service}
         chat={handle}
@@ -267,7 +336,7 @@
       <button onclick={() => act('pair')}>Request pairing</button>
     {/if}
   {/if}
-  {#if handle}<button onclick={reset}>Close chat</button>{/if}
+  {#if handle}<button onclick={cancelChat}>{opening ? 'Cancel attempt' : 'Close chat'}</button>{/if}
   {#if revoke}
     <h3>Revoke pairing and end all chats with this contact?</h3>
     <p lang="en">{revoke.peer_fingerprint}</p>

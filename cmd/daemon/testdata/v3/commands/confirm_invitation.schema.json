@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-confirm_invitation",
+  "title": "confirm_invitation data",
+  "type": "object",
+  "properties": {
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "accepted": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "profile_id",
+    "request_id",
+    "accepted"
+  ],
+  "additionalProperties": false
+}
