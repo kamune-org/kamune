@@ -43,6 +43,16 @@ func (p prompter) nextChatV3(
 	if err != nil {
 		return e, err
 	}
+	text, decline := v3EventText(e)
+	_, err = fmt.Fprintln(p.out, text)
+	if err != nil && decline != "" {
+		_ = c.ChatCommand(client.V3ChatCommand{ProfileID: e.ProfileID,
+			ChatID: e.ChatID, Action: decline, RequestID: e.RequestID})
+	}
+	return e, err
+}
+
+func v3EventText(e client.V3ChatEvent) (string, string) {
 	var text, decline string
 	switch e.Kind {
 	case "invitation_ready":
@@ -84,12 +94,7 @@ func (p prompter) nextChatV3(
 		text += fmt.Sprintf("\nContact %s\nYour fingerprint\n%s\n"+
 			"Peer fingerprint\n%s", e.ContactID, e.Own, e.Peer)
 	}
-	_, err = fmt.Fprintln(p.out, text)
-	if err != nil && decline != "" {
-		_ = c.ChatCommand(client.V3ChatCommand{ProfileID: e.ProfileID,
-			ChatID: e.ChatID, Action: decline, RequestID: e.RequestID})
-	}
-	return e, err
+	return text, decline
 }
 
 // Approval is a separate typed decision for the displayed proposal.

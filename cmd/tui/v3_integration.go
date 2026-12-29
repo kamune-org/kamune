@@ -28,7 +28,7 @@ func (p prompter) openV3(
 	if given != nil {
 		return s.Unlock(given)
 	}
-	if _, err := fmt.Fprintln(p.out, "Database", s.Path()); err != nil {
+	if _, err := fmt.Fprintf(p.out, "Database %q\n", s.Path()); err != nil {
 		return nil, err
 	}
 	for range maxPassphraseAttempts {
@@ -51,10 +51,25 @@ func (p prompter) openV3(
 	return nil, errNoPassphrase
 }
 
+// Never start a secret read if its prompt failed. A display failure
+// after reading also invalidates the answer.
+func (p prompter) secretV3(label string) ([]byte, error) {
+	if _, err := fmt.Fprint(p.out, label); err != nil {
+		return nil, err
+	}
+	pass, err := p.readSecret()
+	_, displayErr := fmt.Fprintln(p.out)
+	if err != nil || displayErr != nil {
+		clear(pass)
+		return nil, errors.Join(err, displayErr)
+	}
+	return pass, nil
+}
+
 func (p prompter) unlockV3(
 	s *client.V3Selection, create bool,
 ) (*client.V3Profile, error) {
-	pass, err := p.secret("Database passphrase: ")
+	pass, err := p.secretV3("Database passphrase: ")
 	defer clear(pass)
 	if err != nil {
 		return nil, err
@@ -63,7 +78,7 @@ func (p prompter) unlockV3(
 		return nil, client.ErrV3Passphrase
 	}
 	if create {
-		repeat, err := p.secret("Repeat passphrase: ")
+		repeat, err := p.secretV3("Repeat passphrase: ")
 		defer clear(repeat)
 		if err != nil {
 			return nil, err
@@ -75,15 +90,19 @@ func (p prompter) unlockV3(
 	return s.Unlock(pass)
 }
 
-func (p prompter) displayV3(q peerprompt.Question) error {
+func v3ComparisonText(q peerprompt.Question) string {
 	const display = "Contact %x\n" +
 		"Use an independently authenticated channel.\n" +
 		"Compare all four sentences in each direction.\n" +
 		"Your fingerprint must match Peer on the other device.\n" +
 		"Peer here must match Your fingerprint on the other device.\n" +
-		"Your fingerprint\n%s\nPeer fingerprint\n%s\n" +
-		"Type yes only if both comparisons match: "
-	_, err := fmt.Fprintf(p.out, display, q.Contact, q.Own, q.Peer)
+		"Your fingerprint\n%s\nPeer fingerprint\n%s"
+	return fmt.Sprintf(display, q.Contact, q.Own, q.Peer)
+}
+
+func (p prompter) displayV3(q peerprompt.Question) error {
+	_, err := fmt.Fprint(p.out, v3ComparisonText(q),
+		"\nType yes only if both comparisons match: ")
 	return err
 }
 
@@ -196,12 +215,12 @@ func (p prompter) settingsV3(c *client.V3Client, id string) error {
 }
 
 func (p prompter) changePassphraseV3(c *client.V3Client, id string) error {
-	old, err := p.secret("Current passphrase: ")
+	old, err := p.secretV3("Current passphrase: ")
 	defer clear(old)
 	if err != nil {
 		return err
 	}
-	next, err := p.secret("New passphrase: ")
+	next, err := p.secretV3("New passphrase: ")
 	defer clear(next)
 	if err != nil {
 		return err
@@ -209,7 +228,7 @@ func (p prompter) changePassphraseV3(c *client.V3Client, id string) error {
 	if len(old) == 0 || len(next) == 0 {
 		return client.ErrV3Passphrase
 	}
-	repeat, err := p.secret("Repeat new passphrase: ")
+	repeat, err := p.secretV3("Repeat new passphrase: ")
 	defer clear(repeat)
 	if err != nil {
 		return err

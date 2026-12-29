@@ -1,0 +1,359 @@
+//go:build kamune_v3_integration
+
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/atotto/clipboard"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/kamune-org/kamune/pkg/client"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+// The terminal owns one profile until exit. There is no implicit create,
+// legacy path, unencrypted mode or environment passphrase fallback.
+// The caller owns relay access until the client has fully stopped.
+func runV3Terminal(
+	ctx context.Context, args []string, p prompter, in io.Reader,
+	relay relayconn.V3TestClient, opts ...tea.ProgramOption,
+) (err error) {
+	if err = relay.Check(); err != nil {
+		return err
+	}
+	flags := flag.NewFlagSet("tui", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	mode := flags.String("mode", "", "create, reopen or incognito")
+	path := flags.String("db", "", "v3 database path")
+	change := flags.Bool("change-passphrase", false, "change passphrase and exit")
+	if flags.Parse(args) != nil || flags.NArg() != 0 ||
+		*change && *mode != string(client.V3Reopen) {
+		return client.ErrV3Request
+	}
+	life, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	// Bubble Tea discards renderer errors. Cancel the client before
+	// accepting another input if the terminal stops accepting output.
+	out := v3Writer{p.out, stop}
+	if f, ok := p.out.(*os.File); ok {
+		p.out = v3TTY{f, out}
+	} else {
+		p.out = out
+	}
+	c, err := client.NewV3(life, client.Terminal, relay, client.V3Keychain{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		cause := context.Cause(life)
+		stop(nil)
+		err = errors.Join(err, cause, c.Close())
+	}()
+	request := client.V3StorageRequest{Mode: client.V3Mode(*mode), Path: *path}
+	if request.Mode == client.V3Create {
+		const notice = "Create a fresh v3 database. " +
+			"Older databases cannot be imported."
+		if _, err = fmt.Fprintln(p.out, notice); err != nil {
+			return err
+		}
+	}
+	profile, err := p.openV3(c, request, nil)
+	if err != nil {
+		return err
+	}
+	ready, err := profile.Ready()
+	if err != nil {
+		return err
+	}
+	if *change {
+		return p.changePassphraseV3(c, ready.ProfileID)
+	}
+	m := &v3Screen{
+		ctx: life, client: c, ready: ready, copyLink: clipboard.WriteAll,
+		incognito: request.Mode == client.V3Incognito,
+	}
+	m.contacts()
+	opts = append(opts, tea.WithContext(life), tea.WithInput(in),
+		tea.WithOutput(p.out), tea.WithAltScreen())
+	program := tea.NewProgram(m, opts...)
+	_, err = program.Run()
+	return err
+}
+
+type v3Writer struct {
+	w    io.Writer
+	stop context.CancelCauseFunc
+}
+
+func (w v3Writer) Write(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		w.stop(err)
+	}
+	return n, err
+}
+
+// Retain the descriptor for terminal size notifications.
+type v3TTY struct {
+	*os.File
+	checked v3Writer
+}
+
+func (t v3TTY) WriteString(s string) (int, error) {
+	return t.checked.Write([]byte(s))
+}
+
+func (t v3TTY) Write(p []byte) (int, error) { return t.checked.Write(p) }
+
+type v3Screen struct {
+	copyLink  func(string) error
+	ctx       context.Context
+	expiry    time.Time
+	client    *client.V3Client
+	question  *v3Decision
+	importing *client.V3InvitationRequest
+	ready     client.V3Ready
+	handle    client.V3ChatHandle
+
+	contact, draft, status, body, share, warning string
+	route                                        client.V3ChatRequest
+	width, height, scroll                        int
+
+	incognito, live, interrupted, restricted, sending, invalid bool
+}
+
+type v3Decision struct {
+	decide       func(bool) (tea.Cmd, error)
+	text, answer string
+}
+
+type v3Warning string
+
+func (m *v3Screen) Init() tea.Cmd {
+	return func() tea.Msg {
+		code, err := m.client.WaitHistoryWarning(m.ctx, m.ready.ProfileID)
+		if err != nil {
+			return nil
+		}
+		return v3Warning(code)
+	}
+}
+
+func (m *v3Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.ctx.Err() != nil {
+		return m, tea.Quit
+	}
+	switch v := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = v.Width, v.Height
+		if m.question != nil {
+			m.draft = ""
+		}
+		m.scroll = 0
+	case v3Warning:
+		m.warning = "New messages could not be saved. Saved history is intact."
+	case v3Event:
+		return m, m.receive(v)
+	case v3Comparison:
+		m.compare(v)
+	case v3Sent:
+		if m.live && v.chat == m.handle.ChatID {
+			if v.text != "" {
+				m.sending = false
+			}
+			if v.err != nil {
+				m.status = "Could not complete this chat action."
+			} else if v.text != "" {
+				m.message("You", v.text)
+			}
+		}
+	case v3Hide:
+		if string(v) == m.handle.ChatID {
+			m.share = ""
+		}
+	case tea.KeyMsg:
+		return m, m.key(v)
+	}
+	return m, nil
+}
+
+func (m *v3Screen) key(k tea.KeyMsg) tea.Cmd {
+	if k.Type == tea.KeyCtrlC {
+		m.closeChat()
+		return tea.Quit
+	}
+	if m.share != "" {
+		link := m.share
+		m.share = ""
+		if m.width >= 36 && m.height >= 5 && k.Type == tea.KeyRunes &&
+			!k.Paste && string(k.Runes) == "c" {
+			// Check the offer again, including consumption and expiry.
+			now, err := m.client.ShareInvitation(m.ready.ProfileID, m.handle.ChatID)
+			if err != nil || now != link || m.copyLink(link) != nil {
+				m.status = "Could not copy invitation."
+			} else {
+				m.status = "Copied. Clear the clipboard after sharing."
+			}
+		}
+		return nil
+	}
+	switch k.Type {
+	case tea.KeyEsc:
+		m.draft, m.invalid = "", false
+		m.importing = nil
+		if m.question != nil {
+			return m.answer(false)
+		}
+	case tea.KeyPgUp, tea.KeyPgDown:
+		if m.question == nil {
+			step := max(1, m.height-6)
+			if k.Type == tea.KeyPgDown {
+				step = -step
+			}
+			m.scroll = max(0, m.scroll+step)
+		}
+	case tea.KeyBackspace:
+		if len(m.draft) > 0 {
+			r := []rune(m.draft)
+			m.draft = string(r[:len(r)-1])
+		}
+	case tea.KeyCtrlU:
+		m.draft, m.invalid = "", false
+	case tea.KeySpace, tea.KeyRunes:
+		if m.question != nil && (k.Paste || !m.fits()) {
+			m.draft = ""
+			return nil
+		}
+		text := string(k.Runes)
+		if k.Type == tea.KeySpace {
+			text = " "
+		}
+		if m.invalid || len(m.draft)+len(text) > 8192 || sanitizeLine(text) != text {
+			// Discard the entire line, never a prefix or an inner chunk.
+			m.draft, m.invalid = "", true
+			return nil
+		}
+		m.draft += text
+	case tea.KeyEnter:
+		line := m.draft
+		m.draft = ""
+		if m.invalid {
+			m.invalid, m.importing = false, nil
+			if m.question != nil {
+				return m.answer(false)
+			}
+			m.status = "Invalid or oversized input discarded."
+			return nil
+		}
+		m.scroll = 0
+		if q := m.question; q != nil {
+			return m.answer(!k.Paste && m.fits() && line == q.answer)
+		}
+		cmd, err := m.submit(line)
+		if err != nil {
+			m.status = "Action unavailable. Check the selection and /help."
+		}
+		return cmd
+	}
+	return nil
+}
+
+func (m *v3Screen) ask(
+	text, word, id string, decide func(bool) (tea.Cmd, error),
+) {
+	m.draft, m.share, m.invalid = "", "", false
+	m.question = &v3Decision{decide, text, word + " " + id[:6]}
+}
+
+func (m *v3Screen) answer(yes bool) tea.Cmd {
+	q := m.question
+	m.question = nil
+	m.draft = ""
+	m.status = "Decision submitted. Waiting for confirmation."
+	if !yes {
+		m.status = "Declined."
+	}
+	cmd, err := q.decide(yes && m.ctx.Err() == nil)
+	if err != nil {
+		m.status = "Decision unavailable or expired."
+	}
+	return cmd
+}
+
+func (m *v3Screen) prompt() string {
+	q := m.question
+	return ansi.Wordwrap(q.text+"\nType "+q.answer+
+		" to approve. Esc declines.", m.width-1, "")
+}
+
+func (m *v3Screen) fits() bool {
+	if m.width < 36 || m.height < 5 {
+		return false
+	}
+	text := m.prompt()
+	for line := range strings.SplitSeq(text, "\n") {
+		if ansi.StringWidth(line) >= m.width {
+			return false
+		}
+	}
+	return strings.Count(text, "\n")+2 <= m.height
+}
+
+func (m *v3Screen) View() string {
+	if m.width < 36 || m.height < 5 {
+		return "Enlarge the terminal."
+	}
+	w := m.width - 1
+	if m.share != "" {
+		// A terminal selection must never insert hard line breaks.
+		text := "Secret invitation.\nPress c to copy to the clipboard.\n" +
+			"Other keys hide. Clipboard history\nmay keep a copy."
+		if len(m.share) <= w {
+			text += "\n" + m.share
+		}
+		return text
+	}
+	cut := max(0, ansi.StringWidth(m.draft)-w+3)
+	line := "> " + ansi.TruncateLeft(m.draft, cut, "")
+	if m.question != nil {
+		if !m.fits() {
+			return "Enlarge the terminal to review.\nEsc declines."
+		}
+		return m.prompt() + "\n" + line
+	}
+	if m.importing != nil {
+		return "Paste the invitation. Esc cancels.\n> [hidden]"
+	}
+	title := "Kamune v3"
+	if m.incognito {
+		title += " · incognito"
+	}
+	title += " · /help · /quit"
+	if m.contact != "" {
+		title += "\nContact " + m.contact
+	}
+	if m.warning != "" {
+		title += "\n" + m.warning
+	}
+	if m.status != "" {
+		title += "\n" + m.status
+	}
+	top := ansi.Wrap(title, w, "")
+	lines := strings.Split(ansi.Wrap(m.body, w, ""), "\n")
+	rows := max(1, m.height-strings.Count(top, "\n")-2)
+	end := len(lines) - min(m.scroll, max(0, len(lines)-rows))
+	body := strings.Join(lines[max(0, end-rows):end], "\n")
+	return top + "\n" + body + "\n" + line
+}

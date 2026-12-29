@@ -211,3 +211,24 @@ info level and above are appended to that file in slog's text format. A
 file the TUI creates gets mode 0600, since the log names peers and
 sessions. If the file cannot be opened, the UI does not start. Before the
 UI starts and after it exits, records go to stderr.
+
+## Guarded v3 integration
+
+The v3 terminal runs in test builds while the coordinated client switch is
+pending. From this module, run the automated workflows with
+
+```sh
+go test -race -tags kamune_v3_integration -run '^TestV3Terminal' .
+```
+
+The tests drive Bubble Tea through its input stream and use a separate
+daemon process or a local relay. They use temporary profiles, synthetic
+passphrases and an in-memory clipboard. The terminal owns one active chat.
+It supports direct TCP and relay invitations, with explicit reconnect
+after interruption. A new comparison, pairing, recovery or replacement
+requires a separate decision bound to the displayed request.
+
+The v3 entry takes an explicit storage mode. Create and reopen require a
+passphrase. The path comes from `-db`, then `KAMUNE_DB_PATH`, then
+`~/.config/kamune-v3/db`. Incognito keeps state in memory. The legacy
+passphrase environment variable and unencrypted flag do not apply.
