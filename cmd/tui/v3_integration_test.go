@@ -1,0 +1,142 @@
+//go:build kamune_v3_integration && (darwin || linux || windows)
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/peercred"
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerprompt"
+	"github.com/kamune-org/kamune/pkg/client"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+func terminalV3(t *testing.T) *client.V3Client {
+	t.Helper()
+	a := require.New(t)
+	c, err := client.NewV3(t.Context(), relayconn.V3TestClient{}, client.V3Keychain{})
+	a.NoError(err)
+	t.Cleanup(func() { a.NoError(c.Close()) })
+	return c
+}
+
+func TestV3TerminalStorage(t *testing.T) {
+	a := require.New(t)
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy")
+	path := filepath.Join(dir, "db")
+	t.Setenv("KAMUNE_DB_PATH", legacy)
+	a.NoError(os.WriteFile(legacy, []byte("old"), 0600))
+	c := terminalV3(t)
+	var out bytes.Buffer
+	p := scripted(&out, []string{"", "one", "two", "three", "three", "wrong", "three"}, nil)
+	for _, name := range []string{"", legacy} {
+		_, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen, Path: name}, nil)
+		a.Error(err)
+	}
+	a.Empty(out.String())
+	b, err := os.ReadFile(legacy)
+	a.NoError(err)
+	a.Equal("old", string(b))
+	first, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Create, Path: path}, nil)
+	a.NoError(err)
+	a.NoError(c.Close())
+	c = terminalV3(t)
+	t.Setenv("KAMUNE_DB_PATH", path)
+	next, err := p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, nil)
+	a.NoError(err)
+	a.Equal(first.Identity(), next.Identity())
+	a.Contains(out.String(), "do not match")
+	a.Contains(out.String(), "did not unlock")
+	a.NotContains(out.String(), "three")
+	_, err = p.openV3(c, client.V3StorageRequest{Mode: client.V3Reopen}, []byte{})
+	a.ErrorIs(err, client.ErrV3Passphrase)
+	a.Same(next, c.Active())
+}
+
+func TestV3TerminalChat(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	var left, right bytes.Buffer
+	p, q := scripted(&left, nil, []string{"yes"}), scripted(&right, nil, []string{"yes"})
+	local, err := p.openV3(terminalV3(t), client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+	a.NoError(err)
+	other, err := q.openV3(terminalV3(t), client.V3StorageRequest{Mode: client.V3Incognito}, nil)
+	a.NoError(err)
+	dial, err := local.ForContact([16]byte{4})
+	a.NoError(err)
+	listen, err := other.ForContact([16]byte{6})
+	a.NoError(err)
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	a.NoError(err)
+	addr := ln.Addr().String()
+	sent := make(chan error, 1)
+	go func() {
+		chat, err := dial.Dial(ctx, addr)
+		if err == nil {
+			defer chat.Interrupt()
+			err = chat.Send([]byte("terminal chat"))
+		}
+		sent <- err
+	}()
+	var received []byte
+	accepted := make(chan error, 1)
+	go func() {
+		chat, err := listen.Accept(ctx, ln)
+		if err == nil {
+			defer chat.Interrupt()
+			msg, readErr := chat.Next()
+			received, err = msg.Data, readErr
+		}
+		accepted <- err
+	}()
+	a.NoError(p.compareV3(ctx, local))
+	a.NoError(q.compareV3(ctx, other))
+	a.NoError(<-sent)
+	a.NoError(<-accepted)
+	a.Equal("terminal chat", string(received))
+	own, err := local.Ready()
+	a.NoError(err)
+	remote, err := other.Ready()
+	a.NoError(err)
+	a.Contains(left.String(), "Your fingerprint\n"+own.OwnFingerprint)
+	a.Contains(left.String(), "Peer fingerprint\n"+remote.OwnFingerprint)
+	a.Contains(right.String(), "Peer fingerprint\n"+own.OwnFingerprint)
+}
+
+func TestV3TerminalDisplayFailureRejects(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c := terminalV3(t)
+	s, err := c.Select(client.V3StorageRequest{Mode: client.V3Incognito})
+	a.NoError(err)
+	p, err := s.Unlock(nil)
+	a.NoError(err)
+	key, err := peercred.Generate()
+	a.NoError(err)
+	defer key.Close()
+	done := make(chan error, 1)
+	go func() {
+		done <- p.Prompts().Verify(ctx, peerpin.Contact{2}, p.Identity(), key.Identity(), true, false)
+	}()
+	out, err := os.CreateTemp(t.TempDir(), "terminal")
+	a.NoError(err)
+	a.NoError(out.Close())
+	ui := prompter{out: out, readLine: func() (string, error) {
+		t.Fatal("requested approval with no visible fingerprints")
+		return "yes", nil
+	}}
+	a.Error(ui.compareV3(ctx, p))
+	a.ErrorIs(<-done, peerprompt.ErrRefused)
+}

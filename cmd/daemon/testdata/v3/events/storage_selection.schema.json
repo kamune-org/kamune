@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-storage_selection",
+  "title": "storage_selection data",
+  "type": "object",
+  "properties": {
+    "selection_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "selection_id",
+    "path"
+  ],
+  "additionalProperties": false
+}

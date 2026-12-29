@@ -1,0 +1,84 @@
+//go:build kamune_v3_integration
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/kamune-org/kamune/pkg/client"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+// V3Service is the test-build binding surface for the isolated v3
+// dialogs. It is never registered alongside the legacy App service.
+type V3Service struct {
+	ctx      context.Context
+	profiles *client.V3Client
+}
+
+func newV3Service(ctx context.Context) (*V3Service, error) {
+	c, err := client.NewV3(ctx, relayconn.V3TestClient{}, client.V3Keychain{
+		Get: keyring.Get, Set: keyring.Set,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &V3Service{ctx: ctx, profiles: c}, nil
+}
+
+func (v *V3Service) ServiceShutdown() error { return v.profiles.Close() }
+
+type V3Choice struct {
+	ID   string `json:"selection_id"`
+	Path string `json:"path"`
+}
+
+// Use the exact selected path, including a store directory on Darwin.
+func (v *V3Service) Select(mode, path string) (V3Choice, error) {
+	s, err := v.profiles.Select(client.V3StorageRequest{
+		Mode: client.V3Mode(mode), Path: path,
+	})
+	if err != nil {
+		return V3Choice{}, err
+	}
+	return V3Choice{ID: s.ID(), Path: s.Path()}, nil
+}
+
+func (v *V3Service) Cancel(id string) {
+	if s, err := v.profiles.Selection(id); err == nil {
+		s.Cancel()
+	}
+}
+
+func (v *V3Service) Submit(
+	id, passphrase string, saved, remember bool,
+) (client.V3Ready, error) {
+	pass := []byte(passphrase)
+	defer clear(pass)
+	return v.profiles.Submit(id, pass, saved, remember)
+}
+
+type V3Comparison struct {
+	ID      string `json:"request_id"`
+	Contact string `json:"contact_id"`
+	Own     string `json:"own_fingerprint"`
+	Peer    string `json:"peer_fingerprint"`
+}
+
+func (v *V3Service) NextComparison() (V3Comparison, error) {
+	q, err := v.profiles.Next(v.ctx)
+	if err != nil {
+		return V3Comparison{}, err
+	}
+	return V3Comparison{
+		ID: q.ID, Contact: hex.EncodeToString(q.Contact[:]),
+		Own: q.Own, Peer: q.Peer,
+	}, nil
+}
+
+func (v *V3Service) AnswerComparison(id string, accept bool) error {
+	return v.profiles.Answer(id, accept)
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-submit_passphrase",
+  "title": "submit_passphrase data",
+  "type": "object",
+  "properties": {
+    "selection_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "passphrase": {
+      "type": "string"
+    },
+    "use_keychain": {
+      "type": "boolean"
+    },
+    "save_to_keychain": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "selection_id",
+    "passphrase",
+    "use_keychain",
+    "save_to_keychain"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "use_keychain": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "passphrase": {
+        "const": ""
+      },
+      "save_to_keychain": {
+        "const": false
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "passphrase": {
+        "minLength": 1
+      }
+    }
+  }
+}

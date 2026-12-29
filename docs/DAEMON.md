@@ -10,6 +10,39 @@ integration.
 This document is the **authoritative protocol specification**. For build
 instructions and a quick-start, see [`cmd/daemon/README.md`](../cmd/daemon/README.md).
 
+## V3 integration tests
+
+The shipping daemon still uses the protocol below. The separate
+`kamune_v3_integration` test dispatcher exercises the
+[v3 schemas](../cmd/daemon/testdata/v3/) with the same storage API as
+the terminal and Bus test builds. It requires a Go test binary.
+
+- Send `open_storage` with `mode` and `path`. Choose `create` or
+  `reopen` explicitly. An empty path uses `KAMUNE_DB_PATH`, then
+  `~/.config/kamune-v3/db`. On macOS the store path is a directory.
+  Existing v2 stores are refused without migration. For `incognito`,
+  supply an empty path and expect `ready` immediately.
+- For persistent storage, the `response` contains the selected path and
+  an opaque `selection_id`. Send `submit_passphrase` with that ID,
+  `passphrase`, `use_keychain` and `save_to_keychain`. Supply a nonempty
+  passphrase or, on reopen, set `use_keychain` and leave the passphrase
+  empty. Loading and saving in one command is invalid. A failed unlock
+  leaves the previous profile active. A new selection invalidates the
+  earlier ID.
+- `ready` includes the complete `own_fingerprint`. Its `saved` flag
+  reports whether this request saved the passphrase. A failed keychain
+  save leaves the database open. The v3 service uses a separate OS
+  keychain namespace and the store ID as the account.
+- `verify_peer` carries the local `contact_id`, the role, pin status,
+  both English fingerprints and a one-use `request_id`. Compare all
+  four sentences for each identity over an independent channel. Reply
+  using `verify_response` with `request_id` and `accepted`. A successful
+  reply acknowledges the answer only. Reopening closes the previous
+  chats and invalidates outstanding verification requests.
+
+Run the workflows from `cmd/daemon` with
+`go test -race -tags kamune_v3_integration -run '^TestV3' .`.
+
 ## Overview
 
 ```

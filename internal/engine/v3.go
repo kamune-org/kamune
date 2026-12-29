@@ -30,42 +30,59 @@ const (
 var (
 	ErrV3Format     = errors.New("expected a complete Kamune v3 identity store")
 	ErrV3Identity   = errors.New("inconsistent v3 signing keys")
-	ErrV3Passphrase = errors.New("v3 prototype requires a passphrase")
+	ErrV3Passphrase = errors.New("v3 storage requires a nonempty passphrase")
 )
 
 // createV3Store never adopts an existing file, including an empty one.
 // A failed initialization leaves the file in place for explicit recovery.
 func createV3Store(path string, pass []byte) (attest.PublicIdentity, error) {
-	var id attest.PublicIdentity
+	var bound v3FileBinding
+	err := createV3Bound(path, pass, &bound)
+	if err != nil {
+		return attest.PublicIdentity{}, err
+	}
+	return bound.state.identity, nil
+}
+
+// Capture the exact committed image and file before releasing the
+// initializing writer. A later open must verify both before promotion.
+func createV3Bound(path string, pass []byte, bound *v3FileBinding) error {
 	if len(pass) == 0 {
-		return id, ErrV3Passphrase
+		return ErrV3Passphrase
 	}
 	loc, err := pinV3(path, true)
 	if err != nil {
-		return id, err
+		return err
 	}
+	var file *os.File
 	db, err := bolt.Open(loc.path, 0600, &bolt.Options{
 		Timeout: 5 * time.Second,
 		MaxSize: v3BootstrapLimit,
 		OpenFile: func(string, int, os.FileMode) (*os.File, error) {
-			return loc.open(true)
+			file, err = loc.open(true)
+			return file, err
 		},
 	})
 	if err != nil {
-		return id, errors.Join(err, loc.close())
+		return errors.Join(err, loc.close())
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		var err error
-		id, err = initializeV3(tx, pass)
-		return err
+		id, err := initializeV3(tx, pass)
+		if err != nil {
+			return err
+		}
+		b := tx.Bucket([]byte(v3Bucket))
+		bound.capture(b)
+		bound.state.identity = id
+		return nil
 	})
+	if err == nil {
+		bound.info, err = file.Stat()
+	}
 	if err = errors.Join(err, db.Close()); err == nil {
 		err = loc.sync()
 	}
-	if err = errors.Join(err, loc.close()); err != nil {
-		return attest.PublicIdentity{}, err
-	}
-	return id, nil
+	return errors.Join(err, loc.close())
 }
 
 // readV3Store validates the complete local identity in a read-only snapshot.

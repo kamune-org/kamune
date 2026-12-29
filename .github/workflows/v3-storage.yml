@@ -17,7 +17,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       CGO_ENABLED: '1'
     steps:
@@ -56,7 +56,7 @@ jobs:
       - name: Check protected broker registrations and trust
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
-          -run '^TestV3(Broker|Pinned)' ./internal/engine
+          -run '^TestV3(Broker|Pinned|IndependentContact|SelectionReplacement|ActiveFile)' ./internal/engine
           ./internal/invitation ./pkg/relayconn/broker
       - name: Check peer ownership against both backends
         run: go test -race -count=1 -tags kamune_v3_integration ./internal/peer
@@ -67,7 +67,30 @@ jobs:
           . ./internal/config ./internal/deployment ./run
       - name: Check scoped peer comparison deadlines
         run: go test -race -count=1 ./internal/peerprompt
-      - name: Check direct and relayed daemon verification
+      - name: Check client storage, profile switches and legacy refusal
+        run: go test -race -count=1 -tags kamune_v3_integration ./pkg/client
+      - name: Check terminal storage and peer verification
+        working-directory: cmd/tui
+        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
+      - name: Prepare embedded assets for Bus Go tests
+        working-directory: cmd/bus
+        shell: bash
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/index.html
+      - name: Check Bus storage and peer verification
+        if: runner.os != 'Linux'
+        working-directory: cmd/bus
+        run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
+      - name: Check Bus without GTK
+        if: runner.os == 'Linux'
+        working-directory: cmd/bus
+        env:
+          CGO_ENABLED: '0'
+        run: >-
+          go test -count=1 -tags server,kamune_v3_integration
+          -run '^TestV3' .
+      - name: Check daemon storage and direct and relayed verification
         working-directory: cmd/daemon
         run: go test -race -count=1 -tags kamune_v3_integration -run '^TestV3' .
       - name: Check live UDP chat and verifier capacity

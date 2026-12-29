@@ -290,10 +290,13 @@ There is no runtime switch to skip a required signature.
    Refuse legacy service keys, access secrets and configurations.
 4. **Protect local secrets.** Cover private identity keys, pair
    state and reconnect credentials with the storage encryption policy.
-   A password does not acquire the entropy of a generated key. Document
-   separately what passphrase, keychain and unencrypted storage modes
-   protect. Incognito state must stay in memory. Avoid secrets in logs,
-   exports, telemetry, addresses and crash diagnostics.
+   Persistent clients require encryption and a nonempty passphrase.
+   There is no unencrypted v3 store. A password does not acquire the
+   entropy of a generated key. Saving it in the OS keychain is optional.
+   This protects the passphrase under the OS account's access policy.
+   An application with access to that item can unlock a copied database.
+   Incognito state must stay in memory. Avoid secrets in logs, exports,
+   telemetry, addresses and crash diagnostics.
 
 ### 5.2 Peer and deployment identity
 
@@ -1202,8 +1205,17 @@ before any writable open, mode change, bucket creation or upgrade.
 Check existing paths read-only and ensure the same validated file is
 opened. Use exclusive creation for a new store. Fail closed on a
 legacy, unrecognized or unreadable store. Require equivalent checks for
-injected backends. Apply this to defaults, explicit paths, environment
-overrides and daemon reopen. Never consult the old keychain namespace.
+injected backends. The initial client API supports only the built-in
+engine and rejects already-open injected backends before calling them.
+Apply the guard to defaults, explicit paths, environment overrides and
+daemon reopen. Never consult the old keychain namespace.
+
+**Contacts.** Within one store, each complete remote identity belongs
+to at most one contact. Reject duplicate enrollment atomically and
+refuse a stored table with ambiguous aliases. Bind each attempt to the
+original local contact and pin revision, including an absent pin. An
+enrollment by another attempt cannot provide this attempt's approval.
+Revoking one relationship must preserve unrelated sessions and routes.
 
 **Local identity.** Distinguish first initialization from reopening an
 existing client store. Publish the store as ready only after both signing

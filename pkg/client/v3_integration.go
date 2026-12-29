@@ -1,0 +1,352 @@
+//go:build kamune_v3_integration
+
+// Package client shares one identity lifecycle across the v3 clients.
+package client
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/kamune-org/kamune/internal/engine"
+	"github.com/kamune-org/kamune/internal/peer"
+	"github.com/kamune-org/kamune/internal/peerpin"
+	"github.com/kamune-org/kamune/internal/peerprompt"
+	"github.com/kamune-org/kamune/pkg/attest"
+	"github.com/kamune-org/kamune/pkg/relayconn"
+)
+
+// Test-build client API for the coordinated RFC006 §10.4 switch.
+// Selection never infers creation from a missing path.
+type V3Mode string
+
+const (
+	V3Create    V3Mode = "create"
+	V3Reopen    V3Mode = "reopen"
+	V3Incognito V3Mode = "incognito"
+
+	v3KeychainService = "kamune-v3"
+)
+
+var (
+	ErrV3Request    = errors.New("invalid v3 storage request")
+	ErrV3Backend    = errors.New("v3 requires the built-in storage engine")
+	ErrV3Selection  = errors.New("storage selection is no longer current")
+	ErrV3Keychain   = errors.New("v3 keychain unavailable")
+	ErrV3Passphrase = engine.ErrV3Passphrase
+	ErrV3Unlock     = engine.ErrWrongPassphrase
+)
+
+// Backend exists only to reject an injected legacy store at the
+// boundary. Never call it, even to determine its format or close it.
+type V3StorageRequest struct {
+	Backend engine.Store
+	Mode    V3Mode
+	Path    string
+}
+
+// Clients may provide OS keychain operations. Only the library chooses
+// the namespace and account. There is no path or v2 account fallback.
+type V3Keychain struct {
+	Get func(service, account string) (string, error)
+	Set func(service, account, pass string) error
+}
+
+type V3Client struct{ *v3ClientState }
+
+type v3ClientState struct {
+	ctx      context.Context
+	client   relayconn.V3TestClient
+	keychain V3Keychain
+	active   *V3Profile
+	answer   *peerprompt.Scope
+	pending  *V3Selection
+	mu       sync.Mutex
+	closed   bool
+}
+
+func NewV3(
+	ctx context.Context, client relayconn.V3TestClient, keys V3Keychain,
+) (*V3Client, error) {
+	if !testing.Testing() {
+		return nil, engine.ErrV3TestOnly
+	}
+	if err := peerpin.CheckContext(ctx); err != nil {
+		return nil, err
+	}
+	return &V3Client{&v3ClientState{ctx: ctx, client: client, keychain: keys}}, nil
+}
+
+// A profile is one lifetime, even after reopening the same file.
+// Only the client owns its store and shutdown sequence.
+type V3Profile struct {
+	app   *peer.V3TestApplication
+	file  *engine.V3TestFile
+	owner engine.V3TestOwner
+	path  string
+}
+
+func (p *V3Profile) Identity() attest.PublicIdentity {
+	return p.owner.Key.Identity()
+}
+
+func (p *V3Profile) Prompts() *peerprompt.Scope { return p.app.Prompts() }
+
+func (p *V3Profile) ForContact(ref [16]byte) (*peer.V3TestApplication, error) {
+	return p.app.ForContact(ref)
+}
+
+func (p *V3Profile) Pinned(
+	ctx context.Context, ref [16]byte,
+) (attest.PublicIdentity, error) {
+	_, pins, err := p.owner.Ledger.ForContact(ref)
+	if err != nil {
+		return attest.PublicIdentity{}, err
+	}
+	r, err := pins.Snapshot(ctx)
+	return r.Identity, err
+}
+
+func (p *V3Profile) close() error {
+	return errors.Join(p.app.Close(), p.owner.Close())
+}
+
+func (c *V3Client) Active() *V3Profile {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.active
+}
+
+func (c *V3Client) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	old := c.active
+	c.answer = nil
+	c.closed, c.pending, c.active = true, nil, nil
+	if old != nil {
+		return old.close()
+	}
+	return nil
+}
+
+// Freeze path, intent and the selected image before prompting. No
+// password or session rights survive in the ticket.
+type V3Selection struct {
+	client      *v3ClientState
+	file        *engine.V3TestFile
+	path        string
+	id          string
+	mode        V3Mode
+	defaultPath bool
+}
+
+func (s *V3Selection) ID() string { return s.id }
+
+// Selection resolves only the latest operation on this exact client.
+// Unlock compares the ticket again under the transition lock.
+func (c *V3Client) Selection(id string) (*V3Selection, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending == nil || id != c.pending.id {
+		return nil, ErrV3Selection
+	}
+	return c.pending, nil
+}
+
+// Cancel cannot invalidate a later selection.
+func (s *V3Selection) Cancel() {
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	if s.client.pending == s {
+		s.client.pending = nil
+	}
+}
+
+func (s *V3Selection) Path() string { return s.path }
+
+func (c *V3Client) Select(r V3StorageRequest) (*V3Selection, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pending = nil
+	if c.closed {
+		return nil, ErrV3Selection
+	}
+	if err := peerpin.CheckContext(c.ctx); err != nil {
+		return nil, err
+	}
+	if r.Backend != nil {
+		return nil, ErrV3Backend
+	}
+	s := &V3Selection{client: c.v3ClientState, path: r.Path, mode: r.Mode}
+	switch r.Mode {
+	case V3Incognito:
+		if r.Path != "" {
+			return nil, ErrV3Request
+		}
+	case V3Create, V3Reopen:
+		if err := s.selectPath(); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, ErrV3Request
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	s.id = hex.EncodeToString(id[:])
+	c.pending = s
+	return s, nil
+}
+
+func (s *V3Selection) selectPath() error {
+	if s.path == "" {
+		s.path = os.Getenv("KAMUNE_DB_PATH")
+	}
+	if s.path == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		s.path = filepath.Join(home, ".config", "kamune-v3", "db")
+		s.defaultPath = true
+	}
+	// Never clean a user path across intermediate symlinks.
+	if s.mode == V3Create {
+		if _, err := os.Lstat(s.path); err == nil {
+			return os.ErrExist
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if p := s.client.active; p != nil && p.path == s.path {
+		s.file = p.file
+		return s.file.CheckPath()
+	}
+	file, err := engine.V3TestInspect(s.path)
+	s.file = file
+	return err
+}
+
+// A missing or incorrect saved passphrase never changes or removes
+// the item. The caller may retry the same selection manually.
+func (s *V3Selection) UnlockSaved() (*V3Profile, error) {
+	c := s.client
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s != c.pending {
+		return nil, ErrV3Selection
+	}
+	if s.mode != V3Reopen || c.keychain.Get == nil {
+		return nil, ErrV3Keychain
+	}
+	if err := s.file.CheckPath(); err != nil {
+		return nil, err
+	}
+	value, err := c.keychain.Get(v3KeychainService, s.file.Account())
+	if err != nil {
+		return nil, ErrV3Keychain
+	}
+	pass := []byte(value)
+	defer clear(pass)
+	return s.unlock(pass)
+}
+
+func (s *V3Selection) Unlock(pass []byte) (*V3Profile, error) {
+	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
+	return s.unlock(pass)
+}
+
+// Remember is a separate optional operation after publication.
+// Authenticate the supplied passphrase against this exact active file.
+func (c *V3Client) Remember(p *V3Profile, pass []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p == nil || p != c.active || p.file == nil {
+		return ErrV3Selection
+	}
+	if c.keychain.Set == nil {
+		return ErrV3Keychain
+	}
+	if err := p.file.CheckUnlock(p.owner, pass); err != nil {
+		return err
+	}
+	if c.keychain.Set(v3KeychainService, p.file.Account(), string(pass)) != nil {
+		return ErrV3Keychain
+	}
+	return nil
+}
+
+func (s *V3Selection) unlock(pass []byte) (*V3Profile, error) {
+	c := s.client
+	if c.pending != s {
+		return nil, ErrV3Selection
+	}
+	if err := peerpin.CheckContext(c.ctx); err != nil {
+		return nil, err
+	}
+	if s.mode != V3Incognito && len(pass) == 0 {
+		return nil, ErrV3Passphrase
+	}
+	old := c.active
+	var owner engine.V3TestOwner
+	var err error
+	switch {
+	case s.mode == V3Incognito:
+		if len(pass) != 0 {
+			return nil, ErrV3Request
+		}
+		owner, err = engine.V3TestMemory()
+	case s.mode == V3Create:
+		if s.defaultPath {
+			if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+				return nil, err
+			}
+		}
+		c.pending = nil
+		s.file, err = engine.V3TestInitialize(s.path, pass)
+		if err == nil {
+			owner, err = s.file.Open(pass)
+		}
+	case old != nil && s.file == old.file:
+		if err := s.file.CheckUnlock(old.owner, pass); err != nil {
+			return nil, err
+		}
+		c.answer = nil
+		c.active, c.pending = nil, nil
+		if err := old.app.Close(); err != nil {
+			return nil, errors.Join(err, old.owner.Close())
+		}
+		owner, err = s.file.Transfer(old.owner, pass)
+		if err != nil {
+			return nil, errors.Join(err, old.owner.Close())
+		}
+		old = nil
+	default:
+		owner, err = s.file.Open(pass)
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.pending = nil
+	app, err := peer.V3TestOpenApplication(c.ctx, owner, c.client)
+	if err != nil {
+		return nil, errors.Join(err, owner.Close())
+	}
+	p := &V3Profile{app: app, owner: owner, file: s.file, path: s.path}
+	if old != nil {
+		c.active, c.answer = nil, nil
+		if err := old.close(); err != nil {
+			return nil, errors.Join(err, p.close())
+		}
+	}
+	c.active = p
+	return p, nil
+}

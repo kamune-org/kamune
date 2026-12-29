@@ -30,6 +30,7 @@ import (
 	"github.com/kamune-org/kamune/internal/serviceaddr"
 	"github.com/kamune-org/kamune/internal/servicepin"
 	"github.com/kamune-org/kamune/pkg/attest"
+	"github.com/kamune-org/kamune/pkg/client"
 	"github.com/kamune-org/kamune/pkg/fingerprint"
 	"github.com/kamune-org/kamune/pkg/relayconn"
 	"github.com/kamune-org/kamune/pkg/relayconn/relayleg"
@@ -41,6 +42,10 @@ func TestV3ComparisonSchemas(t *testing.T) {
 		file string
 		body any
 	}{
+		{"commands/open_storage", v3OpenParams{}},
+		{"commands/submit_passphrase", v3SubmitParams{}},
+		{"events/storage_selection", v3SelectionData{}},
+		{"events/ready", client.V3Ready{}},
 		{"commands/verify_response", v3PeerAnswer{}},
 		{"events/verify_peer", v3PeerQuestion{}},
 	} {
@@ -60,58 +65,75 @@ const testPassphrase = "synthetic application passphrase"
 
 type v3App struct {
 	*peer.V3TestApplication
-	store    engine.V3TestOwner
-	verifier v3Verifier
-	output   *bytes.Buffer
-	stop     func()
+	service *v3Daemon
+	profile *client.V3Profile
+	ref     peerpin.Contact
+	output  *bytes.Buffer
+	stop    func()
 }
 
-func openV3App(t *testing.T, path string, client relayconn.V3TestClient) *v3App {
+func newV3App(t *testing.T, relay relayconn.V3TestClient) *v3App {
 	t.Helper()
 	a := require.New(t)
-	var o engine.V3TestOwner
-	var err error
-	if path == "" {
-		o, err = engine.V3TestMemory()
-	} else {
-		o, err = engine.V3TestReopen(path, []byte(testPassphrase))
-	}
-	a.NoError(err)
 	d := NewDaemon()
 	out := new(bytes.Buffer)
 	d.output = json.NewEncoder(out)
-	app, err := peer.V3TestOpenApplication(d.ctx, o, client)
+	service, err := d.v3Client(relay)
 	a.NoError(err)
-	v := &v3App{app, o, v3Verifier{d, app.Prompts()}, out, nil}
+	v := &v3App{service: service, output: out}
 	v.stop = sync.OnceFunc(func() {
 		d.cancel()
-		a.NoError(app.Close())
-		a.NoError(o.Close())
+		a.NoError(service.storage.Close())
 	})
 	t.Cleanup(v.stop)
 	return v
+}
+
+func (v *v3App) command(t *testing.T, cmd CMD, params any, evt Evt, reply any) {
+	t.Helper()
+	a := require.New(t)
+	raw, err := json.Marshal(params)
+	a.NoError(err)
+	line, err := json.Marshal(Command{Type: "cmd", CMD: cmd, ID: "test", Params: raw})
+	a.NoError(err)
+	v.service.handleLine(line)
+	v.read(t, evt, "test", reply)
+}
+
+func openV3App(t *testing.T, path string, relay relayconn.V3TestClient) *v3App {
+	t.Helper()
+	v := newV3App(t, relay)
+	var ready client.V3Ready
+	if path == "" {
+		v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &ready)
+	} else {
+		var q v3SelectionData
+		v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: path}, EvtResponse, &q)
+		v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: q.ID, Passphrase: testPassphrase}, EvtReady, &ready)
+	}
+	v.profile = v.service.storage.Active()
+	return v.contact(t, peerpin.Contact{1})
 }
 
 func (v *v3App) contact(t *testing.T, ref peerpin.Contact) *v3App {
 	t.Helper()
 	a := require.New(t)
 	view := *v
-	app, err := v.ForContact(ref)
+	app, err := v.profile.ForContact(ref)
 	a.NoError(err)
-	a.Same(v.Prompts(), app.Prompts())
+	a.Same(v.profile.Prompts(), app.Prompts())
 	view.V3TestApplication = app
-	view.store.Ledger, view.store.Pins, err = v.store.Ledger.ForContact(ref)
-	a.NoError(err)
+	view.ref = ref
 	return &view
 }
 
-func (v *v3App) own() attest.PublicIdentity { return v.store.Key.Identity() }
+func (v *v3App) own() attest.PublicIdentity { return v.profile.Identity() }
 
 func (v *v3App) pin(t *testing.T) attest.PublicIdentity {
 	t.Helper()
-	p, err := v.store.Pins.Snapshot(t.Context())
+	p, err := v.profile.Pinned(t.Context(), v.ref)
 	require.New(t).NoError(err)
-	return p.Identity
+	return p
 }
 
 func (v *v3App) read(t *testing.T, evt Evt, id ID, body any) {
@@ -136,7 +158,7 @@ func (v *v3App) read(t *testing.T, evt Evt, id ID, body any) {
 func (v *v3App) ask(t *testing.T, ctx context.Context, other *v3App, role string, pinned bool) string {
 	t.Helper()
 	a := require.New(t)
-	a.NoError(v.verifier.prompt(ctx))
+	a.NoError(v.service.prompt(ctx))
 	var q v3PeerQuestion
 	v.read(t, EvtVerifyPeer, "", &q)
 	own, err := v.own().PeerFingerprint()
@@ -149,16 +171,14 @@ func (v *v3App) ask(t *testing.T, ctx context.Context, other *v3App, role string
 	a.Equal(role, q.Role)
 	a.Equal(pinned, q.Pinned)
 	a.Regexp("^[0-9a-f]{32}$", q.RequestID)
-	snapshot, err := v.store.Pins.Snapshot(ctx)
-	a.NoError(err)
-	a.Equal(fmt.Sprintf("%x", snapshot.Contact), q.ContactID)
+	a.Equal(fmt.Sprintf("%x", v.ref), q.ContactID)
 	return q.RequestID
 }
 
 func (v *v3App) reply(t *testing.T, params, code string) {
 	t.Helper()
 	a := require.New(t)
-	v.verifier.reply([]byte(fmt.Sprintf(`{"type":"cmd","cmd":"verify_response","id":"reply","params":%s}`, params)))
+	v.service.handleLine([]byte(fmt.Sprintf(`{"type":"cmd","cmd":"verify_response","id":"reply","params":%s}`, params)))
 	var out MapS
 	if code == "" {
 		v.read(t, EvtResponse, "reply", &out)
@@ -395,4 +415,52 @@ func TestV3DaemonTwoContacts(t *testing.T) {
 	a.Equal(alice.own(), next.contact(t, peerpin.Contact{5}).pin(t))
 	a.Equal(bob.own(), next.contact(t, peerpin.Contact{6}).pin(t))
 	a.Zero(next.pin(t))
+}
+
+func TestV3DaemonStorageSwitch(t *testing.T) {
+	a := require.New(t)
+	v := newV3App(t, relayconn.V3TestClient{})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "db")
+	legacy := filepath.Join(dir, "legacy")
+	a.NoError(os.WriteFile(legacy, []byte("legacy"), 0600))
+	t.Setenv("KAMUNE_DB_PATH", legacy)
+	var failure MapS
+	for _, name := range []string{"", legacy} {
+		v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: name}, EvtError, &failure)
+		a.Equal("storage_open_failed", failure["code"])
+	}
+	v.command(t, CmdOpenStorage, map[string]any{"mode": "create", "path": path, "db_no_passphrase": true}, EvtError, &failure)
+	a.Equal("invalid_params", failure["code"])
+	var first, current v3SelectionData
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Create, Path: path}, EvtResponse, &first)
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Create, Path: path}, EvtResponse, &current)
+	a.NotEqual(first.ID, current.ID)
+	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: first.ID, Passphrase: testPassphrase}, EvtError, &failure)
+	a.Equal("stale_selection", failure["code"])
+	_, err := os.Lstat(path)
+	a.ErrorIs(err, os.ErrNotExist)
+	var ready, again client.V3Ready
+	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: current.ID, Passphrase: testPassphrase}, EvtReady, &ready)
+	a.NotEmpty(ready.OwnFingerprint)
+	profile := v.service.storage.Active()
+	missing := filepath.Join(dir, "missing")
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: missing}, EvtError, &failure)
+	a.Equal("storage_missing", failure["code"])
+	_, err = os.Lstat(missing)
+	a.ErrorIs(err, os.ErrNotExist)
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Reopen, Path: path}, EvtResponse, &current)
+	for range 2 {
+		v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: current.ID, Passphrase: "wrong"}, EvtError, &failure)
+		a.Equal("wrong_passphrase", failure["code"])
+		a.Same(profile, v.service.storage.Active())
+	}
+	v.command(t, CmdSubmitPassphrase, v3SubmitParams{ID: current.ID, Passphrase: testPassphrase}, EvtReady, &again)
+	a.Equal(ready, again)
+	a.NotSame(profile.Prompts(), v.service.storage.Active().Prompts())
+	v.command(t, CmdOpenStorage, v3OpenParams{Mode: client.V3Incognito}, EvtReady, &again)
+	a.NotEqual(ready.OwnFingerprint, again.OwnFingerprint)
+	raw, err := os.ReadFile(legacy)
+	a.NoError(err)
+	a.Equal("legacy", string(raw))
 }

@@ -1,0 +1,124 @@
+//go:build kamune_v3_integration && (darwin || linux || windows)
+
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kamune-org/kamune/internal/peer"
+	"github.com/kamune-org/kamune/pkg/client"
+)
+
+func testV3Service(t *testing.T, ctx context.Context) *V3Service {
+	t.Helper()
+	a := require.New(t)
+	v, err := newV3Service(ctx)
+	a.NoError(err)
+	t.Cleanup(func() { a.NoError(v.ServiceShutdown()) })
+	return v
+}
+
+func TestV3BusStorage(t *testing.T) {
+	a := require.New(t)
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy")
+	path := filepath.Join(dir, "store")
+	t.Setenv("KAMUNE_DB_PATH", legacy)
+	a.NoError(os.WriteFile(legacy, []byte("original"), 0600))
+	v := testV3Service(t, t.Context())
+	for _, name := range []string{"", legacy} {
+		_, err := v.Select("reopen", name)
+		a.Error(err)
+		_, err = v.Select("create", name)
+		a.ErrorIs(err, os.ErrExist)
+	}
+	old, err := v.Select("create", path)
+	a.NoError(err)
+	v.Cancel(old.ID)
+	_, err = v.Submit(old.ID, "test", false, false)
+	a.ErrorIs(err, client.ErrV3Selection)
+	s, err := v.Select("create", path)
+	a.NoError(err)
+	v.Cancel(old.ID)
+	a.Equal(path, s.Path)
+	_, err = v.Submit(s.ID, "", false, false)
+	a.ErrorIs(err, client.ErrV3Passphrase)
+	_, err = os.Lstat(path)
+	a.ErrorIs(err, os.ErrNotExist)
+	ready, err := v.Submit(s.ID, "test", false, false)
+	a.NoError(err)
+	a.NotEmpty(ready.OwnFingerprint)
+	a.NoError(v.ServiceShutdown())
+	t.Setenv("KAMUNE_DB_PATH", path)
+	next := testV3Service(t, t.Context())
+	s, err = next.Select("reopen", "")
+	a.NoError(err)
+	a.Equal(path, s.Path)
+	again, err := next.Submit(s.ID, "test", false, false)
+	a.NoError(err)
+	a.Equal(ready, again)
+	raw, err := os.ReadFile(legacy)
+	a.NoError(err)
+	a.Equal("original", string(raw))
+}
+
+func TestV3BusComparisonAndChat(t *testing.T) {
+	a := require.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	open := func(ref byte) (*V3Service, client.V3Ready, *peer.V3TestApplication) {
+		v := testV3Service(t, ctx)
+		s, err := v.Select("incognito", "")
+		a.NoError(err)
+		ready, err := v.Submit(s.ID, "", false, false)
+		a.NoError(err)
+		app, err := v.profiles.Active().ForContact([16]byte{ref})
+		a.NoError(err)
+		return v, ready, app
+	}
+	left, own, dial := open(1)
+	right, other, listen := open(2)
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	a.NoError(err)
+	addr := ln.Addr().String()
+	type result struct {
+		chat peer.V3TestBrokerChat
+		err  error
+	}
+	x, y := make(chan result, 1), make(chan result, 1)
+	go func() { c, err := listen.Accept(ctx, ln); y <- result{c, err} }()
+	go func() { c, err := dial.Dial(ctx, addr); x <- result{c, err} }()
+	first, err := left.NextComparison()
+	a.NoError(err)
+	a.Equal("01000000000000000000000000000000", first.Contact)
+	a.Equal(own.OwnFingerprint, first.Own)
+	a.Equal(other.OwnFingerprint, first.Peer)
+	a.NoError(left.AnswerComparison(first.ID, true))
+	second, err := right.NextComparison()
+	a.NoError(err)
+	a.Equal(first.Peer, second.Own)
+	a.Equal(first.Own, second.Peer)
+	a.Error(right.AnswerComparison(first.ID, true))
+	a.NoError(right.AnswerComparison(second.ID, true))
+	l, r := <-x, <-y
+	a.NoError(l.err)
+	a.NoError(r.err)
+	a.NoError(l.chat.Send([]byte("hello")))
+	msg, err := r.chat.Next()
+	a.NoError(err)
+	a.Equal("hello", string(msg.Data))
+	s, err := left.Select("incognito", "")
+	a.NoError(err)
+	fresh, err := left.Submit(s.ID, "", false, false)
+	a.NoError(err)
+	a.NotEqual(own.OwnFingerprint, fresh.OwnFingerprint)
+	a.Error(l.chat.Send([]byte("retired")))
+	a.Error(left.AnswerComparison(first.ID, true))
+}

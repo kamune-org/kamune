@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "kamune-daemon-v3-ready",
+  "title": "ready data",
+  "type": "object",
+  "properties": {
+    "own_fingerprint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "saved": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "own_fingerprint",
+    "saved"
+  ],
+  "additionalProperties": false
+}

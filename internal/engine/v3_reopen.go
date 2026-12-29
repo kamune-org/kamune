@@ -53,6 +53,28 @@ func unlockV3(db *bolt.DB, pass []byte) (v3State, v3Secrets, error) {
 	return state, secrets, nil
 }
 
+// Bind an explicit selection across a prompt or the handoff from
+// exclusive creation. Before unlock the ID is only a keychain hint.
+type v3FileBinding struct {
+	info  os.FileInfo
+	state v3State
+	image [32]byte
+}
+
+func (b *v3FileBinding) capture(bucket *bolt.Bucket) {
+	copy(b.state.storeID[:], bucket.Get([]byte("id")))
+	b.image = v3Image(bucket)
+}
+
+func (b *v3FileBinding) matches(
+	info os.FileInfo, state v3State, image [32]byte,
+) bool {
+	return b == nil || os.SameFile(info, b.info) &&
+		b.state.storeID == state.storeID && b.image == image &&
+		(b.state.identity == (attest.PublicIdentity{}) ||
+			b.state.identity == state.identity)
+}
+
 // A candidate owns a descriptor for the validated file. The caller must
 // finish the handoff or close it. Never reopen the user's path for writing.
 type v3Candidate struct {
@@ -80,6 +102,12 @@ type v3Promoter func(*v3Location, *os.File) (*os.File, error)
 func prepareV3(
 	path string, pass []byte, promote v3Promoter,
 ) (*v3Candidate, error) {
+	return prepareV3Bound(path, pass, promote, nil)
+}
+
+func prepareV3Bound(
+	path string, pass []byte, promote v3Promoter, bound *v3FileBinding,
+) (*v3Candidate, error) {
 	if len(pass) == 0 {
 		return nil, ErrV3Passphrase
 	}
@@ -95,7 +123,7 @@ func prepareV3(
 	if err != nil {
 		return nil, errors.Join(err, loc.close())
 	}
-	c, err := loc.stage(db, f, pass, promote)
+	c, err := loc.stage(db, f, pass, promote, bound)
 	if err = errors.Join(err, db.Close()); err != nil {
 		if c != nil {
 			err = errors.Join(err, c.file.Close())
@@ -107,7 +135,7 @@ func prepareV3(
 
 func (loc *v3Location) stage(
 	db *bolt.DB, f *os.File, pass []byte,
-	promote v3Promoter,
+	promote v3Promoter, bound *v3FileBinding,
 ) (*v3Candidate, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -116,9 +144,14 @@ func (loc *v3Location) stage(
 	if info.Size() <= 0 || info.Size() > v3BootstrapLimit {
 		return nil, ErrV3Format
 	}
-	state, err := inspectV3(db, pass)
+	state, secrets, err := unlockV3(db, pass)
+	image := secrets.image
+	secrets.discard()
 	if err != nil {
 		return nil, err
+	}
+	if !bound.matches(info, state, image) {
+		return nil, ErrV3Changed
 	}
 	if err := loc.check(info); err != nil {
 		return nil, err

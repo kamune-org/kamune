@@ -1,0 +1,98 @@
+//go:build kamune_v3_integration
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/kamune-org/kamune/pkg/client"
+)
+
+// The v3 prompt takes an explicit action. A failed reopen never offers
+// to initialize the path, and an empty answer never disables encryption.
+func (p prompter) openV3(
+	c *client.V3Client, request client.V3StorageRequest, given []byte,
+) (*client.V3Profile, error) {
+	s, err := c.Select(request)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Cancel()
+	if request.Mode == client.V3Incognito {
+		return s.Unlock(nil)
+	}
+	if given != nil {
+		return s.Unlock(given)
+	}
+	if _, err := fmt.Fprintln(p.out, "Database", s.Path()); err != nil {
+		return nil, err
+	}
+	for range maxPassphraseAttempts {
+		profile, err := p.unlockV3(s, request.Mode == client.V3Create)
+		var message string
+		switch {
+		case errors.Is(err, client.ErrV3Passphrase):
+			message = "Enter a nonempty passphrase."
+		case errors.Is(err, client.ErrV3Unlock):
+			message = "The passphrase did not unlock this database."
+		case errors.Is(err, errNoPassphrase):
+			message = "The passphrases do not match."
+		default:
+			return profile, err
+		}
+		if _, err = fmt.Fprintln(p.out, message); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errNoPassphrase
+}
+
+func (p prompter) unlockV3(
+	s *client.V3Selection, create bool,
+) (*client.V3Profile, error) {
+	pass, err := p.secret("Database passphrase: ")
+	defer clear(pass)
+	if err != nil {
+		return nil, err
+	}
+	if len(pass) == 0 {
+		return nil, client.ErrV3Passphrase
+	}
+	if create {
+		repeat, err := p.secret("Repeat passphrase: ")
+		defer clear(repeat)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(pass, repeat) {
+			return nil, errNoPassphrase
+		}
+	}
+	return s.Unlock(pass)
+}
+
+func (p prompter) compareV3(
+	ctx context.Context, profile *client.V3Profile,
+) error {
+	scope := profile.Prompts()
+	q, err := scope.Next(ctx)
+	if err != nil {
+		return err
+	}
+	const display = "Contact %x\n" +
+		"Compare both fingerprints over an independent channel.\n" +
+		"Your fingerprint\n%s\nPeer fingerprint\n%s\n" +
+		"Do both fingerprints match? Type yes to accept: "
+	_, err = fmt.Fprintf(p.out, display, q.Contact, q.Own, q.Peer)
+	if err != nil {
+		return errors.Join(err, scope.Answer(q.ID, false))
+	}
+	answer, err := p.readLine()
+	if err != nil || ctx.Err() != nil {
+		return errors.Join(err, ctx.Err(), scope.Answer(q.ID, false))
+	}
+	return scope.Answer(q.ID, answer == "yes")
+}

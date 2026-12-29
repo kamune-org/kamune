@@ -13,13 +13,6 @@ import (
 	"github.com/kamune-org/kamune/internal/peerprompt"
 )
 
-// Separate from the shipping command dispatcher until the coordinated
-// client switch. No legacy verification mode or peer database is used.
-type v3Verifier struct {
-	d     *Daemon
-	scope *peerprompt.Scope
-}
-
 type v3PeerQuestion struct {
 	ContactID string `json:"contact_id"`
 	RequestID string `json:"request_id"`
@@ -34,11 +27,11 @@ type v3PeerAnswer struct {
 	Accepted  bool   `json:"accepted"`
 }
 
-func (v v3Verifier) prompt(ctx context.Context) error {
+func (v *v3Daemon) prompt(ctx context.Context) error {
 	if !testing.Testing() {
 		return peerprompt.ErrStale
 	}
-	q, err := v.scope.Next(ctx)
+	q, err := v.storage.Next(ctx)
 	if err != nil {
 		return err
 	}
@@ -80,17 +73,8 @@ func v3Fields(raw []byte, fields map[string]any) bool {
 	return true
 }
 
-func (v v3Verifier) reply(line []byte) {
+func (v *v3Daemon) reply(cmd Command) {
 	if !testing.Testing() {
-		return
-	}
-	var cmd Command
-	fields := map[string]any{
-		"type": &cmd.Type, "id": &cmd.ID, "cmd": &cmd.CMD, "params": &cmd.Params,
-	}
-	if len(line) > maxScanTokenSize || !v3Fields(line, fields) ||
-		cmd.Type != "cmd" || cmd.CMD != CmdVerifyResponse {
-		v.d.emitError("", "invalid_json", "invalid verification command")
 		return
 	}
 	var p v3PeerAnswer
@@ -104,7 +88,7 @@ func (v v3Verifier) reply(line []byte) {
 		v.d.emitError(cmd.ID, "invalid_params", "invalid verification answer")
 		return
 	}
-	if v.scope.Answer(p.RequestID, p.Accepted) != nil {
+	if v.storage.Answer(p.RequestID, p.Accepted) != nil {
 		v.d.emitError(cmd.ID, "verification_not_found", "no pending comparison")
 		return
 	}
