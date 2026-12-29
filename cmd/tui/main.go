@@ -1,3 +1,5 @@
+//go:build !kamune_v3_profile
+
 package main
 
 import (

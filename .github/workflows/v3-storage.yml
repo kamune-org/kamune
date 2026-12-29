@@ -56,6 +56,17 @@ jobs:
         run: >-
           go test -race -count=1 -tags kamune_v3_integration
           -run '${{ env.CLIENT_TESTS }}' ./...
+      - name: Check offline profile startup and legacy rejection
+        shell: bash
+        run: |
+          go test -race -tags kamune_v3_profile -count=1 \
+            -run '^Test(V3SelectionReplacement|LegacyOpen|V3Client|V3Keychain)' \
+            ./internal/engine ./pkg/client
+          for module in cmd/daemon cmd/tui; do
+            (cd "$module" && go vet -tags kamune_v3_profile ./... &&
+              go test -race -tags kamune_v3_profile -count=1 \
+                -run '^TestV3Profile' .)
+          done
       - name: Prepare embedded assets for Bus Go tests
         working-directory: cmd/bus
         shell: bash
@@ -117,6 +128,12 @@ jobs:
           wails3 generate bindings -clean=true -time-type=Date
           npm run check --prefix frontend
           npm run build --prefix frontend
+      - name: Build the offline profile window and check storage dispatch
+        run: |
+          npm run check:profile --prefix frontend
+          go build -tags kamune_v3_profile -o "$RUNNER_TEMP/bus-profile" .
+          go vet -tags kamune_v3_profile ./...
+          go test -race -tags kamune_v3_profile -count=1 -run '^TestV3Profile' .
       - name: Build the isolated integration window and offline study
         working-directory: cmd/bus/frontend
         run: |

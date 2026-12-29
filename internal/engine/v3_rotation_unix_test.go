@@ -17,11 +17,11 @@ func TestV3RotationProcessExit(t *testing.T) {
 	old, next := []byte("before"), []byte("after")
 	const stopped = 42
 	if args := flag.Args(); len(args) == 3 && args[0] == "rotate" {
-		f, err := V3TestInspect(args[2])
+		f, err := InspectV3File(args[2])
 		a.NoError(err)
 		o, err := f.Open(old)
 		a.NoError(err)
-		_, err = f.rotate(t.Context(), &o, old, next, func(f *V3TestFile) (*v3RotationStage, error) {
+		_, err = f.rotate(t.Context(), &o, old, next, func(f *V3File) (*v3RotationStage, error) {
 			st, err := stageV3Rotation(f)
 			if err != nil {
 				return nil, err
@@ -70,7 +70,7 @@ func TestV3RotationRejectsLeafChange(t *testing.T) {
 		f, o, old := rotationV3Owner(t)
 		path := testV3File(f.path)
 		var replaced string
-		_, err := f.rotate(t.Context(), &o, old, []byte("next"), func(f *V3TestFile) (*v3RotationStage, error) {
+		_, err := f.rotate(t.Context(), &o, old, []byte("next"), func(f *V3File) (*v3RotationStage, error) {
 			st, err := stageV3Rotation(f)
 			if err != nil {
 				return nil, err

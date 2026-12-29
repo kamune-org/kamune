@@ -4,6 +4,16 @@ Interactive terminal user interface for Kamune. Supports direct TCP and
 relay-based connections, peer verification by numeric fingerprint, and chat
 history browsing.
 
+## Offline v3 profile check
+
+From `cmd/tui`, build with
+`go build -tags kamune_v3_profile -o tui-profile .`. Run
+`./tui-profile -mode create -db PATH` with a fresh path, then
+`./tui-profile -mode reopen -db PATH`. Enter the passphrase at the
+terminal. Each invocation prints your own fingerprint and closes the
+profile. Use `-mode incognito` without a path for an ephemeral identity.
+This build has no chat or peer verification commands.
+
 ## Guarded v3 relay setup
 
 Only the integration build exercises the v3 workflow below. Configure

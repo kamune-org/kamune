@@ -9,13 +9,6 @@ import (
 	"github.com/kamune-org/kamune/internal/engine"
 )
 
-// Preferences are local to each client. History belongs to the profile.
-const (
-	Terminal uint8 = 1
-	Bus      uint8 = 2
-	Daemon   uint8 = 3
-)
-
 type V3Settings = engine.V3Settings
 type V3Message = engine.V3Message
 

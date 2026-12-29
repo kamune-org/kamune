@@ -46,7 +46,7 @@ func checkRotationLeaf(dir int, name string, want os.FileInfo) error {
 	return errors.Join(err, f.Close())
 }
 
-func stageV3Rotation(f *V3TestFile) (*v3RotationStage, error) {
+func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 	loc, err := pinV3(f.path, false)
 	if err != nil {
 		return nil, err

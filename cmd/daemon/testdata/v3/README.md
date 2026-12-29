@@ -1,5 +1,16 @@
 # Guarded v3 stdio client
 
+## Offline profile build
+
+From `cmd/daemon`, run
+`go build -tags kamune_v3_profile -o daemon-profile .`. This executable
+accepts only `open_storage`, `submit_passphrase` and `shutdown`. It uses
+the same profile selection, encrypted storage and JSON schemas as the
+integration process. It needs no relay configuration. Keep passphrases
+off the command line and out of logs.
+
+## Integration process
+
 The tagged integration process reads one UTF-8 JSON object per line.
 It emits nothing at startup. Send `open_storage` with an explicit mode
 and path. Create a fresh encrypted profile at a new location, reopen
@@ -49,5 +60,6 @@ The process reads them before the first stdio command.
 
 Send `shutdown` with empty parameters and drain output until its final
 response or error. Closing stdin also ends the process and cancels all
-pending work. Only test binaries expose this path while the client switch
-is gated. The separate Bus socket harness is outside this protocol.
+pending work. Only integration test binaries expose the networking and
+verification commands. The separate Bus socket harness is outside this
+protocol.

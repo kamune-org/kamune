@@ -141,7 +141,7 @@ func rotateWindows(
 		uint32(unsafe.Sizeof(info)), fileRenameInformationEx)
 }
 
-func stageV3Rotation(f *V3TestFile) (*v3RotationStage, error) {
+func stageV3Rotation(f *V3File) (*v3RotationStage, error) {
 	base, leaf := filepath.Split(f.path)
 	// Keep the parent's last component visible to OPEN_REPARSE_POINT.
 	for len(base) > len(filepath.VolumeName(base))+1 &&

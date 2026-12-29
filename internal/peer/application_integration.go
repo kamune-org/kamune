@@ -156,9 +156,9 @@ var ErrStorageBusy = errors.New("close active chats and attempts first")
 // Serialize rekeying with new attempts, publication and detachment.
 // Keep the same identity and coordinator after a successful rotation.
 func (a *V3TestApplication) RotateStorage(
-	ctx context.Context, f *engine.V3TestFile, store *engine.V3TestOwner,
+	ctx context.Context, f *engine.V3File, store *engine.V3TestOwner,
 	old, next []byte,
-) (*engine.V3TestFile, error) {
+) (*engine.V3File, error) {
 	o := a.relay.peers.owner
 	o.book.mu.Lock()
 	defer o.book.mu.Unlock()

@@ -5,6 +5,23 @@ protocol, built with [Wails](https://wails.io/) v3 and Svelte. Wails shows
 the frontend in the system web view: WKWebView on macOS, WebView2 on Windows
 and WebKitGTK 6.0 on Linux.
 
+## Offline v3 profile check
+
+From `cmd/bus`, install the frontend dependencies and use the Wails v3
+CLI to build the separate desktop profile window.
+
+```sh
+npm ci --prefix frontend
+npm run check:profile --prefix frontend
+go build -tags kamune_v3_profile -o bus-profile .
+```
+
+The window can open an existing v3 profile, create one at a fresh path
+or start incognito. It displays your own fingerprint. Close the window
+before opening the same store in another client. Only profile selection,
+cancellation and unlock are bound to this window. Chat and network
+verification remain in the guarded integration build.
+
 ## Features
 
 - **Svelte Frontend** — Reactive UI built with Svelte, Vite, and CSS custom properties

@@ -3,10 +3,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -49,33 +47,6 @@ func (v *v3Daemon) emitQuestion(q peerprompt.Question) {
 		ChatID: q.ChatID, ContactID: hex.EncodeToString(q.Contact[:]),
 		RequestID: q.ID, Role: role, Own: q.Own, Peer: q.Peer, Pinned: q.Pinned,
 	})
-}
-
-// Read an exact object. Standard struct unmarshalling alone accepts
-// duplicate, case-aliased and null fields, including an absent verdict.
-func v3Fields(raw []byte, fields map[string]any) bool {
-	if !json.Valid(raw) {
-		return false
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := d.Token(); err != nil || start != json.Delim('{') {
-		return false
-	}
-	for d.More() {
-		key, err := d.Token()
-		name, ok := key.(string)
-		dst := fields[name]
-		if err != nil || !ok || dst == nil {
-			return false
-		}
-		delete(fields, name)
-		var value json.RawMessage
-		if d.Decode(&value) != nil || bytes.Equal(value, []byte("null")) ||
-			json.Unmarshal(value, dst) != nil {
-			return false
-		}
-	}
-	return true
 }
 
 func (v *v3Daemon) reply(cmd Command) {

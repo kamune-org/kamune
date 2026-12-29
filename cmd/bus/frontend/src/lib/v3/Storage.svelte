@@ -6,7 +6,7 @@
     service,
     onReady,
   }: {
-    service: V3Service;
+    service: Pick<V3Service, 'Select' | 'Cancel' | 'Submit'>;
     onReady: (result: Ready, saveFailed: boolean, mode: Mode) => void;
   } = $props();
   let mode = $state<Mode>('reopen');

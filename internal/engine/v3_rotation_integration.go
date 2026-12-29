@@ -25,16 +25,16 @@ type v3RotationStage struct {
 	finish  func(bool) error
 }
 
-func (f *V3TestFile) Rotate(
+func (f *V3File) Rotate(
 	ctx context.Context, o *V3TestOwner, old, next []byte,
-) (*V3TestFile, error) {
+) (*V3File, error) {
 	return f.rotate(ctx, o, old, next, stageV3Rotation)
 }
 
-func (f *V3TestFile) rotate(
+func (f *V3File) rotate(
 	ctx context.Context, o *V3TestOwner, old, next []byte,
-	stage func(*V3TestFile) (*v3RotationStage, error),
-) (*V3TestFile, error) {
+	stage func(*V3File) (*v3RotationStage, error),
+) (*V3File, error) {
 	if f == nil || o == nil || o.file != f {
 		return nil, ErrV3Changed
 	}
@@ -91,7 +91,7 @@ func (f *V3TestFile) rotate(
 	if err != nil {
 		return nil, errors.Join(err, staged.finish(false))
 	}
-	replacement := &V3TestFile{path: f.path, v3FileBinding: v3FileBinding{
+	replacement := &V3File{path: f.path, v3FileBinding: v3FileBinding{
 		info: staged.info, state: state,
 	}}
 	pins, err := s.reencrypt(fresh, replacement, next)
@@ -118,7 +118,7 @@ func (f *V3TestFile) rotate(
 }
 
 func (s *v3Context) reencrypt(
-	db *bolt.DB, f *V3TestFile, next []byte,
+	db *bolt.DB, f *V3File, next []byte,
 ) (v3PinCipher, error) {
 	var zero v3PinCipher
 	wire, err := s.key.Identity().MarshalBinary()

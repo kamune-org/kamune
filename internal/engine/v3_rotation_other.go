@@ -2,6 +2,6 @@
 
 package engine
 
-func stageV3Rotation(*V3TestFile) (*v3RotationStage, error) {
+func stageV3Rotation(*V3File) (*v3RotationStage, error) {
 	return nil, ErrV3Reopen
 }

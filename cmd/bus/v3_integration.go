@@ -4,9 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
-
-	"github.com/zalando/go-keyring"
 
 	"github.com/kamune-org/kamune/cmd/bus/internal/window"
 	"github.com/kamune-org/kamune/pkg/client"
@@ -22,17 +19,7 @@ type v3Session struct {
 func newV3Service(
 	ctx context.Context, relay relayconn.V3TestClient,
 ) (*v3Session, error) {
-	keys := client.V3Keychain{
-		Get: keyring.Get, Set: keyring.Set,
-		Delete: func(service, account string) error {
-			err := keyring.Delete(service, account)
-			if errors.Is(err, keyring.ErrNotFound) {
-				return nil
-			}
-			return err
-		},
-	}
-	c, err := client.NewV3(ctx, client.Bus, relay, keys)
+	c, err := client.NewV3(ctx, client.Bus, relay, v3Keys())
 	if err != nil {
 		return nil, err
 	}

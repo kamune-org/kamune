@@ -18,11 +18,11 @@ import (
 	"github.com/kamune-org/kamune/internal/servicepin"
 )
 
-func rotationV3Owner(t *testing.T) (*V3TestFile, V3TestOwner, []byte) {
+func rotationV3Owner(t *testing.T) (*V3File, V3TestOwner, []byte) {
 	t.Helper()
 	a := require.New(t)
 	old := []byte("synthetic old")
-	f, err := V3TestInitialize(filepath.Join(t.TempDir(), "store"), old)
+	f, err := InitializeV3File(filepath.Join(t.TempDir(), "store"), old)
 	a.NoError(err)
 	o, err := f.Open(old)
 	a.NoError(err)
@@ -147,8 +147,8 @@ func TestV3RotationPublicationBoundary(t *testing.T) {
 	fault := errors.New("simulated failure")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	fail := func(after bool) func(*V3TestFile) (*v3RotationStage, error) {
-		return func(f *V3TestFile) (*v3RotationStage, error) {
+	fail := func(after bool) func(*V3File) (*v3RotationStage, error) {
+		return func(f *V3File) (*v3RotationStage, error) {
 			st, err := stageV3Rotation(f)
 			if err != nil {
 				return nil, err
@@ -174,7 +174,7 @@ func TestV3RotationPublicationBoundary(t *testing.T) {
 	}
 	a.ErrorIs(err, fault)
 	a.NoError(f.CheckUnlock(o, old))
-	_, err = f.rotate(ctx, &o, old, next, func(f *V3TestFile) (*v3RotationStage, error) {
+	_, err = f.rotate(ctx, &o, old, next, func(f *V3File) (*v3RotationStage, error) {
 		st, err := stageV3Rotation(f)
 		cancel()
 		return st, err

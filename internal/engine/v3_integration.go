@@ -19,7 +19,7 @@ import (
 var ErrV3TestOnly = errors.New("v3 integration requires a test binary")
 
 type V3TestOwner struct {
-	file    *V3TestFile
+	file    *V3File
 	Brokers V3TestBrokers
 	Ledger  V3TestLedger
 	Pins    peerpin.Owner
