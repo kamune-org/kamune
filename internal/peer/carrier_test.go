@@ -16,10 +16,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/xtaci/kcp-go/v5"
-	"google.golang.org/protobuf/proto"
 
+	"github.com/kamune-org/kamune/internal/relaywire"
 	"github.com/kamune-org/kamune/internal/udppath"
-	relay "github.com/kamune-org/kamune/pkg/relayconn/pb"
 )
 
 func TestStreamFraming(t *testing.T) {
@@ -109,8 +108,7 @@ type messagePipe struct {
 }
 
 func (p messagePipe) writeFrame(data []byte) (int, error) {
-	f := &relay.Frame{Kind: &relay.Frame_Msg{Msg: &relay.Message{Data: data}}}
-	raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(f)
+	raw, err := relaywire.Marshal(relaywire.Message{Data: data})
 	if err != nil {
 		return 0, err
 	}
@@ -123,22 +121,18 @@ func (p messagePipe) writeFrame(data []byte) (int, error) {
 }
 
 func (p messagePipe) readFrame(accept func(int) bool) ([]byte, error) {
-	var f relay.Frame
 	var raw []byte
 	select {
 	case raw = <-p.recv:
 	case <-p.done:
 		return nil, io.ErrClosedPipe
 	}
-	if err := proto.Unmarshal(raw, &f); err != nil {
-		return nil, err
-	}
-	data := f.GetMsg().GetData()
-	if len(data) == 0 || !accept(len(data)) || !canonical(raw, &f) ||
-		len(f.GetMsg().ProtoReflect().GetUnknown()) != 0 {
+	frame, err := relaywire.Parse(raw)
+	msg, ok := frame.(relaywire.Message)
+	if err != nil || !ok || !accept(len(msg.Data)) {
 		return nil, ErrFrame
 	}
-	return data, nil
+	return msg.Data, nil
 }
 
 func (p messagePipe) Close() error {

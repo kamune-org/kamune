@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	nonceLen      = chacha20poly1305.NonceSizeX
 	v3RecordLimit = 1 << 30
 	v3ByteLimit   = 1 << 40
 	v3Tag         = chacha20poly1305.Overhead
@@ -251,4 +252,12 @@ func (l *v3Leg) retireAndUnlock() {
 	l.keys = nil
 	l.mu.Unlock()
 	l.carrier.abort()
+}
+
+// nonceAt writes iv XOR (16 zero bytes || uint64be(seq)).
+func nonceAt(dst *[nonceLen]byte, iv [nonceLen]byte, seq uint64) {
+	*dst = iv
+	off := nonceLen - 8
+	x := binary.BigEndian.Uint64(dst[off:]) ^ seq
+	binary.BigEndian.PutUint64(dst[off:], x)
 }

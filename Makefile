@@ -26,14 +26,6 @@ fuzz: fuzz-v3
 		-fuzztime $(FUZZ_TIME)
 	go test ./pkg/exchange -run '^$$' -fuzz '^FuzzParseMergedExchange$$' \
 		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/relayconn -run '^$$' -fuzz '^FuzzFramingReadBytes$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/relayconn -run '^$$' -fuzz '^FuzzParseAddress$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzAccept$$' \
-		-fuzztime $(FUZZ_TIME)
-	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzInitiate$$' \
-		-fuzztime $(FUZZ_TIME)
 	go test ./pkg/storage -run '^$$' -fuzz '^FuzzDecodeChatEntry$$' \
 		-fuzztime $(FUZZ_TIME)
 	go test ./pkg/storage -run '^$$' -fuzz '^FuzzPackedListCodec$$' \
@@ -73,6 +65,20 @@ fuzz-v3:
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 	go test ./internal/invitation -run '^$$' -fuzz '^FuzzInvitationText$$' \
 		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./internal/relaywire -run '^$$' -fuzz '^FuzzRelayFrame$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Hellos$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Record$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/relayleg -run '^$$' -fuzz '^FuzzV3Access$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Operation$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Record$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
+	go test ./pkg/relayconn/broker -run '^$$' -fuzz '^FuzzV3Packet$$' \
+		-fuzztime $(FUZZ_TIME) -fuzzminimizetime 1s
 
 .PHONY: bench
 bench:
@@ -83,7 +89,6 @@ gen-proto:
 	@protoc --go_out=. --go_opt=paths=source_relative \
 		internal/relaywire/pb/relay_v3.proto
 	@protoc -I=internal/box --go_out=internal/box internal/box/*.proto
-	@protoc -I=pkg/relayconn --go_out=pkg/relayconn pkg/relayconn/pb/*.proto
 
 .PHONY: lint fmt align-structs
 

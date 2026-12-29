@@ -12,6 +12,9 @@ import (
 )
 
 const (
+	// Read a full IPv4 datagram before enforcing protocol limits.
+	readBufSize = 64 << 10
+
 	v3QueueSize  = 256
 	v3PathSize   = 1500
 	v3ErrorBurst = 64

@@ -102,7 +102,7 @@ func (c V3Client) open(
 			},
 		}
 		opts := &websocket.DialOptions{HTTPClient: client}
-		conn, err := dialWS(ctx, u.String(), opts)
+		conn, _, err := websocket.Dial(ctx, u.String(), opts)
 		if err != nil {
 			return zero, err
 		}
