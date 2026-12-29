@@ -1,10 +1,10 @@
 # RFC: UDP Path Layer: Return Routability and Packet Authentication for KCP
 
-**Status:** Draft. The Go path layer implements the pending-only
-capacity rule in section 8.2. See [review evidence](v3-review.md)
-for the remaining integration gates.
+**Status:** Draft. Bus and the daemon use the RFC008 path for direct
+and broker-assisted UDP with RFC007 peer version `0x03`. The
+[release gates](RFC006_protocol-rework.md#101-review-gates) remain open.
 
-**Target:** Kamune Protocol Specification before v1.0 (not scheduled)
+**Target:** Kamune Protocol Specification before v1.0
 
 **Relates to:** §9.2 (UDP via KCP), §9.4 (Connection Contract), §10.1
 (Responder Role), §12.7 (Traffic Analysis Resistance), §13 (Constants and
@@ -39,13 +39,11 @@ connection's source address against its per-source cap only when the
 connection proves return routability.
 
 This RFC is one part of the pre-v1.0 protocol rework described in RFC006.
-Groups 1 to 3 and group 4a have landed. Group 4a is plain UDP and direct
-P2P in bus and daemon. Broker P2P (group 4b) waits for RFC011. The path
-layer supports knock keys. Mandatory use for paired direct P2P in both
-clients awaits RFC010's pairing integration. Group 5 covers docs.
-The current library runs peer protocol v2 over the UDP path. The
-redesign keeps the path format and requires the RFC007 v3 handshake
-on every peer connection, including reconnects.
+The v3 clients use a shared [UDP path layer](../../internal/udppath/).
+Dedicated paired paths require the RFC010 knock. Broker-assisted paths
+use the [RFC011 endpoint](../../pkg/relayconn/broker/v3_endpoint.go)
+and authenticated match admission. All paths run the full peer
+handshake on every connection, including reconnects.
 
 It closes KAM-11 and the rest of KAM-05 (section 3). The work lives in the
 root module, with follow-up changes in `cmd/bus` and `cmd/daemon`.
@@ -118,7 +116,7 @@ Findings from `docs/RED_TEAM_REVIEW.md` that this RFC closes:
 
 | Finding | Status | What closes it |
 | ------- | ------ | -------------- |
-| KAM-11 | Closed | No kcp-go `Listener` (no address-keyed sessions, no in-band reset); a path handshake before any kcp-go state exists; AEAD and a replay window on every KCP packet; socket read errors never reach kcp-go (section 8.1); `UDPWithSourceFilter` and `UDPWithKnockKey` for P2P listeners; every call site moves off `kcp.Listen`, `kcp.Dial`, `kcp.ServeConn` and raw `kcp.NewConn4`. The FEC claim was already removed from SPEC §9.2 (2a6df97); FEC stays off (section 15). Closed for the root. Group 4a moved the clients' plain UDP and direct P2P call sites. Broker P2P still uses `kcp.ServeConn` and raw `kcp.NewConn4` until group 4b. Those sessions are wrapped by `NewConn` and so count as forgeable, which keeps the spoofing gap closed at the server (see the "Raw kcp-go inside kamune" decision in section 15). |
+| KAM-11 | Closed | Establish a path before allocating KCP state. No address-keyed KCP listener, in-band reset or FEC. Apply AEAD and replay checks to every KCP packet. Isolate socket read errors under section 8.1. Enforce source and knock checks on paired direct paths and require authenticated match admission for broker paths. |
 | KAM-05 | Closed | Validate return routability before charging per-source admission at accept. Bound handshake work with source, network and global rate limits. Cap paths per source, per network and in total. Only pending paths can be evicted under section 8.2. |
 
 The global handshake rate can still limit new connections on any
@@ -1207,21 +1205,13 @@ claim, and no other layer may rely on them.
 
 ## 12. Client Changes
 
-The maintainer split group 4. Group 4a, plain UDP and direct P2P in bus
-and daemon, landed before RFC009, RFC011 and RFC010, which are still
-drafts with no code. Group 4b is broker P2P only. It waits for RFC011's
-`Endpoint`, which will own every broker punch socket and consume the
-broker's datagrams, replacing the broker half of bus `punchFilter` and
-daemon `punchConn`. The knock-key wiring for direct P2P waits for
-RFC010's `PunchKey`, in its own commits, not in 4b. 4b is two commits,
-`bus: hole-punch over the kamune udp path layer` and `daemon: hole-punch
-over the kamune udp path layer`. Each item below is marked landed in 4a,
-as is, or waiting for 4b. kcp-go stays a direct dependency of bus and
-daemon until 4b. Broker P2P keeps working, because both of its ends are
-still raw kcp-go. Its sessions are wrapped by `NewConn`, so they count
-as forgeable.
+The v3 switch replaced the old client adapters. Sections 12.1–12.3
+record the original migration plan and historical file names. The
+current clients share the peer runtime. See
+[direct P2P](#74-direct-p2p-knock-policy)
+and [broker admission](#124-broker-p2p-admission).
 
-**Required follow-up for both clients.** Implement
+**Requirement for both clients.** Implement
 [section 7.4](#74-direct-p2p-knock-policy) on dedicated direct paths.
 For a confirmed pair, pass `UDPWithKnockKey` to both `ListenUDP` and
 `DialUDP`, including when rebuilding a path after a drop. Resolve the
@@ -1959,6 +1949,6 @@ binding and stateless reset remain deferred.
   Measure interruption detection separately from UDP setup.
 - Validate [section 16](#16-proposed-defaults) under realistic load,
   including hybrid authentication and simultaneous reconnects.
-- Complete broker match management in RFC011 with RFC010, following
+- Validate broker match management in RFC011 with RFC010, following
   [section 12.4](#124-broker-p2p-admission). The numerical defaults
   remain provisional. The admission and identity checks are required.

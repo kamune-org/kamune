@@ -95,9 +95,10 @@ The table applies those decisions to the five drafts. See
 
 ### 1.2 Scope and status
 
-Section 2 describes the tree at `fa3e404`. [SPEC](../SPEC.md) documents
-the implemented protocol. Sections 5, 6 and 12 define requirements for
-the next revision. Sections 9 and 10 cover testing and implementation.
+Section 2 describes the [v2 baseline](../SPEC-v2.md) at `fa3e404`.
+[SPEC](../SPEC.md) documents the experimental v3 implementation.
+Sections 5, 6 and 12 define its requirements. Sections 9 and 10 cover
+testing and implementation.
 The wire assignments target interoperable prototypes. The shared
 schedule, proof inputs and state transitions still require independent
 review and interoperability testing before release.
@@ -111,14 +112,17 @@ such as DNS, proxies and TLS termination may observe connection metadata.
 
 ## 2. Current Behavior
 
+This section records the original v2 baseline. File names refer to
+`fa3e404`. The v3 clients and services no longer implement these paths.
+
 **Peer handshake** (SPEC §6). Four flights, `ver` `0x02`. The dialer sends
-[ClientHello](../../hsframe.go#L65) in the clear. Its 1,282 bytes contain
+ClientHello in the clear. Its 1,282 bytes contain
 the protocol version, frame type, random nonce, random reserved tag and
 a fresh X-Wing public key. ServerHello is also clear. ResponderAuth,
 InitiatorAuth and Confirm are encrypted. The relay leg still uses
-`pkg/exchange`. The [peer handshake](../../hsframe.go) uses X-Wing for key
+`pkg/exchange`. The peer handshake (`hsframe.go`) uses X-Wing for key
 establishment and Ed25519 alone for identity proofs. Session frames carry
-Ed25519 signatures over metadata and data in [serde.go](../../serde.go).
+Ed25519 signatures over metadata and data in `serde.go`.
 The library version is `0.9.0`.
 
 **Resumption.** Version `0x02` uses a per-role secret during a full
@@ -128,7 +132,7 @@ reconnects and retires those secrets. See section 5.5.
 **UDP.** The root, Bus and daemon use the RFC008 path layer for plain UDP
 and direct P2P. It checks return routability and authenticates KCP packets
 with ephemeral X25519-derived keys. Broker P2P still uses raw KCP in Bus
-and daemon. See [udp.go](../../udp.go) and RFC008 §18.
+and daemon. See `udp.go` and RFC008 §18.
 
 **Relay leg** (SPEC §9.3, RELAY.md "Protocol" and "Authentication Modes").
 `relayconn` runs `exchange.Initiate` against the relay's `exchange.Accept`.
@@ -139,9 +143,8 @@ the client sends it in an `Auth` frame (`pb.Frame` field 6), then sends
 pin the relay certificate: `relayconn` pinning, the bus `?pin=` address
 parameter, the daemon `relay_pin` field and the TUI fingerprint field.
 
-The [relayleg package](../../pkg/relayconn/relayleg/doc.go) exists.
-The active [dialer](../../pkg/relayconn/dial.go) and
-[listener](../../pkg/relayconn/listener.go) still use `pkg/exchange`.
+The original `relayleg` package exists. The active v2 dialer and
+listener still use `pkg/exchange`.
 
 **Rendezvous and broker.** The current static relay tokens derive from
 public identity keys. Reconnect tokens depend on X25519. Broker
@@ -666,8 +669,8 @@ Never expose session secrets through this interface. This choice requires
 no negotiation and leaves the wire format and verification rules unchanged.
 
 Applications decide whether to discard, retain or export signed messages.
-The default [chat history](../../pkg/storage/storage.go) continues to
-store ordinary local records without signed envelopes. Verification
+The default [chat history](../../pkg/client/v3_history_integration.go)
+stores ordinary local records without signed envelopes. Verification
 requires no persistent history.
 
 Anyone with the signed bytes, signing context, signature and public key
@@ -1135,7 +1138,7 @@ specified prefix as one entry. Replace it with the full event at the
 next checkpoint. The transcript never includes its own output.
 
 Use [HPKE base mode](https://www.rfc-editor.org/rfc/rfc9180.html#section-5.3)
-with ephemeral X-Wing as in [SPEC §7.2](../SPEC.md#72-hybrid-kem),
+with ephemeral X-Wing as in [v2 SPEC §7.2](../SPEC-v2.md#72-hybrid-kem),
 KEM `0x647a`, HKDF-SHA512 `0x0003` and export-only AEAD `0xffff`.
 The server encapsulates to the client's ephemeral public key. Use
 `D(kex-info)` as info and `Export(D(kex-export), 64)` as `ss`. All

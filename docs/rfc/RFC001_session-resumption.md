@@ -1,7 +1,8 @@
 # RFC: Session Resumption
 
 > **Superseded by RFC007.** The session mechanism in this document is
-> historical. The current one is [SPEC §6.8](../SPEC.md#68-session-resumption).
+> historical. See [v2 resumption](../SPEC-v2.md#68-session-resumption)
+> and [v3 continuity](RFC007_handshake-v2.md#logical-session-continuity).
 
 **Status:** Superseded by RFC007
 

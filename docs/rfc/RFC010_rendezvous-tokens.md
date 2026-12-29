@@ -1,8 +1,8 @@
 # RFC010 — Pairing and rendezvous tokens
 
-**Status** Draft for the next incompatible protocol. The current
-implementation still uses the formats in [RELAY](../RELAY.md).
-This draft supersedes the old static-key derivation and raw token APIs.
+**Status** Draft implemented by the [v3 clients and services](../RELAY.md).
+This revision supersedes the static-key derivation and raw token APIs.
+
 It requires the new identities and fresh database in
 [RFC006](RFC006_protocol-rework.md#51-hybrid-protection-and-a-fresh-start).
 
@@ -26,15 +26,11 @@ as the routing credential. The peers keep the broker token private.
 
 ## 2. Implementation transition
 
-The existing `relayconn.TokenFromKeys` uses public keys, the relay can
-assign 16-byte tokens, the broker truncates tokens and clients exchange
-`ecdh_pubkey` in session data for reconnects. Retire these paths together
-with `ValidateUserToken`, `TokenMatches` and stored `relay_tokens`.
-Keep `RouteSessionData` for RFC007's negotiated extensions. A previous
-contact, token, pin or conversation cannot bootstrap a new pairing.
-
-The following sections describe the target protocol. Section 13 lists
-outstanding validation and implementation work.
+The v3 switch removed public-key token derivation, 16-byte relay
+tokens, broker truncation, stored `relay_tokens` and the `ecdh_pubkey`
+reconnect exchange. Keep `RouteSessionData` for RFC007's negotiated
+extensions. A previous installation's contact, token, pin or conversation
+cannot bootstrap a new pairing. See [release checks](#11-release-checks).
 
 ## 3. Service selection and privacy
 

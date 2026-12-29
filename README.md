@@ -8,9 +8,20 @@ Communication over untrusted networks.
 
 The default Bus, terminal and daemon builds use the experimental v3
 protocol. Use them with the v3 relay and broker. See
-[RFC006](docs/rfc/RFC006_protocol-rework.md) for the protocol plan and
-remaining release checks. The root library still contains v2 APIs.
-[The previous specification](docs/SPEC.md) describes those APIs.
+the [protocol specification](docs/SPEC.md), the
+[relay and broker guide](docs/RELAY.md) and the
+[remaining release checks](docs/rfc/RFC006_protocol-rework.md#101-review-gates).
+
+## Moving from v2
+
+- Keep the old installation and database separate. Create a new encrypted
+  profile or use incognito. Verify contacts and deployments again.
+- Initialize a [new deployment](cmd/relay/README.md#start-a-deployment).
+  Old passwords, pins, invitations and reconnect tokens cannot be reused.
+- Go integrations use [pkg/client](pkg/client/). The root `Server`,
+  `Dialer` and `Transport` APIs and the v2 storage writer are retired.
+- External apps should use the [v3 daemon protocol](docs/DAEMON.md)
+  and [current schemas](cmd/daemon/schema/README.md).
 
 ## Start a v3 client
 
@@ -20,19 +31,18 @@ before starting any network client. For public access set
 settings empty. Use `private` only with a separately provisioned key
 file and its authorized endpoint.
 
-Create a fresh encrypted database and keep the previous installation
-and database separate. Older profiles cannot be imported. Incognito
-mode keeps a temporary identity in memory.
+Use a nonempty passphrase for a persistent profile. A supported OS
+keychain can remember it. Incognito keeps a temporary identity in memory.
 
 ## Modules
 
-| Directory                    | Purpose                | Description                                                                                                                      |
-| ---------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `.` (root)                   | Core library           | Protocol, transport, cipher suite, session management, and storage abstraction                                                   |
-| [`cmd/bus/`](cmd/bus/)       | Desktop GUI client     | Wails + Svelte desktop app with relay transport UI, session management, and encrypted history                                    |
-| [`cmd/relay/`](cmd/relay/)   | Relay server           | Blind relay for TCP, TLS, WebSocket and WSS, plus a UDP rendezvous broker |
-| [`cmd/daemon/`](cmd/daemon/) | JSON-over-stdio daemon | Headless IPC wrapper for integrating kamune into external applications                                                           |
-| [`cmd/tui/`](cmd/tui/)       | Terminal chat client   | Interactive Bubble Tea TUI with direct TCP, relay, English fingerprint verification, and chat history browsing            |
+| Directory | Purpose | Description |
+| --- | --- | --- |
+| [`pkg/client/`](pkg/client/) | Go client API | Verified profiles, sessions, pairing and encrypted storage |
+| [`cmd/bus/`](cmd/bus/) | Desktop client | Wails app with direct, relay and broker connections |
+| [`cmd/relay/`](cmd/relay/) | Relay server | TCP, TLS, WebSocket and WSS relay with an optional UDP broker |
+| [`cmd/daemon/`](cmd/daemon/) | JSON over stdio | Headless client for external applications |
+| [`cmd/tui/`](cmd/tui/) | Terminal client | Direct TCP and relay chat with English fingerprint verification |
 
 ## Verifying a peer
 

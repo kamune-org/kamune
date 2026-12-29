@@ -1,8 +1,8 @@
 # RFC007 — Peer handshake and logical session continuity
 
 **Status** Draft for peer protocol version `0x03`. Bus, the terminal
-and the daemon use this protocol by default. [SPEC](../SPEC.md)
-describes the earlier `0x02` library API.
+and the daemon use this protocol by default. See the
+[v3 specification](../SPEC.md) and the [archived v2 API](../SPEC-v2.md).
 
 This RFC specifies the [identity format](#canonical-public-identity),
 [English fingerprints](#english-fingerprints),
@@ -338,9 +338,10 @@ Confirm. Only success can yield a session ID, exporter or traffic keys.
 
 ### Handshake admission
 
-Keep the three stages in [SPEC §10.1](../SPEC.md). Reserve a slot in
-the next stage before starting its work. Release the previous slot on
-transition and clean up on cancellation, timeout, failure or shutdown.
+Keep the three stages in [v2 SPEC §10.1](../SPEC-v2.md#101-responder-role).
+Reserve a slot in the next stage before starting its work. Release the
+previous slot on transition and clean up on cancellation, timeout,
+failure or shutdown.
 
 | Stage | Entry and policy | Starting budget for measurement |
 | ----- | ---------------- | ------------------------------- |
@@ -1062,7 +1063,7 @@ Authenticate the padding with the rest of the envelope. Require an
 allowed size and valid padding encoding on receipt. The receiver
 never tests the sender's random choice.
 
-Retain the [v2](../SPEC.md) plaintext sizes of 512, 1,024, 4,096,
+Retain the [v2](../SPEC-v2.md) plaintext sizes of 512, 1,024, 4,096,
 16,384, 32,768 and 65,431 bytes for v3. For the baseline sender policy,
 stay in the smallest fitting bucket with probability 80%, or
 advance one, two or three buckets with probabilities 15%, 4% and 1%.

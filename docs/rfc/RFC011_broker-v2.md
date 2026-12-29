@@ -1,10 +1,10 @@
 # RFC011 — Hybrid broker signaling over UDP
 
-**Status** Draft for broker protocol version `0x03`. This is a
-design and integration plan. The
-[current codec](../../pkg/relayconn/broker/codec.go)
-and [broker](../../cmd/relay/internal/broker/broker.go) still implement
-version `0x01` as described in [RELAY](../RELAY.md).
+**Status** Draft for broker protocol version `0x03`. The
+[current codec](../../pkg/relayconn/broker/v3_wire.go) and
+[broker](../../pkg/relayconn/broker/v3_service.go) implement this
+revision. See the [service guide](../RELAY.md) and
+[release checks](#14-release-checks).
 
 ## 1. Decisions
 
@@ -34,12 +34,12 @@ wire and duplicated client codecs together. Reject legacy packets,
 unsupported versions and missing components without negotiation or retry
 under a weaker protocol. The broker and peer versions are independent.
 
-The shipped service still handles STUN echo, registration and notification
-with the old token format. The previous draft's static X25519 deployment
-key, per-registration key exchange, fixed packet sizes, chained ephemeral
-keys and test vectors do not apply to this revision. Keep the existing
-server read buffer and transient error handling. Broker-assisted peer
-paths still need the RFC008 integration in section 11.
+Bus and the daemon use the
+[shared endpoint](../../pkg/relayconn/broker/v3_endpoint.go) to hand
+authenticated matches to RFC008 under section 11. The previous
+static deployment key, per-registration exchange and v1 signaling codec
+are retired. See the [setup](testdata/v3/broker-setup.json) and
+[record](testdata/v3/broker-records.json) vectors.
 
 ## 3. Deployment identity and first contact
 

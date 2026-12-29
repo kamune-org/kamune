@@ -1,9 +1,9 @@
 # RFC009 — Hybrid relay authentication and access control
 
-**Status** Draft for relay protocol version `0x03`. The architecture
-below replaces the static X25519 relay proposal. Test vectors,
-performance measurements and independent review remain outstanding.
-[RELAY.md](../RELAY.md) describes the running service.
+**Status** Draft for relay protocol version `0x03`. The
+[current service](../RELAY.md) and clients use this version. See
+[release gates](RFC006_protocol-rework.md#101-review-gates) for the
+remaining validation and independent implementation review.
 
 ## 1. Scope and decisions
 
@@ -28,18 +28,14 @@ A public relay has the same identity requirements as a private relay.
 
 ## 2. Implementation status
 
-The [dialer](../../pkg/relayconn/dial.go),
-[listener](../../pkg/relayconn/listener.go) and
-[relay handler](../../cmd/relay/internal/handlers/ws_handler.go) still
-use `pkg/exchange`. The optional password travels in an Auth frame.
-This active protocol does not implement the decisions above.
-
-The [relayleg package](../../pkg/relayconn/relayleg/doc.go) implements
-the previous draft. Its static key, handshake, schedule and vectors must
-change before integration. Reuse the carrier adapters, framing checks,
-generated key support, channel lifecycle and tests where applicable.
-Adapt the [address parser](../../pkg/relayconn/address.go) and
-[key store](../../pkg/relayconn/keystore.go) to the new trust model.
+The [client](../../pkg/relayconn/v3_client_integration.go) and
+[service](../../pkg/relayconn/v3_service.go) use the same
+[relay handshake and record layer](../../pkg/relayconn/relayleg/).
+The [address parser](../../internal/serviceaddr/) and
+[deployment pins](../../internal/servicepin/) are shared with the broker.
+The previous static-key exchange and password frame have been removed.
+See the [handshake](testdata/v3/relay-hellos.json) and
+[record](testdata/v3/relay-records.json) vectors.
 
 ## 3. Deployment identity and service roles
 
@@ -392,7 +388,7 @@ relay only. A successful match does not approve either peer.
    Forward peer frames unchanged. Do not interpret peer routes, names,
    signatures, capabilities or session IDs.
 
-Keep the [protobuf envelope](../../pkg/relayconn/pb/relay.proto)
+Keep the [protobuf envelope](../../internal/relaywire/pb/relay_v3.proto)
 with the RFC006 §6.1 checks. Require exactly one recognized alternative.
 Apply these v3 changes to the schema. Field numbers are decimal.
 `bytes[n]` is a length-delimited value of exactly n bytes. Use protobuf
