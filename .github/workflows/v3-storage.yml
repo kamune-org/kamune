@@ -2,8 +2,6 @@
 name: V3 release validation
 
 "on":
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -123,9 +121,10 @@ jobs:
         with:
           go-version-file: cmd/bus/go.mod
           cache: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Prepare Wails and frontend dependencies
         run: |
           go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.23

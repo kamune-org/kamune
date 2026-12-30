@@ -1,0 +1,111 @@
+---
+name: Prepare release
+
+"on":
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    name: Package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - target: linux
+            runner: ubuntu-24.04
+          - target: windows
+            runner: ubuntu-24.04
+          - target: darwin
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check tag and component versions
+        run: bash .github/release.sh versions
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install native Wails dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+      - name: Install Wails
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.23
+      - name: Build and check release archives
+        run: bash .github/release.sh build ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/release/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    name: Create draft with checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: packages
+      - name: Check the release set and create a draft
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Six targets for each CLI and five for Bus.
+          archives=(*.zip)
+          if (( ${#archives[@]} != 23 )); then
+            echo "Expected 23 release archives, got ${#archives[@]}" >&2
+            exit 1
+          fi
+          sha256sum -- "${archives[@]}" > SHA256SUMS
+
+          # Recheck the tag after the builds, including annotated tags.
+          commit=$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" \
+            --jq .sha)
+          if [[ $commit != "$GITHUB_SHA" ]]; then
+            echo "Release tag moved during the build" >&2
+            exit 1
+          fi
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[].tag_name' > tags.txt
+          if grep -Fxq "$GITHUB_REF_NAME" tags.txt; then
+            echo "A draft or release already exists for this tag" >&2
+            exit 1
+          fi
+
+          flags=(--verify-tag --draft --generate-notes)
+          if [[ $GITHUB_REF_NAME == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" \
+            --title "Kamune $GITHUB_REF_NAME" "${archives[@]}" SHA256SUMS

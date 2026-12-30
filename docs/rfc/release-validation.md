@@ -37,6 +37,36 @@ must validate its own policy for active operations and consent. The
 file-chunk case in RFC007 check 11 awaits the
 [RFC005 revision](RFC007_handshake.md#dispatch).
 
+## Preparing a release
+
+The [release workflow](../../.github/workflows/release.yml) starts when
+you push a new version tag such as `v1.2.3` or `v1.2.3-rc.1`. It prepares
+one GitHub draft for that tag. A suffix marks the draft as a prerelease.
+Branch pushes and pull requests trigger neither workflow.
+
+| Component | Version source | ZIP targets |
+| --- | --- | --- |
+| Bus | [Bus VERSION](../../cmd/bus/VERSION) | macOS and Windows on amd64 and arm64, Linux on amd64 |
+| Relay | [Relay VERSION](../../cmd/relay/VERSION) | macOS, Windows and Linux on amd64 and arm64 |
+| Daemon | [Daemon VERSION](../../cmd/daemon/VERSION) | macOS, Windows and Linux on amd64 and arm64 |
+| Terminal client | Kamune tag | macOS, Windows and Linux on amd64 and arm64 |
+
+1. Before tagging, run `GITHUB_REF_NAME=v1.2.3 bash .github/release.sh versions`
+   with the intended tag. The Bus version must match the macOS
+   [bundle metadata](../../cmd/bus/build/darwin/Info.plist), Windows
+   [version resource](../../cmd/bus/build/windows/info.json) and
+   [manifest](../../cmd/bus/build/windows/wails.exe.manifest).
+2. In Actions, run the validation workflow manually on the tagged commit.
+   For example, use `gh workflow run v3-storage.yml --ref v1.2.3`.
+   The packaging workflow runs independently of the tests.
+3. Check the draft's 23 ZIPs and `SHA256SUMS`. From a directory containing
+   all the downloaded assets, run `shasum -a 256 -c SHA256SUMS`. The macOS
+   app uses ad hoc signing. The workflow does no notarization or Windows
+   code signing.
+4. Review the generated notes and complete the gates below before
+   publishing manually. A rerun stops if a release or draft already
+   exists for that tag. Inspect any partial draft before retrying.
+
 ## Remaining release gates
 
 - Run the workflow on the candidate commit. Review actual native
